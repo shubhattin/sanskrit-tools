@@ -43,7 +43,7 @@ vidyut-kosha = { git = "https://github.com/shubhattin/vidyut.git", rev = "630889
 vidyut-cheda = { git = "https://github.com/shubhattin/vidyut.git", rev = "6308897dd6b660b2b0cffb2b99df22eaec5b5dce" }
 # Pure-Rust zstd decoder for the embedded kosha / cheda data.
 ruzstd = "0.9"
-lipilekhika = "1.1.2"
+lipilekhika = "1.2.0"
 regex = "1"
 flate2 = "1"
 ammonia = "4"
