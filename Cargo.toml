@@ -38,7 +38,7 @@ chrono = { version = "0.4", features = ["serde"] }
 utoipa = { version = "5", features = ["axum_extras", "macros"] }
 utoipa-axum = "0.2"
 vidyut-lipi = "0.2"
-lipilekhika = "1.1.2"
+lipilekhika = "1.2.0"
 regex = "1"
 flate2 = "1"
 ammonia = "4"

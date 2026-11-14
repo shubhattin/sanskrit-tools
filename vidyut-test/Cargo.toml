@@ -17,7 +17,7 @@ vidyut-kosha    = { git = "https://github.com/ambuda-org/vidyut.git", rev = "8da
 vidyut-lipi     = { git = "https://github.com/ambuda-org/vidyut.git", rev = "8da2f90bee3ce1c07505fa432fc3729e3f7e02ea" }
 vidyut-prakriya = { git = "https://github.com/ambuda-org/vidyut.git", rev = "8da2f90bee3ce1c07505fa432fc3729e3f7e02ea" }
 vidyut-sandhi   = { git = "https://github.com/ambuda-org/vidyut.git", rev = "8da2f90bee3ce1c07505fa432fc3729e3f7e02ea" }
-lipilekhika = "1.1.2"
+lipilekhika = "1.2.0"
 
 # Workspace member of the root crate: profiles live in ../Cargo.toml (deps at opt-level 2,
 # debug-assertions off for vidyut-prakriya so `history()` has no internal debug steps).
