@@ -1,0 +1,1 @@
+ALTER TYPE "public"."lang" ADD VALUE 'ta';

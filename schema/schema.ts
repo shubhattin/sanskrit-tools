@@ -42,7 +42,7 @@ export const dictKind = pgEnum('dict_kind', [
   'concordance',
 ]);
 
-export const lang = pgEnum('lang', ['sa', 'en', 'hi', 'kn']);
+export const lang = pgEnum('lang', ['sa', 'en', 'hi', 'kn', 'ta']);
 
 export const keyKind = pgEnum('key_kind', [
   /** The display headword itself */

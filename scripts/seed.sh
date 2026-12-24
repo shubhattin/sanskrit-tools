@@ -10,7 +10,7 @@
 #                                        # schema already exists (e.g. created by migrate/push):
 #                                        # empty our tables, load data only, restore the drizzle log
 #
-# Source mode: Cologne + ashtadhyayi.com downloads (pinned) → drizzle migrations → full import
+# Source mode: Cologne + ashtadhyayi.com + indic-dict downloads (pinned) → drizzle migrations → full import
 # (`--refs --force`) → verify.
 # Dump mode:   pg_restore --clean (schema + data + drizzle migration log) → verify.
 # Data-only:   TRUNCATE our tables → drizzle log (schema `drizzle`) → data of
@@ -47,6 +47,7 @@ export PG_DATABASE_URL="$URL"
 REDACTED=$(sed -E 's#//[^@]*@#//***@#' <<<"$URL")
 
 COUNTS_SQL="
+select * from (
 select 'dictionary' as kind, slug as name, entry_count::bigint as n from dictionaries
 union all select 'table', 'entries', count(*) from entries
 union all select 'table', 'entry_keys', count(*) from entry_keys
@@ -54,7 +55,8 @@ union all select 'table', 'sutras', count(*) from sutras
 union all select 'table', 'dhatus', count(*) from dhatus
 union all select 'table', 'paradigms', count(*) from paradigms
 union all select 'table', 'paradigm_forms', count(*) from paradigm_forms
-order by 1, 2"
+) c
+order by kind collate \"C\", name collate \"C\""
 
 # libpq tools (psql / pg_dump / pg_restore) need a CA for sslmode=verify-full:
 # use the system store unless the URL names one (PlanetScale URLs may omit it).
@@ -122,10 +124,12 @@ elif [[ -n "$DUMP" ]]; then
   pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error -d "$(libpq_url "$URL")" "$DUMP"
 else
   [[ -d dict_data ]] || { echo "dict_data/ is missing (or use --dump)" >&2; exit 1; }
-  echo "==> Cologne English→Sanskrit sources (pinned, checksummed)"
+  echo "==> Cologne sources (pinned, checksummed)"
   bash scripts/fetch-cologne.sh
   echo "==> ashtadhyayi.com sources (pinned, checksummed)"
   bash scripts/fetch-ashtadhyayi.sh
+  echo "==> indic-dict + IndoWordNet sources (pinned, checksummed)"
+  bash scripts/fetch-indic-dict.sh
   echo "==> migrations"
   [[ -d node_modules/drizzle-kit || -d schema/node_modules/drizzle-kit ]] || bun install --frozen-lockfile
   (cd schema && bunx drizzle-kit migrate)
