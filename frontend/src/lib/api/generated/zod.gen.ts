@@ -714,7 +714,8 @@ export const zAiEvent = z.union([
     z.object({
         passage: z.int().gte(0),
         reading: zAiPassage,
-        type: z.enum(['passage'])
+        type: z.enum(['passage']),
+        whole: z.boolean()
     }),
     z.object({
         passage: z.int().gte(0),

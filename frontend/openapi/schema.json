@@ -2200,10 +2200,11 @@
           },
           {
             "type": "object",
-            "description": "A passage read to its end: all of it, with the prose order.",
+            "description": "A passage read to its end, with the prose order. Not `whole`: some of it did not come.",
             "required": [
               "passage",
               "reading",
+              "whole",
               "type"
             ],
             "properties": {
@@ -2219,6 +2220,9 @@
                 "enum": [
                   "passage"
                 ]
+              },
+              "whole": {
+                "type": "boolean"
               }
             }
           },

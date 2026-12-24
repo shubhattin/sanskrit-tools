@@ -41,6 +41,8 @@ const SENTENCES = 24;
 /** …at the end of a line after this many, and in any case after this many (the server takes 80). */
 const LINES = 40;
 const MOST = 60;
+/** Characters of a passage (the server takes 2,000 with the spaces and daṇḍas between). */
+const MOST_CHARS = 1500;
 /** Lines of a verse written without ॥. */
 const VERSE_LINES = 4;
 
@@ -66,6 +68,7 @@ class Builder {
   private lines: Token[][] = [];
   private line: Token[] = [];
   private words = 0;
+  private chars = 0;
   /** Signs before the first word of what follows (॥ १ ॥ at the head of a verse). */
   private ahead = '';
 
@@ -77,7 +80,9 @@ class Builder {
       else this.ahead += `${raw} `;
       return;
     }
-    if (this.words >= MOST) this.end();
+    const chars = m[2]!.length + 3;
+    if (this.words >= MOST || this.chars + chars > MOST_CHARS) this.end();
+    this.chars += chars;
     this.line.push({
       before: this.ahead + m[1]!,
       word: m[2]!,
@@ -113,6 +118,7 @@ class Builder {
     this.lines = [];
     this.line = [];
     this.words = 0;
+    this.chars = 0;
   }
 }
 

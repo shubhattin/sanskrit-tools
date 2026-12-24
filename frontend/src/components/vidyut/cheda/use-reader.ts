@@ -195,13 +195,12 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
         dispatch({ do: 'chunk', passage: list[e.passage]!, index: e.index, chunk: e.chunk });
       } else if (e.type === 'passage') {
         const p = list[e.passage]!;
-        const whole = e.reading.chunks.every(Boolean);
         dispatch({
           do: 'passage',
           passage: p,
-          ai: { ...e.reading, status: whole ? 'done' : 'partial' }
+          ai: { ...e.reading, status: e.whole ? 'done' : 'partial' }
         });
-        if (whole) aiMemory.keepReading(qc, lang, passages[p]!.text, e.reading);
+        if (e.whole) aiMemory.keepReading(qc, lang, passages[p]!.text, e.reading);
       } else if (e.type === 'translation') {
         const p = list[e.passage]!;
         dispatch({ do: 'translated', passage: p, text: e.text });
@@ -295,12 +294,20 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       if (!within || !list.length) return;
       dispatch({ do: 'translate', passages: list });
       let error: string | undefined;
+      const open = new Set(list);
       try {
         for (let i = 0; i < list.length && !error; i += AI_STEP) {
           const step = list.slice(i, i + AI_STEP);
-          for await (const e of translateEvents({ ...texts(step[0]!, step), lang }, within.signal))
+          for await (const e of translateEvents(
+            { ...texts(step[0]!, step), lang },
+            within.signal
+          )) {
             error = take(e, step) ?? error;
+            if (e.type === 'translation') open.delete(step[e.passage]!);
+          }
         }
+        // Said out loud: what stays untranslated without an error is asked for again at once.
+        if (open.size) error ??= 'The AI did not translate every passage';
       } catch (e) {
         if (!isAbort(e)) error = messageOf(e);
       }

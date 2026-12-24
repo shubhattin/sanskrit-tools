@@ -121,8 +121,9 @@ pub struct AiPassage {
 }
 
 impl AiPassage {
+  /// Every word read, and the prose order with them.
   pub fn complete(&self) -> bool {
-    !self.chunks.is_empty() && self.chunks.iter().all(Option::is_some)
+    !self.chunks.is_empty() && self.chunks.iter().all(Option::is_some) && !self.anvaya.is_empty()
   }
 }
 

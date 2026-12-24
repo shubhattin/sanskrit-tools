@@ -78,6 +78,8 @@ export function useChangeText() {
   const qc = useQueryClient();
   const keyOf = (id: string) => chedaTextQuery(id).queryKey;
   return useMutation({
+    // One after another: each sends all the choices, so the last must arrive last.
+    scope: { id: 'cheda-text' },
     mutationFn: ({ id, change }: { id: string; change: Partial<ChangeChedaText> }) =>
       changeChedaText(id, change),
     onMutate: ({ id, change }) => {
@@ -86,9 +88,18 @@ export function useChangeText() {
       return { before };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: chedaTextsQuery().queryKey }),
-    onSettled: (text, error, { id }, context) => {
+    onSettled: (text, error, { id, change }, context) => {
       if (error) {
-        if (context?.before) qc.setQueryData(keyOf(id), context.before);
+        const before = context?.before;
+        // Only what nobody changed again since.
+        if (before)
+          qc.setQueryData(keyOf(id), (now) => {
+            if (!now) return now;
+            const back = { ...now } as Record<string, unknown>;
+            for (const k of Object.keys(change) as (keyof ChangeChedaText & keyof ChedaText)[])
+              if (now[k] === change[k]) back[k] = before[k];
+            return back as unknown as ChedaText;
+          });
         toast.error('Could not save the change', { description: error.message });
       } else if (text) {
         // Only what the server decides: another change may already be on its way.

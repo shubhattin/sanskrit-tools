@@ -51,6 +51,7 @@ export type AiEvent = {
     passage: number;
     reading: AiPassage;
     type: 'passage';
+    whole: boolean;
 } | {
     passage: number;
     text: string;

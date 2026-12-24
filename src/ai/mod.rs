@@ -291,33 +291,77 @@ async fn ask<T: Serialize + DeserializeOwned>(
   let content = complete(&model, &task, &input).await?;
   let mut answer: T = parse(&content).map_err(AiError::Upstream)?;
   check(&mut answer).map_err(AiError::Upstream)?;
-  store(db, key, task.kind, &model, &answer).await;
+  store(db, &Shelf::SHARED, &key, task.kind, &model, &answer).await;
   Ok(answer)
+}
+
+/// Whose cached answers a reader sees. The texts sent along with a passage can steer what the model
+/// says of it, so only an admin's answers serve everyone; another reader's serve that reader alone.
+#[derive(Clone)]
+pub struct Shelf(Option<String>);
+
+impl Shelf {
+  pub fn of(user: &AuthUserInner) -> Self {
+    Shelf((!user.admin).then(|| user.user_id.clone()))
+  }
+
+  /// For answers whose key holds all that was asked.
+  const SHARED: Shelf = Shelf(None);
+
+  /// The key an answer is kept under.
+  fn place(&self, key: &str) -> String {
+    match &self.0 {
+      Some(user) => cache_key("own", user, key),
+      None => key.to_string(),
+    }
+  }
+
+  /// Finds each key's answer among the rows: the shared one, else the reader's own.
+  fn pick<R>(&self, keys: Vec<String>, mut rows: HashMap<String, R>) -> HashMap<String, R> {
+    let mut found = HashMap::new();
+    for key in keys {
+      // A verse can come twice.
+      if found.contains_key(&key) {
+        continue;
+      }
+      if let Some(row) = rows.remove(&key).or_else(|| rows.remove(&self.place(&key))) {
+        found.insert(key, row);
+      }
+    }
+    found
+  }
 }
 
 /// The cached answers among these keys. A failed read only costs asking again.
 pub async fn cached<T: DeserializeOwned>(
   db: &DatabaseConnection,
+  shelf: &Shelf,
   keys: Vec<String>,
 ) -> HashMap<String, T> {
+  let mut places = keys.clone();
+  if shelf.0.is_some() {
+    places.extend(keys.iter().map(|k| shelf.place(k)));
+  }
   let rows = ai_cache::Entity::find()
-    .filter(ai_cache::Column::Key.is_in(keys))
+    .filter(ai_cache::Column::Key.is_in(places))
     .all(db)
     .await
     .unwrap_or_else(|e| {
       eprintln!("ai cache read: {e}");
       vec![]
     });
-  rows
+  let rows = rows
     .into_iter()
     .filter_map(|r| Some((r.key, serde_json::from_value(r.response).ok()?)))
-    .collect()
+    .collect();
+  shelf.pick(keys, rows)
 }
 
 /// A failed write only costs asking again.
 pub async fn store<T: Serialize>(
   db: &DatabaseConnection,
-  key: String,
+  shelf: &Shelf,
+  key: &str,
   kind: &str,
   model: &str,
   answer: &T,
@@ -327,7 +371,7 @@ pub async fn store<T: Serialize>(
     Err(e) => return eprintln!("ai cache write: {e}"),
   };
   let row = ai_cache::ActiveModel {
-    key: ActiveValue::Set(key),
+    key: ActiveValue::Set(shelf.place(key)),
     kind: ActiveValue::Set(kind.to_string()),
     model: ActiveValue::Set(model.to_string()),
     response: ActiveValue::Set(response),
@@ -556,6 +600,29 @@ mod tests {
       }
       _ => {}
     }
+  }
+
+  #[test]
+  fn readers_answers_stay_theirs() {
+    let reader = |id: &str, admin| {
+      Shelf::of(&AuthUserInner {
+        user_id: id.into(),
+        email: None,
+        admin,
+      })
+    };
+    let (a, b, admin) = (reader("a", false), reader("b", false), reader("c", true));
+    assert_eq!(admin.place("k"), "k");
+    assert_ne!(a.place("k"), "k");
+    assert_ne!(a.place("k"), b.place("k"));
+    // One reader's answer is there for that reader alone; an admin's comes before it for all.
+    let keys = || vec!["k".to_string(), "k".to_string(), "other".to_string()];
+    let own = || HashMap::from([(a.place("k"), 1)]);
+    assert_eq!(a.pick(keys(), own()), HashMap::from([("k".into(), 1)]));
+    assert!(b.pick(keys(), own()).is_empty());
+    assert!(admin.pick(keys(), own()).is_empty());
+    let both = HashMap::from([(a.place("k"), 1), ("k".to_string(), 2)]);
+    assert_eq!(a.pick(keys(), both), HashMap::from([("k".into(), 2)]));
   }
 
   #[test]

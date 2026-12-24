@@ -13,6 +13,7 @@ use super::reading::{AiPassage, AiWord, VERSION as READING};
 use crate::translit::{canon_key, deva_key, has_devanagari};
 use crate::vidyut::sandhi::canonical;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
 use utoipa::ToSchema;
@@ -192,14 +193,11 @@ pub struct Draft {
   pub outline: AiOutline,
 }
 
-/// `@3`: the lines of passage 3 follow.
-pub fn read_heading(line: &str) -> Option<usize> {
-  line
-    .strip_prefix('@')?
-    .trim()
-    .trim_end_matches(':')
-    .parse()
-    .ok()
+/// `@3`: the lines of passage 3 follow. `Some(None)`: a heading, but of what is not clear.
+pub fn read_heading(line: &str) -> Option<Option<usize>> {
+  let rest = line.strip_prefix('@')?.trim_start_matches(['[', ' ']);
+  let digits = rest.find(|c: char| !c.is_ascii_digit());
+  Some(rest[..digits.unwrap_or(rest.len())].parse().ok())
 }
 
 impl Draft {
@@ -284,8 +282,10 @@ impl Draft {
     }
     let chunk = |i: usize| self.words.0[i].members[0].1[0];
     let free = |i: &usize| chunk(*i) == chunk(n) && !self.used[*i];
-    let first = (0..n).rev().take_while(free).last().unwrap_or(n);
-    let last = (n..self.words.0.len()).take_while(free).last()?;
+    let near = members.len();
+    let first = (0..n).rev().take(near).take_while(free).last();
+    let first = first.unwrap_or(n);
+    let last = (n..self.words.0.len()).take(near).take_while(free).last()?;
     let fits = |r: &Range<usize>| {
       let words: Vec<&str> = self.words.0[r.clone()]
         .iter()
@@ -347,12 +347,25 @@ pub fn read_otherwise(reading: &AiPassage, chunk: usize) -> Option<String> {
   (!fits).then(|| words.join(" + "))
 }
 
+/// More members than any compound worth hyphenating has.
+const MOST_MEMBERS: usize = 24;
+
 /// Whether the members, in order, are these words: each word one or more of them.
 fn make_up(words: &[&str], members: &[&str]) -> bool {
-  let Some((first, rest)) = words.split_first() else {
-    return members.is_empty();
-  };
-  (1..=members.len()).any(|k| joins_into(first, &members[..k]) && make_up(rest, &members[k..]))
+  if members.len() > MOST_MEMBERS || words.len() > members.len() {
+    return false;
+  }
+  // How many members the words so far can take up.
+  let mut taken = BTreeSet::from([0]);
+  for word in words {
+    taken = taken
+      .into_iter()
+      .flat_map(|from| (from + 1..=members.len()).map(move |to| (from, to)))
+      .filter(|&(from, to)| joins_into(word, &members[from..to]))
+      .map(|(_, to)| to)
+      .collect();
+  }
+  taken.contains(&members.len())
 }
 
 /// Whether the members join into the word.
@@ -367,26 +380,36 @@ fn joins_into(word: &str, members: &[&str]) -> bool {
 /// Whether the members (SLP1) join into the word, allowing for what sandhi does at each joint: up to
 /// two sounds of the first and one of the second give way to at most two others.
 fn sounds_join(word: &str, members: &[String]) -> bool {
-  fn from(word: &str, first: &str, rest: &[String]) -> bool {
-    let Some((next, more)) = rest.split_first() else {
-      return word == first;
-    };
-    (0..=2.min(first.len().saturating_sub(1))).any(|lost| {
-      let Some(after) = word.strip_prefix(&first[..first.len() - lost]) else {
-        return false;
-      };
-      (0..=2.min(after.len())).any(|new| {
-        (0..=1.min(next.len().saturating_sub(1)))
-          .any(|gone| from(&after[new..], &next[gone..], more))
-      })
-    })
-  }
   // Letters are bytes in SLP1; what the model wrote may hold others.
-  word.is_ascii()
-    && members.iter().all(|m| !m.is_empty() && m.is_ascii())
-    && members
-      .split_first()
-      .is_some_and(|(first, rest)| from(word, first, rest))
+  if !word.is_ascii() || !members.iter().all(|m| !m.is_empty() && m.is_ascii()) {
+    return false;
+  }
+  // Where in the word the next member can stand, and how many of its sounds are gone. The places,
+  // not the ways to them: those multiply with every member.
+  let mut starts = BTreeSet::from([(0, 0)]);
+  for (i, member) in members.iter().enumerate() {
+    let Some(next) = members.get(i + 1) else {
+      return starts
+        .iter()
+        .any(|&(at, gone)| word[at..] == member[gone..]);
+    };
+    let mut ahead = BTreeSet::new();
+    for (at, gone) in starts {
+      let sounds = &member[gone..];
+      for lost in 0..=2.min(sounds.len() - 1) {
+        let kept = &sounds[..sounds.len() - lost];
+        if !word[at..].starts_with(kept) {
+          continue;
+        }
+        let end = at + kept.len();
+        for new in 0..=2.min(word.len() - end) {
+          ahead.extend((0..=1.min(next.len() - 1)).map(|gone| (end + new, gone)));
+        }
+      }
+    }
+    starts = ahead;
+  }
+  false
 }
 
 #[cfg(test)]
@@ -563,6 +586,22 @@ mod tests {
     }
   }
 
+  /// Every way to take a long compound apart is far too many: this would never end.
+  #[test]
+  fn long_compounds_take_no_time() {
+    let members = ["राज"; 40];
+    let word = "राज".repeat(40);
+    assert!(joins_into(&word, &members));
+    assert!(!joins_into(&format!("{word}न"), &members));
+    assert!(!make_up(&["राजराजराजराजः"; 12], &members[..MOST_MEMBERS]));
+    let mut p = passage(&[&members]);
+    p.chunks[0].as_mut().unwrap().chunk = format!("{word}नी");
+    assert!(read_otherwise(&p, 0).is_some());
+    let mut d = Draft::new(Words::of(&p), vec![]);
+    d.read(&format!("0 | 0 {}", members.join("-")));
+    assert_eq!(d.outline.lines.len(), 1);
+  }
+
   #[test]
   fn reports_real_misprints_only() {
     let mut d = draft(&[&["कर्माणी"], &["वनं"], &["धर्म्मः"]]);
@@ -577,7 +616,9 @@ mod tests {
       assert!(!d.read(no), "{no}");
     }
     assert_eq!(d.outline.misprints.len(), 1);
-    assert_eq!(read_heading("@12"), Some(12));
+    assert_eq!(read_heading("@12"), Some(Some(12)));
+    assert_eq!(read_heading("@[1] (verse 2):"), Some(Some(1)));
+    assert_eq!(read_heading("@ next"), Some(None));
     assert_eq!(read_heading("0 | 1"), None);
   }
 

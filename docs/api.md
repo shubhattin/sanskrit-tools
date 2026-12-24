@@ -335,7 +335,8 @@ interface AnvayaWord { text: string;
 interface AiPassage { chunks: (AiChunk | null)[]; anvaya: AnvayaWord[] }
 type AiEvent =                               // server-sent events, `data: <json>`; `passage` = index in the request
   | { type: 'chunk'; passage: number; index: number; chunk: AiChunk }        // as soon as it is read
-  | { type: 'passage'; passage: number; reading: AiPassage }                 // whole (at once if cached)
+  | { type: 'passage'; passage: number; reading: AiPassage; whole: boolean } // read to its end (at once if cached);
+                                             // not whole: words or the prose order did not come
   | { type: 'translation'; passage: number; text: string }
   | { type: 'outline'; passage: number; outline: AiOutline; done: boolean }  // as far as it is written
   | { type: 'error'; message: string }       // what came before stands
@@ -370,7 +371,8 @@ interface ChedaText extends ChedaTextSummary { text: string;
   10 s, for about $0.005 a verse. When nothing listed is right the model states the word with stem and
   tag; the server then finds or builds the analysis, so such a word declines and derives like any other.
 - **Cache** per passage and language. In a new language the reading stands and only the meanings are
-  asked for.
+  asked for. Texts sent along with a passage can steer what the model says of it, so answers to an admin
+  serve everyone and answers to another reader only that reader (`ai::Shelf`).
 - **Translation** only when the reader asks (`/translate`).
 - **खण्डान्वयः** (`/outline`, `src/ai/outline.rs`): the words of a passage laid out for explaining, the verb first
   and every word a step in under the one it explains, compounds hyphenated into their members; plus clear

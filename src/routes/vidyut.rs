@@ -472,7 +472,11 @@ pub(super) async fn kosha_ready() -> Result<(), ApiError> {
 async fn split_chunks(state: &AppState, text: &str) -> Result<Vec<ChunkSplit>, ApiError> {
   check_len(text)?;
   let chunks = sandhi::chunks(text)?;
-  let lattices: Vec<_> = chunks.iter().map(|c| sandhi::lattice(c)).collect();
+  // As Cheda reads them, with the next word in view: the AI chooses among those readings.
+  let next = |i: usize| chunks.get(i + 1).and_then(|n| n.chars().next());
+  let lattices: Vec<_> = (chunks.iter().enumerate())
+    .map(|(i, c)| sandhi::lattice_before(c, next(i)))
+    .collect();
   let pairs: Vec<_> = chunks.iter().map(|c| sandhi::two_word(c, 120)).collect();
   let mut keys: HashSet<String> = lattices.iter().flat_map(|l| l.words()).collect();
   keys.extend(

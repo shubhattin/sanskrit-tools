@@ -48,8 +48,11 @@ function store<T>(key: string, parse: (raw: unknown) => T) {
 /** The reader's own choices: `passage.chunk` → a split's label, `passage.chunk.word` → an analysis. */
 export type Choices = Record<string, string>;
 
+/** Characters of a text, here and in the library. */
+export const MAX_TEXT = 100_000;
+
 const openText = z.object({
-  text: z.string().max(100_000),
+  text: z.string().refine((t) => t.length <= MAX_TEXT || [...t].length <= MAX_TEXT),
   choices: z.record(z.string(), z.string()).catch({})
 });
 export type OpenText = z.infer<typeof openText>;

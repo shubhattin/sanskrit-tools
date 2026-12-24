@@ -93,16 +93,18 @@ export function useOutlines(
         cached_only: cachedOnly
       };
       let error: string | undefined;
+      const open = new Set(list);
       for await (const e of outlineEvents(body, signal)) {
         if (e.type === 'outline') {
           const p = list[e.passage]!;
           dispatch({ do: 'take', passage: p, outline: { ...e.outline, whole: e.done } });
-          if (e.done) aiMemory.keepOutline(qc, lang, passages[p]!.text, e.outline);
+          if (e.done) {
+            open.delete(p);
+            aiMemory.keepOutline(qc, lang, passages[p]!.text, e.outline);
+          }
         } else if (e.type === 'error') error = e.message;
-        else if (e.type === 'done' && e.missing.length)
-          error ??= 'The AI did not finish every passage';
       }
-      return error;
+      return error ?? (open.size ? 'The AI did not finish every passage' : undefined);
     },
     [passages, lang, qc]
   );

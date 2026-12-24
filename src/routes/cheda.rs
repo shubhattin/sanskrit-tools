@@ -20,7 +20,7 @@ use crate::ai::outline::{
 use crate::ai::reading::{
   self, AiChunk, AiPassage, AiWord, GlossLang, Line, align_anvaya, read_key, translation_key,
 };
-use crate::ai::{self, AiError, Effort};
+use crate::ai::{self, AiError, Effort, Shelf};
 use crate::auth::AuthUser;
 use crate::state::AppState;
 use crate::vidyut::chandas::{self, Fit, MeterMatch};
@@ -222,10 +222,11 @@ pub enum AiEvent {
     index: usize,
     chunk: AiChunk,
   },
-  /// A passage read to its end: all of it, with the prose order.
+  /// A passage read to its end, with the prose order. Not `whole`: some of it did not come.
   Passage {
     passage: usize,
     reading: AiPassage,
+    whole: bool,
   },
   Translation {
     passage: usize,
@@ -349,6 +350,7 @@ pub async fn ai_cheda(
     },
   )?;
   let model = ai::model();
+  let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let key = |lang, p: usize| read_key(&model, lang, &texts[p]);
   let all = 0..texts.len();
@@ -363,7 +365,7 @@ pub async fn ai_cheda(
     .flat_map(|&l| all.clone().map(move |p| (l, p)))
     .map(|(l, p)| key(l, p))
     .collect();
-  let cached: HashMap<String, AiPassage> = ai::cached(&state.db, keys).await;
+  let cached: HashMap<String, AiPassage> = ai::cached(&state.db, &shelf, keys).await;
 
   let (tx, rx) = unbounded_channel();
   let mut ask: Vec<usize> = Vec::new();
@@ -373,6 +375,7 @@ pub async fn ai_cheda(
       let _ = tx.send(AiEvent::Passage {
         passage: p,
         reading,
+        whole: true,
       });
     } else if let Some(other) = langs[1..]
       .iter()
@@ -402,6 +405,7 @@ pub async fn ai_cheda(
   }
   let job = Job {
     state,
+    shelf,
     model,
     lang: r.lang,
     texts,
@@ -418,6 +422,7 @@ pub async fn ai_cheda(
 
 struct Job {
   state: AppState,
+  shelf: Shelf,
   model: String,
   lang: GlossLang,
   texts: Vec<String>,
@@ -432,12 +437,19 @@ struct Open {
   read: Vec<Option<AiChunk>>,
   anvaya: Vec<(String, bool)>,
   sent: bool,
+  whole: bool,
 }
 
 impl Open {
   fn reading(&self) -> AiPassage {
+    let mut anvaya = self.anvaya.clone();
+    let mut words = self.read.iter().flatten().flat_map(|c| &c.words);
+    // The order of a single word goes without saying.
+    if let (true, Some(only), None) = (anvaya.is_empty(), words.next(), words.next()) {
+      anvaya.push((only.word.clone(), false));
+    }
     AiPassage {
-      anvaya: align_anvaya(self.anvaya.clone(), &self.read),
+      anvaya: align_anvaya(anvaya, &self.read),
       chunks: self.read.clone(),
     }
   }
@@ -452,7 +464,15 @@ impl Job {
 
   async fn keep(&self, passage: usize, reading: &AiPassage) {
     let key = read_key(&self.model, self.lang, &self.texts[passage]);
-    ai::store(&self.state.db, key, "cheda", &self.model, reading).await;
+    ai::store(
+      &self.state.db,
+      &self.shelf,
+      &key,
+      "cheda",
+      &self.model,
+      reading,
+    )
+    .await;
   }
 
   /// Sends a passage that is through, and keeps it when nothing is missing.
@@ -461,12 +481,14 @@ impl Job {
       return;
     }
     let reading = open.reading();
-    if reading.complete() && !reading.anvaya.is_empty() {
+    open.whole = reading.complete();
+    if open.whole {
       self.keep(open.passage, &reading).await;
     }
     let _ = self.tx.send(AiEvent::Passage {
       passage: open.passage,
       reading,
+      whole: open.whole,
     });
   }
 
@@ -483,6 +505,7 @@ impl Job {
         chunks: places(chunks).collect(),
         anvaya: vec![],
         sent: false,
+        whole: false,
       })
       .collect();
     if let Err(e) = self.read_into(&passages, &mut open).await {
@@ -495,7 +518,7 @@ impl Job {
     }
     open
       .iter()
-      .filter(|o| o.read.iter().any(Option::is_none))
+      .filter(|o| !o.whole)
       .map(|o| o.passage)
       .collect()
   }
@@ -595,6 +618,7 @@ impl Job {
       let _ = self.tx.send(AiEvent::Passage {
         passage: p,
         reading,
+        whole,
       });
     }
     missing
@@ -691,12 +715,13 @@ pub async fn ai_translate(
 ) -> Result<Response, ApiError> {
   check_passages(&r.passages, MAX_PASSAGES)?;
   let model = ai::model();
+  let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let keys: Vec<String> = texts
     .iter()
     .map(|t| translation_key(&model, r.lang, t))
     .collect();
-  let cached: HashMap<String, String> = ai::cached(&state.db, keys.clone()).await;
+  let cached: HashMap<String, String> = ai::cached(&state.db, &shelf, keys.clone()).await;
   let (tx, rx) = unbounded_channel();
   let mut ask: Vec<usize> = Vec::new();
   for (p, key) in keys.iter().enumerate() {
@@ -717,6 +742,7 @@ pub async fn ai_translate(
   ai::check_rate_limit(&auth, ask.len())?;
   let job = Job {
     state,
+    shelf,
     model,
     lang: r.lang,
     texts,
@@ -757,7 +783,8 @@ impl Job {
       ask.remove(at);
       ai::store(
         &self.state.db,
-        keys[p].clone(),
+        &self.shelf,
+        &keys[p],
         "translate",
         &self.model,
         &text,
@@ -818,9 +845,11 @@ pub async fn ai_outline(
   };
   check_passages(&r.passages, most)?;
   let model = ai::model();
+  let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let reading_keys: Vec<String> = texts.iter().map(|t| read_key(&model, r.lang, t)).collect();
-  let readings: HashMap<String, AiPassage> = ai::cached(&state.db, reading_keys.clone()).await;
+  let readings: HashMap<String, AiPassage> =
+    ai::cached(&state.db, &shelf, reading_keys.clone()).await;
   let mut missing: Vec<usize> = Vec::new();
   let mut read: Vec<ToOutline> = Vec::new();
   for (passage, k) in reading_keys.iter().enumerate() {
@@ -839,7 +868,7 @@ pub async fn ai_outline(
   }
 
   let keys = read.iter().map(|o| o.key.clone()).collect();
-  let cached: HashMap<String, AiOutline> = ai::cached(&state.db, keys).await;
+  let cached: HashMap<String, AiOutline> = ai::cached(&state.db, &shelf, keys).await;
   let (tx, rx) = unbounded_channel();
   let mut ask: Vec<ToOutline> = Vec::new();
   for o in read {
@@ -865,6 +894,7 @@ pub async fn ai_outline(
   ai::check_rate_limit(&auth, ask.len())?;
   let job = Job {
     state,
+    shelf,
     model,
     lang: r.lang,
     texts,
@@ -927,7 +957,7 @@ impl Job {
         return Ok(());
       }
       if let Some(p) = read_heading(&line) {
-        if let Some(before) = open.replace(p) {
+        if let Some(before) = std::mem::replace(&mut open, p) {
           self.finish_outline(before, &mut drafts, ask).await;
         }
       } else if let Some(p) = open
@@ -963,7 +993,8 @@ impl Job {
     let o = ask.remove(at);
     ai::store(
       &self.state.db,
-      o.key,
+      &self.shelf,
+      &o.key,
       "outline",
       &self.model,
       &draft.outline,
@@ -990,6 +1021,43 @@ mod tests {
     assert!(check_passages(&["अ".repeat(MAX_PASSAGE_CHARS + 1)], 1).is_err());
     assert!(passage_chunks(&"च ".repeat(MAX_PASSAGE_WORDS)).is_ok());
     assert!(passage_chunks(&"च ".repeat(MAX_PASSAGE_WORDS + 1)).is_err());
+  }
+
+  #[test]
+  fn whole_is_every_word_and_their_order() {
+    let chunk = |words: &[&str]| {
+      let word = |w: &&str| AiWord {
+        word: w.to_string(),
+        analysis_key: None,
+        gloss: "x".into(),
+      };
+      Some(AiChunk {
+        chunk: words.concat(),
+        words: words.iter().map(word).collect(),
+        parts: None,
+      })
+    };
+    let open = |read, anvaya: &[&str]| Open {
+      passage: 0,
+      chunks: vec![],
+      read,
+      anvaya: anvaya.iter().map(|w| (w.to_string(), false)).collect(),
+      sent: false,
+      whole: false,
+    };
+    let two = || vec![chunk(&["रामः"]), chunk(&["गच्छति"])];
+    assert!(open(two(), &["रामः", "गच्छति"]).reading().complete());
+    assert!(!open(two(), &[]).reading().complete());
+    assert!(
+      !open(vec![chunk(&["रामः"]), None], &["रामः"])
+        .reading()
+        .complete()
+    );
+    // One word has one order.
+    let one = open(vec![chunk(&["अथ"])], &[]).reading();
+    assert!(one.complete());
+    assert_eq!(one.anvaya[0].at, Some([0, 0]));
+    assert!(!open(vec![chunk(&["तथा", "एव"])], &[]).reading().complete());
   }
 
   #[test]

@@ -18,6 +18,7 @@ import {
 } from '@/lib/vidyut/cheda';
 import {
   chedaPrefs,
+  MAX_TEXT,
   openTextStore,
   setChedaPrefs,
   useOpenText,
@@ -179,17 +180,15 @@ const NONE: Choices = {};
 function useSaveText() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { mutate: change } = useChangeText();
   return useMutation({
     // Strict mode and a quick second Read ask twice; the server keeps one row per text.
     mutationFn: (text: string) => saveChedaText(text, chedaPrefs.get().lang),
     onSuccess: async (saved: ChedaText, text) => {
       // Another text was opened meanwhile, or this one was put away.
       if (openTextStore.get()?.text !== text) return;
-      const choices = openTextStore.get()?.choices ?? {};
-      qc.setQueryData(chedaTextQuery(saved.id).queryKey, {
-        ...saved,
-        choices: { ...saved.choices, ...choices }
-      });
+      const withChoices = () => ({ ...saved.choices, ...openTextStore.get()?.choices });
+      qc.setQueryData(chedaTextQuery(saved.id).queryKey, { ...saved, choices: withChoices() });
       void qc.invalidateQueries({ queryKey: chedaTextsQuery().queryKey });
       await navigate({
         to: '/vidyut/cheda/$id',
@@ -197,6 +196,11 @@ function useSaveText() {
         search: (prev) => prev,
         replace: true
       });
+      // Choices made on this device before the text had its place go with it.
+      const local = openTextStore.get();
+      if (local?.text !== text) return;
+      if (Object.keys(local.choices).length)
+        change({ id: saved.id, change: { choices: withChoices() } });
       openTextStore.set(null);
     },
     onError: (e) => toast.error('The text could not be saved', { description: e.message })
@@ -216,12 +220,14 @@ function Composer({
 }) {
   const [text, setText] = useState(initial);
   const words = countWords(text);
+  // Counted as the server does; what is far under the limit need not be.
+  const tooLong = text.length > MAX_TEXT && [...text].length > MAX_TEXT;
   return (
     <form
       className="flex max-w-4xl flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) onRead(text.trim());
+        if (text.trim() && !tooLong) onRead(text.trim());
       }}
     >
       <DevaTextarea
@@ -233,7 +239,7 @@ function Composer({
         placeholder={'A verse, a chapter or a whole text, as written\nधर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः।'}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" size="sm" disabled={!text.trim()}>
+        <Button type="submit" size="sm" disabled={!text.trim() || tooLong}>
           <ScanTextIcon aria-hidden /> Read
         </Button>
         {onCancel ? (
@@ -241,7 +247,11 @@ function Composer({
             <XIcon aria-hidden /> Cancel
           </Button>
         ) : null}
-        {words > 0 ? (
+        {tooLong ? (
+          <span role="alert" className="ml-1 text-xs text-destructive">
+            Too long: at most {MAX_TEXT.toLocaleString('en-IN')} characters at a time
+          </span>
+        ) : words > 0 ? (
           <span className="ml-1 text-xs text-muted-foreground tabular-nums">
             {words.toLocaleString('en-IN')} {words === 1 ? 'word' : 'words'}
           </span>
