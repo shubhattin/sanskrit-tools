@@ -527,14 +527,13 @@ fn samasa(padas: &[SamasaPada], kind: SamasaKind) -> Result<Samasa> {
     .map_err(|e| super::InputError(e.to_string()))
 }
 
-// Many stems do not decline from their bare text: महत् lengthens its vowel because of its uṇādi
-// suffix (6.4.10), भगवत् because of matup (6.4.14), गच्छत् takes num because of śatṛ (7.1.70), धनुस्
+// Root nouns and their compounds (राजश्री, सुधी, स्वयम्भू, आशिस्) and महत् (सुमहत्) decline from their
+// bare text. Many other stems do not: भगवत् lengthens its vowel because of matup (6.4.14), गच्छत् takes num because of śatṛ (7.1.70), धनुस्
 // turns s into ṣ because the s belongs to a suffix, and लता / नदी drop the nominative s only after
 // ṅī / āp (6.1.68). For a typed stem the functions below find that structure.
 
 /// Stems that need their (mostly uṇādi) derivation to decline.
 const DERIVED_STEMS: &[(&str, &str, Gana, Krt)] = &[
-  ("mahat", "maha~", Gana::Bhvadi, Krt::Unadi(Unadi::ati)),
   ("Bavat", "BA\\", Gana::Adadi, Krt::Unadi(Unadi::qavatu)),
   ("vidvas", "vida~", Gana::Adadi, Krt::Base(BaseKrt::Satf)),
   ("ap", "A\\px~", Gana::Svadi, Krt::Unadi(Unadi::kvip)),
@@ -552,12 +551,6 @@ const DERIVED_STEMS: &[(&str, &str, Gana, Krt)] = &[
     Gana::Bhvadi,
     Krt::Unadi(Unadi::isin),
   ),
-  // Root nouns: iyaṅ / uvaṅ (श्रियौ, भुवौ; 6.4.77) needs the root.
-  ("SrI", "SriY", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
-  ("DI", "DyE\\", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
-  ("hrI", "hrI\\", Gana::Juhotyadi, Krt::Base(BaseKrt::kvip)),
-  ("BI", "YiBI\\", Gana::Juhotyadi, Krt::Base(BaseKrt::kvip)),
-  ("BU", "BU", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
   // Final sounds that come from the root: गीः, पूः, दिक्.
   ("gir", "gF", Gana::Kryadi, Krt::Base(BaseKrt::kvip)),
   ("pur", "pF", Gana::Kryadi, Krt::Base(BaseKrt::kvip)),
@@ -572,7 +565,9 @@ const NOT_NI: &[&str] = &[
   "avI",
   "suDI",
   "praDI",
+  "starI",
   "senAnI",
+  "grAmaRI",
   "vAtapramI",
 ];
 /// Polysyllabic root nouns in -ā (विश्वपाः).
@@ -640,10 +635,15 @@ fn resolve_stem(slp1: &str, linga: LingaId) -> Result<Pratipadika> {
   if let Some(p) = derived_stem(slp1) {
     return Ok(p);
   }
+  if let Some(x) = slp1.strip_suffix("Siz") {
+    // आशिष्, as आशिस् often appears in books.
+    return Ok(Pratipadika::basic(slp1_string(&format!("{x}Sis"))?));
+  }
   if linga == LingaId::Stri && is_nyap(slp1) {
     return Ok(Pratipadika::nyap(slp1_string(slp1)?));
   }
-  if slp1.len() >= 4 && slp1.ends_with("at") {
+  // महत् and its compounds are not the participle of √मह्.
+  if slp1.len() >= 4 && slp1.ends_with("at") && !slp1.ends_with("mahat") {
     // -avat can be either (धावत् running, not धा + मतुप्): an attested participle comes first. A
     // possessive in -mat is clear, and doesn't load the kosha.
     let satr = || super::kosha::satr_stem(slp1);
@@ -1549,6 +1549,18 @@ mod tests {
       // No num after a reduplicated root (7.1.78).
       ("ददत्", "ददत् ददतौ ददतः"),
       ("मरुत्", "मरुत् मरुतौ मरुतः"),
+      // Compounds of महत् too (7.1.70, 6.4.10).
+      ("सुमहत्", "सुमहान् सुमहान्तौ सुमहान्तः"),
+      ("परममहत्", "परममहान् परममहान्तौ परममहान्तः"),
+      ("अतिमहत्", "अतिमहान् अतिमहान्तौ अतिमहान्तः"),
+      // Root nouns: iyaṅ / uvaṅ (6.4.77, 6.4.85), yaṇ after a gati or kāraka (6.4.82–84).
+      ("सुधी", "सुधीः सुधियौ सुधियः"),
+      ("मन्दधी", "मन्दधीः मन्दधियौ मन्दधियः"),
+      ("प्रधी", "प्रधीः प्रध्यौ प्रध्यः"),
+      ("सेनानी", "सेनानीः सेनान्यौ सेनान्यः"),
+      ("स्वयम्भू", "स्वयम्भूः स्वयम्भुवौ स्वयम्भुवः"),
+      ("प्रभू", "प्रभूः प्रभुवौ प्रभुवः"),
+      ("वर्षाभू", "वर्षाभूः वर्षाभ्वौ वर्षाभ्वः"),
     ] {
       assert_eq!(nominatives(stem, LingaId::Pum), forms, "{stem}");
     }
@@ -1563,6 +1575,8 @@ mod tests {
       ("वपुस्", "वपुः वपुषी वपूंषि"),
       ("मनस्", "मनः मनसी मनांसि"),
       ("जगत्", "जगत् जगती जगन्ति"),
+      ("सुमहत्", "सुमहत् सुमहती सुमहान्ति"),
+      ("सुधी", "सुधि सुधिनी सुधीनि"),
     ] {
       assert_eq!(nominatives(stem, LingaId::Napumsaka), forms, "{stem}");
     }
@@ -1593,6 +1607,14 @@ mod tests {
       ("मातृ", "माता मातरौ मातरः"),
       ("महत्", "महती महत्यौ महत्यः"),
       ("गच्छत्", "गच्छन्ती गच्छन्त्यौ गच्छन्त्यः"),
+      ("सुमहत्", "सुमहती सुमहत्यौ सुमहत्यः"),
+      ("राजश्री", "राजश्रीः राजश्रियौ राजश्रियः"),
+      ("परमश्री", "परमश्रीः परमश्रियौ परमश्रियः"),
+      ("सुधी", "सुधीः सुधियौ सुधियः"),
+      ("ओषधी", "ओषधी ओषध्यौ ओषध्यः"),
+      ("आशिस्", "आशीः आशिषौ आशिषः"),
+      ("आशिष्", "आशीः आशिषौ आशिषः"),
+      ("शुभाशिस्", "शुभाशीः शुभाशिषौ शुभाशिषः"),
     ] {
       assert_eq!(nominatives(stem, LingaId::Stri), forms, "{stem}");
     }
@@ -1612,6 +1634,40 @@ mod tests {
       // The derivation shown for it ends in the same word.
       let d = derive(&WordSpec::Stryanta { stem }).unwrap();
       assert!(d.iter().all(|d| d.text == stri));
+    }
+  }
+
+  #[test]
+  fn declines_all_cases() {
+    use VacanaId::*;
+    use VibhaktiId::*;
+    let cell = |stem: &str, linga, vibhakti: VibhaktiId, vacana: VacanaId| {
+      let d = decline(&StemArgs::Basic { stem: stem.into() }, linga).unwrap();
+      d.forms[vibhakti as usize][vacana as usize].join("/")
+    };
+    for (stem, linga, vibhakti, vacana, form) in [
+      ("सुमहत्", LingaId::Pum, Dvitiya, Eka, "सुमहान्तम्"),
+      ("सुमहत्", LingaId::Pum, Dvitiya, Bahu, "सुमहतः"),
+      ("सुमहत्", LingaId::Pum, Trtiya, Eka, "सुमहता"),
+      ("सुमहत्", LingaId::Pum, Caturthi, Eka, "सुमहते"),
+      ("सुमहत्", LingaId::Pum, Sambodhana, Eka, "सुमहन्"),
+      ("आशिस्", LingaId::Stri, Trtiya, Eka, "आशिषा"),
+      ("आशिस्", LingaId::Stri, Trtiya, Dvi, "आशीर्भ्याम्"),
+      ("आशिस्", LingaId::Stri, Trtiya, Bahu, "आशीर्भिः"),
+      ("आशिस्", LingaId::Stri, Saptami, Bahu, "आशीष्षु/आशीःषु"),
+      ("राजश्री", LingaId::Stri, Dvitiya, Eka, "राजश्रियम्"),
+      ("राजश्री", LingaId::Stri, Sambodhana, Eka, "राजश्रीः"),
+      ("सुधी", LingaId::Pum, Dvitiya, Eka, "सुधियम्"),
+      ("सुधी", LingaId::Pum, Saptami, Eka, "सुधियि"),
+      ("स्वयम्भू", LingaId::Pum, Caturthi, Eka, "स्वयम्भुवे"),
+      ("सेनानी", LingaId::Pum, Saptami, Eka, "सेनान्याम्"),
+      // 7.1.75 only before vowels.
+      ("दधि", LingaId::Napumsaka, Trtiya, Eka, "दध्ना"),
+      ("दधि", LingaId::Napumsaka, Trtiya, Dvi, "दधिभ्याम्"),
+      ("दधि", LingaId::Napumsaka, Sasthi, Bahu, "दध्नाम्"),
+    ] {
+      let got = cell(stem, linga, vibhakti, vacana);
+      assert_eq!(got, form, "{stem} {vibhakti:?} {vacana:?}");
     }
   }
 
