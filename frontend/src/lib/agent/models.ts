@@ -3,18 +3,19 @@ import type { AgentModelId } from './types';
 export type { AgentModelId };
 
 export const AGENT_MODELS: Record<AgentModelId, { label: string; hint: string }> = {
-  'gpt-6-luna': { label: 'GPT-6 Luna', hint: 'Default · balanced reasoning and cost' },
+  'gemini-helium': { label: 'Gemini 4 Helium', hint: 'Default · fast Sanskrit & reasoning' },
+  'gpt-6-luna': { label: 'GPT-6 Luna', hint: 'Balanced reasoning and cost' },
   'claude-sonnet-5.5': { label: 'Claude Sonnet 5.5', hint: 'Strong Sanskrit and commentary prose' }
 };
 
 export const AGENT_MODEL_IDS = Object.keys(AGENT_MODELS) as AgentModelId[];
 
-export const DEFAULT_AGENT_MODEL: AgentModelId = 'gpt-6-luna';
+export const DEFAULT_AGENT_MODEL: AgentModelId = 'gemini-helium';
 
 const STORAGE_KEY = 'sans-dict-agent-model';
 
 export function isAgentModelId(value: unknown): value is AgentModelId {
-  return value === 'gpt-6-luna' || value === 'claude-sonnet-5.5';
+  return value === 'gemini-helium' || value === 'gpt-6-luna' || value === 'claude-sonnet-5.5';
 }
 
 export function loadStoredModel(): AgentModelId {

@@ -1,5 +1,10 @@
 import { ChevronDownIcon, CpuIcon } from 'lucide-react';
-import { AGENT_MODEL_IDS, AGENT_MODELS, type AgentModelId } from '@/lib/agent/models';
+import {
+  AGENT_MODEL_IDS,
+  AGENT_MODELS,
+  isAgentModelId,
+  type AgentModelId
+} from '@/lib/agent/models';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -44,7 +49,7 @@ export function ModelPicker({
           <DropdownMenuRadioGroup
             value={value}
             onValueChange={(next) => {
-              if (next === 'gpt-6-luna' || next === 'claude-sonnet-5.5') onChange(next);
+              if (isAgentModelId(next)) onChange(next);
             }}
           >
             {AGENT_MODEL_IDS.map((id) => (

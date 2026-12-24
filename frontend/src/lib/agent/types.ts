@@ -5,7 +5,7 @@
 import type { UIMessage } from 'ai';
 import type { Dhatu, ParadigmTable } from '@/lib/api/types';
 
-export type AgentModelId = 'gpt-6-luna' | 'claude-sonnet-5.5';
+export type AgentModelId = 'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5';
 
 export interface AgentChatSummary {
   id: string;
