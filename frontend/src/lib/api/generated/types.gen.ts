@@ -4,42 +4,99 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type AiCheda = {
+export type AiChedaRequest = {
     /**
-     * Prose word order (अन्वयः) in Devanagari.
+     * What stands before them, for the sense.
      */
-    anvaya: string;
+    before?: Array<string>;
     /**
-     * One per chunk of the text, in order.
+     * Only what was read before: no model call.
      */
-    chunks: Array<AiChunk>;
+    cached_only?: boolean;
     /**
-     * Optional brief grammatical/interpretive note.
+     * Language of the meanings.
      */
-    note?: string | null;
+    lang?: GlossLang;
     /**
-     * Clear, faithful English translation.
+     * The passages as sent to `/api/vidyut/cheda`, up to 12 (60 with `cached_only`).
      */
-    translation: string;
+    passages: Array<string>;
 };
 
 export type AiChunk = {
     /**
-     * Original written chunk (Devanagari).
+     * Written chunk (Devanagari).
      */
     chunk: string;
     /**
-     * Corrected Devanagari words when none of the candidate readings is right; null otherwise.
+     * The same words with their analyses, when the chunk's candidates do not have them all: another
+     * split, or an analysis the grammar did not list.
      */
-    override_words?: Array<string> | null;
+    parts?: Array<Part> | null;
     /**
-     * Chosen 0-based index into `ChunkSplit.readings`; null when using `override_words`.
-     */
-    reading_index?: number | null;
-    /**
-     * Contextual analysis & gloss for each word of the chosen reading (or `override_words`).
+     * The words of the right reading, in order.
      */
     words: Array<AiWord>;
+};
+
+/**
+ * What the AI streams send (server-sent events, one JSON object each).
+ */
+export type AiEvent = {
+    chunk: AiChunk;
+    index: number;
+    passage: number;
+    type: 'chunk';
+} | {
+    passage: number;
+    reading: AiPassage;
+    type: 'passage';
+} | {
+    passage: number;
+    text: string;
+    type: 'translation';
+} | {
+    done: boolean;
+    outline: AiOutline;
+    passage: number;
+    type: 'outline';
+} | {
+    message: string;
+    type: 'error';
+} | {
+    missing: Array<number>;
+    type: 'done';
+};
+
+export type AiOutline = {
+    lines: Array<OutlineLine>;
+    misprints: Array<Misprint>;
+};
+
+export type AiOutlineRequest = {
+    /**
+     * Only outlines made before: no model call.
+     */
+    cached_only?: boolean;
+    /**
+     * Language they were read in: the outline is of that reading's words.
+     */
+    lang?: GlossLang;
+    /**
+     * Passages the AI has read, as sent to `/api/vidyut/ai/cheda`, up to 12 (60 with `cached_only`).
+     */
+    passages: Array<string>;
+};
+
+/**
+ * A passage read; what the cache keeps.
+ */
+export type AiPassage = {
+    anvaya: Array<AnvayaWord>;
+    /**
+     * One per chunk of the passage, in order; null where the model gave no usable answer.
+     */
+    chunks: Array<null | AiChunk>;
 };
 
 export type AiPick = {
@@ -57,31 +114,50 @@ export type AiPick = {
     reason: string;
 };
 
+export type AiTranslateRequest = {
+    before?: Array<string>;
+    lang?: GlossLang;
+    /**
+     * The passages as sent to `/api/vidyut/cheda`, up to 12.
+     */
+    passages: Array<string>;
+};
+
+/**
+ * A word of the chosen reading, in its context.
+ */
 export type AiWord = {
     /**
-     * Exact `PadaInfo.key` from candidate analyses if one matches; null otherwise.
+     * `PadaInfo.key` of the analysis that fits here; null when nothing is known of the word.
      */
     analysis_key?: string | null;
     /**
-     * Brief contextual English gloss (2–6 words).
+     * Meaning here, in the language asked for (a few words).
      */
     gloss: string;
     /**
-     * Concise grammatical tag (e.g. "m. loc. sg.", "pres. 3pl.", "ind.").
-     */
-    grammar: string;
-    /**
-     * Base stem or dhātu in Devanagari (always filled).
-     */
-    lemma: string;
-    /**
-     * Word as it appears in this chunk's reading (Devanagari).
+     * The word, as in the reading (Devanagari).
      */
     word: string;
 };
 
 export type Akshara = {
     varnas: Array<Varna>;
+};
+
+/**
+ * A word of the prose order.
+ */
+export type AnvayaWord = {
+    /**
+     * The word of the passage it is: [chunk, word]. Null for a word the model supplied.
+     */
+    at?: Array<number> | null;
+    /**
+     * In parentheses: understood, not in the text.
+     */
+    supplied: boolean;
+    text: string;
 };
 
 export type BrowseItem = {
@@ -97,6 +173,73 @@ export type BrowseResponse = {
     center: number;
     dictionary: Dictionary;
     items: Array<BrowseItem>;
+};
+
+/**
+ * What to change; a field left out stays.
+ */
+export type ChangeChedaText = {
+    /**
+     * All the choices (they replace the saved ones).
+     */
+    choices?: {
+        [key: string]: string;
+    } | null;
+    lang?: null | GlossLang;
+    pinned?: boolean | null;
+    text?: string | null;
+    title?: string | null;
+};
+
+export type ChedaChunk = {
+    /**
+     * A written word (what stands between two spaces).
+     */
+    chunk: string;
+    /**
+     * How it reads as words, likeliest first.
+     */
+    readings: Array<Reading>;
+};
+
+export type ChedaPassage = {
+    chunks: Array<ChedaChunk>;
+    meter?: null | MeterMatch;
+};
+
+export type ChedaRequest = {
+    /**
+     * 1 to 12 passages in Devanagari, in order (a verse, a sentence or two), each up to 80 words,
+     * together up to 400.
+     */
+    passages: Array<string>;
+};
+
+export type ChedaText = ChedaTextSummary & {
+    /**
+     * The reader's own choices, by the page's keys (passage, chunk, word).
+     */
+    choices: {
+        [key: string]: string;
+    };
+    text: string;
+};
+
+export type ChedaTextSummary = {
+    created_at: string;
+    id: string;
+    lang: GlossLang;
+    pinned: boolean;
+    /**
+     * The start of the text.
+     */
+    preview: string;
+    title: string;
+    /**
+     * Last saved again or changed.
+     */
+    updated_at: string;
+    words: number;
 };
 
 export type ChunkSplit = {
@@ -261,6 +404,11 @@ export type FormAnalysis = {
     source: string;
 };
 
+/**
+ * Languages the model writes meanings and translations in.
+ */
+export type GlossLang = 'en' | 'hi' | 'bn' | 'mr' | 'ta' | 'te' | 'kn' | 'ml' | 'gu' | 'pa' | 'or' | 'as' | 'ne';
+
 export type JoinRequest = {
     /**
      * Devanagari words, in order.
@@ -361,12 +509,43 @@ export type MeterPada = {
     yati: Array<number>;
 };
 
+export type Misprint = {
+    /**
+     * What it should be.
+     */
+    right: string;
+    /**
+     * As it stands in the text.
+     */
+    written: string;
+};
+
 export type OptionalRule = {
     /**
      * Whether this derivation applied the optional rule.
      */
     applied: boolean;
     rule: RuleRef;
+};
+
+export type OutlineLine = {
+    /**
+     * 0: a main idea. Each further step explains the nearest line above that is one step less deep.
+     */
+    depth: number;
+    words: Array<OutlineWord>;
+};
+
+export type OutlineWord = {
+    /**
+     * The words of the passage it is, each [chunk, word]. Empty: understood, not in the text (or not
+     * there a second time).
+     */
+    at: Array<Array<number>>;
+    /**
+     * As shown: a compound with hyphens between its members (अव्याज-कृपाम्).
+     */
+    text: string;
 };
 
 export type PadaId = 'parasmaipada' | 'atmanepada';
@@ -461,6 +640,11 @@ export type Reading = {
      * `तथा✓ + एव✓` (✓ = known): the reading in one line.
      */
     label: string;
+    /**
+     * Share of the chunk's readings (0–1, all together 1), by the optimizer's cost and cheda's vote:
+     * a rough ranking, not a probability. Never rises down the list.
+     */
+    likelihood: number;
     parts: Array<Part>;
 };
 
@@ -564,6 +748,11 @@ export type SandhiRule = {
      * Start of the second word.
      */
     second: string;
+};
+
+export type SaveChedaText = {
+    lang?: GlossLang;
+    text: string;
 };
 
 export type ScannedLine = {
@@ -1189,7 +1378,7 @@ export type SutrasGetResponses = {
 export type SutrasGetResponse = SutrasGetResponses[keyof SutrasGetResponses];
 
 export type VidyutAiChedaData = {
-    body: TextRequest;
+    body: AiChedaRequest;
     path?: never;
     query?: never;
     url: '/api/vidyut/ai/cheda';
@@ -1209,10 +1398,6 @@ export type VidyutAiChedaErrors = {
      */
     429: ErrorBody;
     /**
-     * The AI (or the auth service) failed
-     */
-    502: ErrorBody;
-    /**
      * AI not configured
      */
     503: ErrorBody;
@@ -1222,9 +1407,9 @@ export type VidyutAiChedaError = VidyutAiChedaErrors[keyof VidyutAiChedaErrors];
 
 export type VidyutAiChedaResponses = {
     /**
-     * The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation
+     * The passages read in context, as server-sent events: `chunk` for each written word, `passage` when one is whole (at once if it was read before), `error`, `done`
      */
-    200: AiCheda;
+    200: AiEvent;
 };
 
 export type VidyutAiChedaResponse = VidyutAiChedaResponses[keyof VidyutAiChedaResponses];
@@ -1311,6 +1496,80 @@ export type VidyutAiMeterResponses = {
 
 export type VidyutAiMeterResponse = VidyutAiMeterResponses[keyof VidyutAiMeterResponses];
 
+export type VidyutAiOutlineData = {
+    body: AiOutlineRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/ai/outline';
+};
+
+export type VidyutAiOutlineErrors = {
+    /**
+     * Bad text
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Rate limit exceeded
+     */
+    429: ErrorBody;
+    /**
+     * AI not configured
+     */
+    503: ErrorBody;
+};
+
+export type VidyutAiOutlineError = VidyutAiOutlineErrors[keyof VidyutAiOutlineErrors];
+
+export type VidyutAiOutlineResponses = {
+    /**
+     * Outlines as server-sent events: `outline` per passage, growing until `done`; `error`; `done` (`missing`: also passages the AI has not read)
+     */
+    200: AiEvent;
+};
+
+export type VidyutAiOutlineResponse = VidyutAiOutlineResponses[keyof VidyutAiOutlineResponses];
+
+export type VidyutAiTranslateData = {
+    body: AiTranslateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/ai/translate';
+};
+
+export type VidyutAiTranslateErrors = {
+    /**
+     * Bad text
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Rate limit exceeded
+     */
+    429: ErrorBody;
+    /**
+     * AI not configured
+     */
+    503: ErrorBody;
+};
+
+export type VidyutAiTranslateError = VidyutAiTranslateErrors[keyof VidyutAiTranslateErrors];
+
+export type VidyutAiTranslateResponses = {
+    /**
+     * Translations as server-sent events: `translation` per passage, `error`, `done`
+     */
+    200: AiEvent;
+};
+
+export type VidyutAiTranslateResponse = VidyutAiTranslateResponses[keyof VidyutAiTranslateResponses];
+
 export type VidyutChandasData = {
     body: TextRequest;
     path?: never;
@@ -1335,6 +1594,35 @@ export type VidyutChandasResponses = {
 };
 
 export type VidyutChandasResponse = VidyutChandasResponses[keyof VidyutChandasResponses];
+
+export type VidyutChedaData = {
+    body: ChedaRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/cheda';
+};
+
+export type VidyutChedaErrors = {
+    /**
+     * Empty / not Devanagari / too long
+     */
+    400: ErrorBody;
+    /**
+     * Database error
+     */
+    500: ErrorBody;
+};
+
+export type VidyutChedaError = VidyutChedaErrors[keyof VidyutChedaErrors];
+
+export type VidyutChedaResponses = {
+    /**
+     * Per passage: its written words with their best readings, and its meter
+     */
+    200: Array<ChedaPassage>;
+};
+
+export type VidyutChedaResponse = VidyutChedaResponses[keyof VidyutChedaResponses];
 
 export type VidyutDeriveData = {
     body: WordSpec;
@@ -1728,6 +2016,188 @@ export type VidyutTaddhitaResponses = {
 };
 
 export type VidyutTaddhitaResponse = VidyutTaddhitaResponses[keyof VidyutTaddhitaResponses];
+
+export type VidyutTextsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/texts';
+};
+
+export type VidyutTextsErrors = {
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Not an admin
+     */
+    403: ErrorBody;
+};
+
+export type VidyutTextsError = VidyutTextsErrors[keyof VidyutTextsErrors];
+
+export type VidyutTextsResponses = {
+    /**
+     * The caller's texts, pinned first, then the latest (max 500)
+     */
+    200: Array<ChedaTextSummary>;
+};
+
+export type VidyutTextsResponse = VidyutTextsResponses[keyof VidyutTextsResponses];
+
+export type VidyutSaveTextData = {
+    body: SaveChedaText;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/texts';
+};
+
+export type VidyutSaveTextErrors = {
+    /**
+     * Empty / not Devanagari / too long
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Not an admin
+     */
+    403: ErrorBody;
+};
+
+export type VidyutSaveTextError = VidyutSaveTextErrors[keyof VidyutSaveTextErrors];
+
+export type VidyutSaveTextResponses = {
+    /**
+     * The text saved, or the same text saved before (moved to the top)
+     */
+    200: ChedaText;
+};
+
+export type VidyutSaveTextResponse = VidyutSaveTextResponses[keyof VidyutSaveTextResponses];
+
+export type VidyutRemoveTextData = {
+    body?: never;
+    path: {
+        /**
+         * Text id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/vidyut/texts/{id}';
+};
+
+export type VidyutRemoveTextErrors = {
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Not an admin
+     */
+    403: ErrorBody;
+    /**
+     * No such text of the caller's
+     */
+    404: ErrorBody;
+};
+
+export type VidyutRemoveTextError = VidyutRemoveTextErrors[keyof VidyutRemoveTextErrors];
+
+export type VidyutRemoveTextResponses = {
+    /**
+     * Deleted
+     */
+    200: unknown;
+};
+
+export type VidyutTextData = {
+    body?: never;
+    path: {
+        /**
+         * Text id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/vidyut/texts/{id}';
+};
+
+export type VidyutTextErrors = {
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Not an admin
+     */
+    403: ErrorBody;
+    /**
+     * No such text of the caller's
+     */
+    404: ErrorBody;
+};
+
+export type VidyutTextError = VidyutTextErrors[keyof VidyutTextErrors];
+
+export type VidyutTextResponses = {
+    /**
+     * One text
+     */
+    200: ChedaText;
+};
+
+export type VidyutTextResponse = VidyutTextResponses[keyof VidyutTextResponses];
+
+export type VidyutChangeTextData = {
+    body: ChangeChedaText;
+    path: {
+        /**
+         * Text id
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/vidyut/texts/{id}';
+};
+
+export type VidyutChangeTextErrors = {
+    /**
+     * Bad title or text
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Not an admin
+     */
+    403: ErrorBody;
+    /**
+     * No such text of the caller's
+     */
+    404: ErrorBody;
+    /**
+     * Another saved text already reads the same
+     */
+    409: ErrorBody;
+};
+
+export type VidyutChangeTextError = VidyutChangeTextErrors[keyof VidyutChangeTextErrors];
+
+export type VidyutChangeTextResponses = {
+    /**
+     * The text as it is now
+     */
+    200: ChedaText;
+};
+
+export type VidyutChangeTextResponse = VidyutChangeTextResponses[keyof VidyutChangeTextResponses];
 
 export type VidyutTinantaData = {
     body: TinantaRequest;

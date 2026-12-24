@@ -339,7 +339,8 @@ export function DictionaryPicker({
   dictionaries,
   selected,
   prefs,
-  formsLocked
+  formsLocked,
+  compact = false
 }: {
   /** Every work; the ones outside the dictionary search are left out here. */
   dictionaries: Dictionary[];
@@ -348,6 +349,8 @@ export function DictionaryPicker({
   prefs: SearchPrefs;
   /** Shows a checked, disabled row: the reader can't switch it off here. */
   formsLocked?: boolean;
+  /** Only an icon, for a tight corner. */
+  compact?: boolean;
 }) {
   const [filter, setFilter] = useState('');
   const [indexesOpen, setIndexesOpen] = useState(false);
@@ -386,18 +389,35 @@ export function DictionaryPicker({
     <Popover>
       <PopoverTrigger
         render={
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            className={triggerClass}
-            aria-label={`Dictionaries: ${label}`}
-          />
+          compact ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              type="button"
+              className="text-muted-foreground hover:text-primary data-popup-open:bg-primary/10 data-popup-open:text-primary"
+              aria-label={`Choose dictionaries (now: ${label})`}
+              title={`Choose dictionaries (now: ${label})`}
+            />
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              className={triggerClass}
+              aria-label={`Dictionaries: ${label}`}
+            />
+          )
         }
       >
-        <LibraryBigIcon className="size-3.5 text-primary" aria-hidden />
-        <span className="max-sm:hidden">Dictionaries</span>
-        <span className="max-w-44 truncate leading-relaxed text-primary">{label}</span>
+        {compact ? (
+          <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+        ) : (
+          <>
+            <LibraryBigIcon className="size-3.5 text-primary" aria-hidden />
+            <span className="max-sm:hidden">Dictionaries</span>
+            <span className="max-w-44 truncate leading-relaxed text-primary">{label}</span>
+          </>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="start"

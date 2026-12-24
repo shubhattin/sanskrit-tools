@@ -2,11 +2,12 @@
 //!
 //! Handlers only parse the request, call the core, and join in what the site knows: the
 //! Dhātupāṭha root's page on this site, and which sandhi split parts are dictionary words.
-//! Pure computation, no auth (public like the rest of the read API), except the AI readings
-//! ([`ai_openapi_router`], `/api/vidyut/ai/*`): paid model calls, for signed-in users.
+//! Pure computation, no auth (public like the rest of the read API), except the AI picks
+//! ([`ai_openapi_router`], `/api/vidyut/ai/*`): paid model calls, for signed-in users. Reading whole
+//! texts ([`super::cheda`]) builds on the splits here.
 
 use super::{ApiError, ApiResult, stmt};
-use crate::ai::{self, AiCheda, AiError, AiPick};
+use crate::ai::{self, AiError, AiPick};
 use crate::auth::AuthUser;
 use crate::entities::dhatus;
 use crate::state::AppState;
@@ -52,10 +53,9 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .routes(routes!(sandhi_rules))
 }
 
-/// The AI readings. [`crate::app::router`] serves them behind [`crate::auth::require_user`].
+/// The AI picks. [`crate::app::router`] serves them behind [`crate::auth::require_user`].
 pub fn ai_openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
-    .routes(routes!(ai_cheda))
     .routes(routes!(ai_meter))
     .routes(routes!(ai_join))
 }
@@ -73,7 +73,7 @@ fn ok<T>(r: VResult<T>) -> ApiResult<T> {
 /// Longest text accepted (a few verses).
 const MAX_TEXT: usize = 2_000;
 
-fn check_len(s: &str) -> Result<(), ApiError> {
+pub(super) fn check_len(s: &str) -> Result<(), ApiError> {
   if s.chars().count() > MAX_TEXT {
     return Err(ApiError::bad_request("Text is too long"));
   }
@@ -440,7 +440,10 @@ fn known_probes(keys: HashSet<String>) -> HashMap<String, Vec<String>> {
 
 /// Which of these keys (SLP1 letters) are headwords or inflected forms in the dictionaries, with
 /// their nasals spelled either way (संचार / सञ्चार, वनं / वनम्).
-async fn known_keys(state: &AppState, keys: HashSet<String>) -> Result<HashSet<String>, ApiError> {
+pub(super) async fn known_keys(
+  state: &AppState,
+  keys: HashSet<String>,
+) -> Result<HashSet<String>, ApiError> {
   let mut spelled = known_probes(keys);
   if spelled.is_empty() {
     return Ok(HashSet::new());
@@ -457,10 +460,10 @@ async fn known_keys(state: &AppState, keys: HashSet<String>) -> Result<HashSet<S
   )
 }
 
-const READINGS: usize = 5;
+pub(super) const READINGS: usize = 5;
 
 /// vidyut's kosha + cheda, decompressed on first use (off the async workers).
-async fn kosha_ready() -> Result<(), ApiError> {
+pub(super) async fn kosha_ready() -> Result<(), ApiError> {
   tokio::task::spawn_blocking(kosha::load)
     .await
     .map_err(|e| ApiError::internal(format!("kosha: {e}")))
@@ -692,138 +695,6 @@ impl From<AiError> for ApiError {
   }
 }
 
-/// A chunk's candidates for the model: its readings by index, and once per word what it can be.
-fn describe_chunk(c: &ChunkSplit) -> Value {
-  let readings: Vec<Value> = c
-    .readings
-    .iter()
-    .enumerate()
-    .map(|(i, r)| {
-      let words: Vec<&str> = r.parts.iter().map(|p| p.text.as_str()).collect();
-      json!({ "index": i, "words": words })
-    })
-    .collect();
-  let mut words: Vec<Value> = Vec::new();
-  let mut seen: HashSet<&str> = HashSet::new();
-  for p in c.readings.iter().flat_map(|r| &r.parts) {
-    if !seen.insert(&p.text) {
-      continue;
-    }
-    let source = if p.dictionary {
-      "dictionary"
-    } else if p.known {
-      "grammar"
-    } else {
-      "unknown"
-    };
-    let analyses: Vec<&str> = analysis_keys(&c.readings, &p.text).collect();
-    words.push(json!({ "word": p.text, "source": source, "analyses": analyses }));
-  }
-  json!({ "chunk": c.chunk, "readings": readings, "words": words })
-}
-
-/// The analyses a word has in these readings, each once (cheda's reading can lead with one that is
-/// not in the others' lists).
-fn analysis_keys<'a>(readings: &'a [Reading], word: &'a str) -> impl Iterator<Item = &'a str> {
-  let mut seen: HashSet<&str> = HashSet::new();
-  readings
-    .iter()
-    .flat_map(|r| &r.parts)
-    .filter(move |p| p.text == word)
-    .flat_map(|p| p.analyses.iter().map(|a| a.key.as_str()))
-    .filter(move |k| seen.insert(k))
-}
-
-/// Holds the model's reading to the candidates: one item per chunk, only existing readings and
-/// only analyses of the words they are given for. A chunk left without a reading keeps the words
-/// the model listed for it.
-fn check_cheda(out: &mut AiCheda, split: &[ChunkSplit]) -> Result<(), String> {
-  if out.chunks.len() != split.len() {
-    return Err(format!("{} chunks for {}", out.chunks.len(), split.len()));
-  }
-  for (c, s) in out.chunks.iter_mut().zip(split) {
-    c.chunk = s.chunk.clone();
-    c.reading_index = c.reading_index.filter(|&i| i < s.readings.len());
-    match c.reading_index {
-      Some(i) => {
-        c.override_words = None;
-        let parts = &s.readings[i].parts;
-        let aligned = parts.len() == c.words.len();
-        for (n, w) in c.words.iter_mut().enumerate() {
-          let part = if aligned {
-            parts.get(n)
-          } else {
-            parts.iter().find(|p| p.text == w.word)
-          };
-          if let Some(p) = part {
-            w.word = p.text.clone();
-          }
-          w.analysis_key = w
-            .analysis_key
-            .take()
-            .filter(|k| part.is_some_and(|p| analysis_keys(&s.readings, &p.text).any(|x| x == k)));
-        }
-      }
-      None => {
-        let words = c.override_words.take().filter(|w| !w.is_empty());
-        let words = words.unwrap_or_else(|| c.words.iter().map(|w| w.word.clone()).collect());
-        if words.is_empty() {
-          return Err(format!("no reading of {}", s.chunk));
-        }
-        c.override_words = Some(words);
-        for w in &mut c.words {
-          w.analysis_key = w
-            .analysis_key
-            .take()
-            .filter(|k| analysis_keys(&s.readings, &w.word).any(|x| x == k));
-        }
-      }
-    }
-  }
-  Ok(())
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/vidyut/ai/cheda",
-    operation_id = "vidyut.aiCheda",
-    tag = "vidyut",
-    request_body = TextRequest,
-    responses(
-        (status = 200, description = "The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation", body = AiCheda),
-        (status = 400, description = "Bad text", body = super::ErrorBody),
-        (status = 401, description = "Not signed in", body = super::ErrorBody),
-        (status = 429, description = "Rate limit exceeded", body = super::ErrorBody),
-        (status = 502, description = "The AI (or the auth service) failed", body = super::ErrorBody),
-        (status = 503, description = "AI not configured", body = super::ErrorBody),
-    )
-)]
-pub async fn ai_cheda(
-  State(state): State<AppState>,
-  auth: AuthUser,
-  Json(r): Json<TextRequest>,
-) -> ApiResult<AiCheda> {
-  let split = split_chunks(&state, &r.text).await?;
-  // cheda over the whole text at once: its tags then see the neighbouring words.
-  let hints: Vec<Value> = kosha::segment(&sandhi::chunks(&r.text)?.join(" "))
-    .unwrap_or_default()
-    .iter()
-    .map(|w| {
-      json!({
-        "word": to_deva(&sandhi::pada_final(&w.text)),
-        "analysis": w.pada.as_ref().map(|p| &p.key),
-      })
-    })
-    .collect();
-  let input = json!({
-    "text": r.text.trim(),
-    "chunks": split.iter().map(describe_chunk).collect::<Vec<_>>(),
-    "cheda": hints,
-  });
-  let out = ai::cheda(&state.db, &auth.user_id, &input, |a| check_cheda(a, &split)).await?;
-  Ok(Json(out))
-}
-
 /// Most meters put to the model (a short text fits the start of many).
 const MAX_METERS: usize = 12;
 
@@ -879,7 +750,7 @@ pub async fn ai_meter(
     .collect();
   let input = json!({ "verse": r.text.trim(), "scansion": scansion, "options": options });
   Ok(Json(Some(
-    ai::meter(&state.db, &auth.user_id, &input, &names).await?,
+    ai::meter(&state.db, &auth, &input, &names).await?,
   )))
 }
 
@@ -926,88 +797,13 @@ pub async fn ai_join(
     return Ok(Json(None));
   }
   Ok(Json(Some(
-    ai::join(&state.db, &auth.user_id, &r.words, &joined).await?,
+    ai::join(&state.db, &auth, &r.words, &joined).await?,
   )))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::ai::{AiChunk, AiWord};
-
-  /// तथैव with its readings, without a database.
-  fn split() -> Vec<ChunkSplit> {
-    let c = sandhi::chunks("तथैव").unwrap().remove(0);
-    let dict = |_: &str| false;
-    let readings = sandhi::with_cheda(
-      sandhi::readings(&sandhi::lattice(&c), &dict, READINGS),
-      &c,
-      &dict,
-      READINGS,
-    );
-    assert_eq!(readings[0].parts.len(), 2, "{}", readings[0].label);
-    vec![ChunkSplit {
-      chunk: to_deva(&c),
-      aksharas: vec![],
-      readings,
-      splits: vec![],
-    }]
-  }
-
-  fn word(word: &str, key: Option<&str>) -> AiWord {
-    AiWord {
-      word: word.into(),
-      analysis_key: key.map(str::to_string),
-      lemma: word.into(),
-      grammar: "ind.".into(),
-      gloss: "so".into(),
-    }
-  }
-
-  fn answer(index: Option<usize>, over: Option<Vec<&str>>, words: Vec<AiWord>) -> AiCheda {
-    AiCheda {
-      chunks: vec![AiChunk {
-        chunk: "?".into(),
-        reading_index: index,
-        override_words: over.map(|w| w.into_iter().map(String::from).collect()),
-        words,
-      }],
-      anvaya: String::new(),
-      translation: String::new(),
-      note: None,
-    }
-  }
-
-  #[test]
-  fn checks_ai_cheda() {
-    let split = split();
-    let key = split[0].readings[0].parts[0].analyses[0].key.clone();
-
-    let mut a = answer(
-      Some(0),
-      Some(vec!["x"]),
-      vec![word("तथा", Some(&key)), word("एव", Some("एव made up"))],
-    );
-    check_cheda(&mut a, &split).unwrap();
-    let c = &a.chunks[0];
-    assert_eq!((c.chunk.as_str(), c.reading_index), ("तथैव", Some(0)));
-    assert!(c.override_words.is_none());
-    assert_eq!(c.words[0].analysis_key.as_deref(), Some(key.as_str()));
-    // An invented analysis goes, what the model said of the word stays.
-    assert!(c.words[1].analysis_key.is_none());
-    assert_eq!(c.words[1].grammar, "ind.");
-
-    // No such reading: the words listed are the reading.
-    let mut a = answer(Some(99), None, vec![word("तथा", Some(&key))]);
-    check_cheda(&mut a, &split).unwrap();
-    assert_eq!(a.chunks[0].reading_index, None);
-    assert_eq!(a.chunks[0].override_words, Some(vec!["तथा".to_string()]));
-    assert!(a.chunks[0].words[0].analysis_key.is_some());
-
-    assert!(check_cheda(&mut answer(None, None, vec![]), &split).is_err());
-    a.chunks.clear();
-    assert!(check_cheda(&mut a, &split).is_err());
-  }
 
   #[test]
   fn probes_nasals_once() {
@@ -1024,16 +820,5 @@ mod tests {
     // Nothing but the nasals varies.
     assert_eq!(probes.remove("Darmma").unwrap(), ["Darmma"]);
     assert!(probes.is_empty(), "{probes:?}");
-  }
-
-  #[test]
-  fn describes_candidates() {
-    let d = describe_chunk(&split()[0]);
-    assert_eq!(d["readings"][0]["index"], 0);
-    assert_eq!(d["readings"][0]["words"], json!(["तथा", "एव"]));
-    let words = d["words"].as_array().unwrap();
-    let tatha: Vec<_> = words.iter().filter(|w| w["word"] == "तथा").collect();
-    assert_eq!(tatha.len(), 1, "each word once");
-    assert!(!tatha[0]["analyses"].as_array().unwrap().is_empty());
   }
 }

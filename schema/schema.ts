@@ -303,3 +303,33 @@ export const aiCache = pgTable(
   },
   (t) => [index('ai_cache_created_at_idx').on(t.createdAt)],
 );
+
+/**
+ * Texts an admin reads in Cheda (`/vidyut/cheda/$id`), each user's own. User data of each database:
+ * excluded from dumps and never touched by seeding.
+ */
+export const chedaTexts = pgTable(
+  'cheda_texts',
+  {
+    id: text().primaryKey(),
+    /** Better Auth user id. */
+    userId: text().notNull(),
+    title: text().notNull(),
+    text: text().notNull(),
+    /** sha256 of the text, so that reading it again opens the same row. */
+    hash: varchar({ length: 64 }).notNull(),
+    words: integer().notNull(),
+    /** Language of the meanings (`en`, `hi`, …). */
+    lang: varchar({ length: 8 }).notNull(),
+    /** The reader's own choices of split and analysis, where they differ from the AI's. */
+    choices: jsonb().notNull().default({}),
+    pinned: boolean().notNull().default(false),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** Last saved again or changed; sorts the list. */
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('cheda_texts_user_hash_idx').on(t.userId, t.hash),
+    index('cheda_texts_user_updated_idx').on(t.userId, t.updatedAt),
+  ],
+);

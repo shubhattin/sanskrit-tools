@@ -33,6 +33,15 @@ export function AiBadge({
   );
 }
 
+/** The quiet mark of an AI choice: a small star, explained on hover. */
+export function AiDot({ title, className }: { title: string; className?: string }) {
+  return (
+    <span role="img" aria-label={title} title={title} className={cn('inline-flex', className)}>
+      <SparklesIcon className="size-3 text-iris/70" aria-hidden />
+    </span>
+  );
+}
+
 /** "✦ AI is reading the verse…" */
 export function AiPending({ what }: { what: string }) {
   return (

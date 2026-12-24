@@ -89,7 +89,57 @@ pub struct PadaInfo {
   rare: bool,
 }
 
+/// The features of an analysis apart from its stem, as a text reader names them (`m2pl`, `lan 2sg`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadaTag {
+  Avyaya,
+  Subanta(LingaId, VibhaktiId, VacanaId),
+  Tinanta(LakaraId, PurushaId, VacanaId, PrayogaId),
+}
+
 impl PadaInfo {
+  /// An analysis stated by its stem and features, for a word the kosha does not list with them (a
+  /// compound, a name). A noun declines and derives like any typed stem.
+  pub fn stated(lemma: &str, tag: PadaTag) -> Self {
+    let mut out = match tag {
+      PadaTag::Avyaya => PadaInfo::new(PadaKind::Avyaya, lemma.to_string()),
+      PadaTag::Subanta(linga, vibhakti, vacana) => PadaInfo {
+        linga: Some(linga),
+        vibhakti: Some(vibhakti),
+        vacana: Some(vacana),
+        word: Some(WordSpec::Subanta {
+          stem: StemArgs::Basic {
+            stem: lemma.to_string(),
+          },
+          linga,
+          vibhakti,
+          vacana,
+        }),
+        ..PadaInfo::new(PadaKind::Subanta, lemma.to_string())
+      },
+      PadaTag::Tinanta(lakara, purusha, vacana, prayoga) => PadaInfo {
+        lakara: Some(lakara),
+        purusha: Some(purusha),
+        vacana: Some(vacana),
+        prayoga: Some(prayoga),
+        ..PadaInfo::new(PadaKind::Tinanta, lemma.to_string())
+      },
+    };
+    out.key = out.summary();
+    out
+  }
+
+  /// This analysis' features; none when the kosha leaves one open.
+  pub fn tag(&self) -> Option<PadaTag> {
+    Some(match self.kind {
+      PadaKind::Avyaya => PadaTag::Avyaya,
+      PadaKind::Subanta => PadaTag::Subanta(self.linga?, self.vibhakti?, self.vacana?),
+      PadaKind::Tinanta => {
+        PadaTag::Tinanta(self.lakara?, self.purusha?, self.vacana?, self.prayoga?)
+      }
+    })
+  }
+
   fn new(kind: PadaKind, lemma: String) -> Self {
     PadaInfo {
       kind,
@@ -278,11 +328,125 @@ fn kosha_keys(slp1: &str) -> Vec<String> {
   }
 }
 
-/// Whether the kosha has this form (SLP1 letters), in any spelling (समं, संचारः).
+/// Whether the kosha has this form (SLP1 letters), in any spelling (समं, संचारः), or a verb form
+/// that is this one without its upasarga (अनुशोचन्ति).
 pub fn contains(slp1: &str) -> bool {
   let k = kosha();
   let has = |form: &str| kosha_keys(form).iter().any(|key| k.contains_key(key));
-  has(slp1) || grammar_spellings(slp1).iter().any(|s| s != slp1 && has(s))
+  has(slp1)
+    || grammar_spellings(slp1).iter().any(|s| s != slp1 && has(s))
+    || prefixed(slp1).next().is_some()
+}
+
+/// Upasargas (SLP1, as they end before a pause) and their names in a [`DhatuArgs`].
+const UPASARGAS: &[(&str, &str)] = &[
+  ("pra", "प्र"),
+  ("parA", "परा"),
+  ("apa", "अप"),
+  ("sam", "सम्"),
+  ("anu", "अनु"),
+  ("ava", "अव"),
+  ("nis", "निस्"),
+  ("dus", "दुस्"),
+  ("vi", "वि"),
+  ("A", "आङ्"),
+  ("ni", "नि"),
+  ("aDi", "अधि"),
+  ("api", "अपि"),
+  ("ati", "अति"),
+  ("su", "सु"),
+  ("ut", "उद्"),
+  ("aBi", "अभि"),
+  ("prati", "प्रति"),
+  ("pari", "परि"),
+  ("upa", "उप"),
+];
+
+/// How an upasarga looks before a verb form.
+struct Prefix {
+  /// The letters it leaves at the start of the word (अन्व of अनु + अ).
+  surface: String,
+  upasarga: &'static str,
+  /// The sound of the verb form that the sandhi swallowed (अ); empty when they simply touch.
+  start: &'static str,
+  /// The sounds the verb form can go on with when they simply touch.
+  before: &'static str,
+}
+
+const VOWELS: &str = "aAiIuUfFxXeEoO";
+const CONSONANTS: &str = "kKgGNcCjJYwWqQRtTdDnpPbBmyrlvSzsh";
+
+static PREFIXES: LazyLock<Vec<Prefix>> = LazyLock::new(|| {
+  let mut out: Vec<Prefix> = Vec::new();
+  let mut touch = |surface: String, upasarga, before| {
+    out.push(Prefix {
+      surface,
+      upasarga,
+      start: "",
+      before,
+    })
+  };
+  for &(slp1, name) in UPASARGAS {
+    let stem = &slp1[..slp1.len() - 1];
+    match &slp1[slp1.len() - 1..] {
+      // निस्, दुस्: the visarga rules inside a word (निर्गच्छति, निश्चिनोति, निष्कामति).
+      "s" => {
+        touch(format!("{stem}r"), name, "aAiIuUfFeEoOgGjJdDbBnmyvlh");
+        touch(format!("{stem}S"), name, "cCS");
+        touch(format!("{stem}z"), name, "kKpP");
+        touch(format!("{stem}s"), name, "tTs");
+        touch(format!("{stem}H"), name, "kKpPSzs");
+      }
+      "m" => touch(slp1.to_string(), name, VOWELS),
+      "t" => touch(slp1.to_string(), name, "kKtTpPs"),
+      _ => touch(slp1.to_string(), name, CONSONANTS),
+    }
+  }
+  for &(slp1, upasarga) in UPASARGAS {
+    for &(first, second, result) in super::sandhi::rule_table() {
+      if first.len() == 1 && first != "s" && slp1.ends_with(first) {
+        out.push(Prefix {
+          surface: format!("{}{}", &slp1[..slp1.len() - 1], result.replace(' ', "")),
+          upasarga,
+          start: second,
+          before: "",
+        });
+      }
+    }
+  }
+  out
+});
+
+/// The verb forms a word is with an upasarga taken off, for the many pairs of upasarga and root the
+/// kosha has no entry for: (upasarga, entry). At most one upasarga: the kosha knows the usual pairs,
+/// so सम् + उपैति is found through उप + इ.
+fn prefixed(slp1: &str) -> impl Iterator<Item = (&'static str, PadaEntry<'static>)> {
+  let k = kosha();
+  PREFIXES
+    .iter()
+    .filter_map(move |p| {
+      let rest = slp1.strip_prefix(p.surface.as_str())?;
+      let fits = !p.start.is_empty() || rest.chars().next().is_some_and(|c| p.before.contains(c));
+      (fits && p.start.len() + rest.len() >= 4).then(|| (p.upasarga, format!("{}{rest}", p.start)))
+    })
+    .flat_map(move |(upasarga, form)| {
+      kosha_keys(&form)
+        .iter()
+        .flat_map(|key| k.get_all(key))
+        .filter(|e| matches!(e, PadaEntry::Tinanta(_)))
+        .map(move |e| (upasarga, e))
+        .collect::<Vec<_>>()
+    })
+}
+
+/// A verb form's analysis with one more upasarga in front (शुच् → अनु + शुच्).
+fn with_upasarga(mut i: PadaInfo, upasarga: &str) -> PadaInfo {
+  i.lemma = format!("{upasarga} + {}", i.lemma);
+  if let Some(WordSpec::Tinanta { dhatu, .. }) = &mut i.word {
+    dhatu.upasargas.insert(0, upasarga.to_string());
+  }
+  i.key = i.summary();
+  i
 }
 
 /// The present participle (śatṛ) whose stem this is (SLP1, -at), as a prātipadika to decline:
@@ -308,6 +472,35 @@ pub(crate) fn satr_stem(slp1: &str) -> Option<Pratipadika> {
     .map(Pratipadika::from)
 }
 
+/// Analyses worth a reader's time: without the root nouns (च as चि + क्विप्) that Pāṇini allows but
+/// nobody means, unless the word is nothing else (विश्वजित्).
+pub fn usual_analyses(slp1: &str) -> Vec<PadaInfo> {
+  let mut out = analyses(slp1);
+  // विच् makes a noun of any root, and with it a form of nearly any syllable (श्री from श्रा).
+  out.retain(|i| i.krt.as_deref() != Some("विच्"));
+  if out.iter().any(|i| !root_noun(i)) {
+    out.retain(|i| !root_noun(i));
+  }
+  out
+}
+
+fn root_noun(i: &PadaInfo) -> bool {
+  matches!(
+    i.krt.as_deref(),
+    Some(
+      "क्विप्"
+        | "क्व्प्"
+        | "विच्"
+        | "क्विन्"
+        | "ण्वि"
+        | "विट्"
+        | "क्वनिप्"
+        | "वनिप्"
+        | "मनिन्"
+    )
+  )
+}
+
 const MAX_ANALYSES: usize = 6;
 
 /// Analyses of a form (SLP1 letters), most useful first (vocatives last), without duplicates. In
@@ -324,12 +517,24 @@ pub fn analyses(slp1: &str) -> Vec<PadaInfo> {
       }
     }
   }
-  // Plain stems before kṛdantas (rāmaḥ: rāma, not ram + kvip), unlikely ones and vocatives last.
+  if !out.iter().any(|i| i.kind == PadaKind::Tinanta) {
+    for (upasarga, e) in prefixed(slp1) {
+      let i = with_upasarga(info(&e), upasarga);
+      if !out.iter().any(|o| o.same_reading(&i)) {
+        out.push(i);
+      }
+    }
+  }
+  // Plain stems before kṛdantas (rāmaḥ: rāma, not ram + kvip), unlikely ones and vocatives last. An
+  // indeclinable is that before it is a form of a rare noun (अपि, हि, तथा), but one in -m is often
+  // the noun (सुखम्).
+  let particle = !slp1.ends_with(['m', 'M']) && out.iter().any(|i| i.kind == PadaKind::Avyaya);
   out.sort_by_key(|i| {
     (
       i.vibhakti == Some(VibhaktiId::Sambodhana),
       unlikely(i),
       i.krt.is_some(),
+      particle && i.kind == PadaKind::Subanta,
     )
   });
   out.truncate(MAX_ANALYSES);
@@ -455,6 +660,11 @@ mod tests {
         );
       }
     }
+    // An indeclinable first, but सुखम् is more often the noun.
+    for w in ["api", "hi", "eva", "taTA"] {
+      assert_eq!(analyses(w)[0].kind, PadaKind::Avyaya, "{w}");
+    }
+    assert_eq!(analyses("suKam")[0].kind, PadaKind::Subanta);
     // A stem listed in two spellings is one reading, as typed.
     let kartr = analyses("kartf");
     assert_eq!(kartr[0].lemma, "कर्तृ");

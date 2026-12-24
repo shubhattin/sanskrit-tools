@@ -111,7 +111,7 @@ function ReadingSkeleton({ label }: { label: string }) {
 const CLIP_CHARS = 1400;
 
 /** An entry's senses. `clip` folds a long one so the entries below it stay within reach. */
-function Senses({ senses, clip = false }: { senses: string[]; clip?: boolean }) {
+export function Senses({ senses, clip = false }: { senses: string[]; clip?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const foldable = clip && senses.reduce((n, s) => n + s.length, 0) > CLIP_CHARS;
   return (

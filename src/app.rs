@@ -1,9 +1,9 @@
 //! App initialisation + router composition.
 //!
 //! - `/api/*`: read-only JSON API ([`crate::routes`], contract in `docs/api.md`), plus the
-//!   dictionary agent under `/api/agent/*` (`docs/agent.md`, admin-only via
-//!   [`crate::auth::require_admin`]) and the AI readings under `/api/vidyut/ai/*` (signed-in users,
-//!   [`crate::auth::require_user`]).
+//!   dictionary agent under `/api/agent/*` (`docs/agent.md`) and the saved Cheda texts under
+//!   `/api/vidyut/texts` (both admin-only via [`crate::auth::require_admin`]), and the AI readings
+//!   under `/api/vidyut/ai/*` (signed-in users, [`crate::auth::require_user`]).
 //! - Everything else: the built frontend from `STATIC_DIR` (SPA fallback to
 //!   its shell HTML) when set; otherwise 404. In dev Vite serves the frontend
 //!   and proxies `/api` here.
@@ -86,23 +86,27 @@ async fn api_not_found(uri: Uri) -> impl IntoResponse {
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(crate::openapi::ApiDoc::openapi())
     .merge(crate::routes::openapi_router())
-    .merge(crate::routes::vidyut::ai_openapi_router())
+    .merge(crate::routes::user_openapi_router())
+    .merge(crate::routes::cheda_texts::openapi_router())
 }
 
 pub fn router(state: AppState) -> Router {
   let api: Router<AppState> = crate::routes::openapi_router().into();
   // Paid model calls: any signed-in user.
-  let vidyut_ai = Router::from(crate::routes::vidyut::ai_openapi_router()).route_layer(
+  let vidyut_ai = Router::from(crate::routes::user_openapi_router()).route_layer(
     middleware::from_fn_with_state(state.clone(), crate::auth::require_user),
   );
-  // The agent searches paid chat models on every turn: admin-only, like tsc-links.
-  let agent = crate::routes::agent::router().route_layer(middleware::from_fn_with_state(
-    state.clone(),
-    crate::auth::require_admin,
-  ));
+  // The agent searches paid chat models on every turn: admin-only, like tsc-links. So is the store
+  // of texts read in Cheda.
+  let admin = crate::routes::agent::router()
+    .merge(Router::from(crate::routes::cheda_texts::openapi_router()))
+    .route_layer(middleware::from_fn_with_state(
+      state.clone(),
+      crate::auth::require_admin,
+    ));
   let api = api
     .merge(vidyut_ai)
-    .merge(agent)
+    .merge(admin)
     .route("/api/{*rest}", axum::routing::any(api_not_found))
     .with_state(state);
   let app = match std::env::var("STATIC_DIR").ok().filter(|s| !s.is_empty()) {
@@ -123,14 +127,19 @@ pub fn router(state: AppState) -> Router {
 mod tests {
   use super::*;
 
-  /// The AI routes are documented, but not among the routes served without a login.
+  /// The routes that need an account are documented, but not among those served without one.
   #[test]
-  fn ai_routes_are_not_public() {
-    let is_ai = |p: &String| p.starts_with("/api/vidyut/ai/");
+  fn account_routes_are_not_public() {
+    let guarded = |p: &str| {
+      p.starts_with("/api/vidyut/ai/")
+        || p == "/api/vidyut/texts"
+        || p.starts_with("/api/vidyut/texts/")
+    };
     let (_, all) = openapi_router().split_for_parts();
     let (_, public) = crate::routes::openapi_router().split_for_parts();
-    assert_eq!(all.paths.paths.keys().filter(|p| is_ai(p)).count(), 3);
-    assert_eq!(public.paths.paths.keys().filter(|p| is_ai(p)).count(), 0);
-    assert_eq!(all.paths.paths.len(), public.paths.paths.len() + 3);
+    // meter, join, cheda, translate, outline; texts, texts/{id}.
+    assert_eq!(all.paths.paths.keys().filter(|p| guarded(p)).count(), 7);
+    assert_eq!(public.paths.paths.keys().filter(|p| guarded(p)).count(), 0);
+    assert_eq!(all.paths.paths.len(), public.paths.paths.len() + 7);
   }
 }

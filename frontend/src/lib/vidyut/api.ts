@@ -3,7 +3,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/api/client';
 import type {
-  AiCheda,
   AiPick,
   ChunkSplit,
   PinnedSplit,
@@ -29,7 +28,6 @@ import type {
 } from '@/lib/api/generated/types.gen';
 
 export type {
-  AiCheda,
   AiChunk,
   AiPick,
   AiWord,
@@ -70,9 +68,9 @@ export type {
 } from '@/lib/api/generated/types.gen';
 
 const BASE = '/api/vidyut';
-const FOREVER = { staleTime: Infinity, gcTime: 1000 * 60 * 30 } as const;
+export const FOREVER = { staleTime: Infinity, gcTime: 1000 * 60 * 30 } as const;
 
-function post<T>(path: string, body: unknown): Promise<T> {
+export function post<T>(path: string, body: unknown): Promise<T> {
   return fetchJson<T>(`${BASE}${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -226,17 +224,9 @@ export function splitAtQuery(chunk: string, at: number) {
 }
 
 // AI readings: a model picks among the candidates the grammar leaves open. Signed-in users only, so
-// enable these only when `useIsSignedIn` says so. Each answer is a paid call: no retries.
+// enable these only when `useIsSignedIn` says so. Each answer is a paid call: no retries. Reading a
+// whole text streams instead (`cheda.ts`).
 const AI = { ...FOREVER, retry: false, refetchOnReconnect: false } as const;
-
-/** The text read as a whole: every chunk's split, each word in context, prose order, translation. */
-export function aiChedaQuery(text: string) {
-  return queryOptions({
-    queryKey: ['vidyut', 'ai', 'cheda', text],
-    queryFn: () => post<AiCheda>('/ai/cheda', { text }),
-    ...AI
-  });
-}
 
 /** Which of several fitting meters the verse is in (null with fewer than two). */
 export function aiMeterQuery(text: string) {

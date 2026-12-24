@@ -87,7 +87,7 @@ if [[ -n "$DUMP" && $DATA_ONLY -eq 1 ]]; then
   [[ -f "$DUMP" ]] || { echo "dump not found: $DUMP" >&2; exit 1; }
   L="$(libpq_url "$URL")"
   echo "==> emptying tables (schema kept)"
-  # Dictionary tables only: agent_* and ai_cache are user data of the target
+  # Dictionary tables only: agent_*, ai_cache and cheda_texts are user data of the target
   # database (no foreign keys to these tables, so `cascade` cannot reach them).
   psql "$L" -v ON_ERROR_STOP=1 -XAq -c "truncate dictionaries, entries, entry_keys, sutras, dhatus,
     paradigms, paradigm_forms, paradigm_layouts restart identity cascade"

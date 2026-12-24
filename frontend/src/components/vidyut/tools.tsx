@@ -14,9 +14,9 @@ export const TOOLS = [
     label: 'Cheda',
     deva: 'पदच्छेदः',
     icon: ScanTextIcon,
-    short: 'Segment a verse or sentence into words and tag each one',
+    short: 'Read any text word by word: what each word is, and what it means there',
     blurb:
-      'Paste a śloka or a sentence: its sandhi undone and every word tagged (stem or root, case or tense, number), with each word’s derivation and forms one click away. Sign in and AI reads it as a whole: meanings, prose order and translation.'
+      'Paste a śloka, a chapter or a whole text: its sandhi undone and every word explained (base form, case or tense, number), with the dictionaries and all its forms one click away. Sign in and AI reads it as a whole: meanings, prose order and translation.'
   },
   {
     to: '/vidyut/dhatu',

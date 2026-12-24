@@ -57,6 +57,13 @@
       "when": 1798092254533,
       "tag": "0007_lang_ta",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798130499397,
+      "tag": "0008_cheda_texts",
+      "breakpoints": true
     }
   ]
 }

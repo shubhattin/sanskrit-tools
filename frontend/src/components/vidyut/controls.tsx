@@ -49,13 +49,15 @@ export function DevaTextarea({
   onChange,
   placeholder,
   label,
-  rows = 4
+  rows = 4,
+  className
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   label: string;
   rows?: number;
+  className?: string;
 }) {
   const { props } = useLipiInput(value, onChange, true);
   return (
@@ -67,7 +69,10 @@ export function DevaTextarea({
         aria-label={label}
         spellCheck={false}
         autoCapitalize="off"
-        className="min-h-28 resize-y rounded-xl font-devanagari text-base leading-relaxed"
+        className={cn(
+          'min-h-28 resize-y rounded-xl font-devanagari text-base leading-relaxed',
+          className
+        )}
       />
     </div>
   );

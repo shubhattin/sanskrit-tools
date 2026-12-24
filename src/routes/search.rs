@@ -316,7 +316,7 @@ fn dhatu_keys(label: &str) -> Vec<String> {
   };
   let mut out = root_variants(&root, &root);
   if parts.len() > 1 {
-    let joined = prakriya::join_words(&parts).unwrap_or_default();
+    let joined = prakriya::join_root(&parts).unwrap_or_default();
     out.extend(joined.iter().map(|j| deva_key(j)));
   }
   out

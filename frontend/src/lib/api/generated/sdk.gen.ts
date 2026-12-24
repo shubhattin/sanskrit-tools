@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutAiChedaData, VidyutAiChedaErrors, VidyutAiChedaResponses, VidyutAiJoinData, VidyutAiJoinErrors, VidyutAiJoinResponses, VidyutAiMeterData, VidyutAiMeterErrors, VidyutAiMeterResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses } from './types.gen';
+import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutAiChedaData, VidyutAiChedaErrors, VidyutAiChedaResponse, VidyutAiChedaResponses, VidyutAiJoinData, VidyutAiJoinErrors, VidyutAiJoinResponses, VidyutAiMeterData, VidyutAiMeterErrors, VidyutAiMeterResponses, VidyutAiOutlineData, VidyutAiOutlineErrors, VidyutAiOutlineResponse, VidyutAiOutlineResponses, VidyutAiTranslateData, VidyutAiTranslateErrors, VidyutAiTranslateResponse, VidyutAiTranslateResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutChangeTextData, VidyutChangeTextErrors, VidyutChangeTextResponses, VidyutChedaData, VidyutChedaErrors, VidyutChedaResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutRemoveTextData, VidyutRemoveTextErrors, VidyutRemoveTextResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSaveTextData, VidyutSaveTextErrors, VidyutSaveTextResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTextData, VidyutTextErrors, VidyutTextResponses, VidyutTextsData, VidyutTextsErrors, VidyutTextsResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -107,8 +107,8 @@ export class Sutras extends HeyApiClient {
 }
 
 export class Vidyut extends HeyApiClient {
-    public aiCheda<ThrowOnError extends boolean = false>(options: Options<VidyutAiChedaData, ThrowOnError>) {
-        return (options.client ?? this.client).post<VidyutAiChedaResponses, VidyutAiChedaErrors, ThrowOnError>({
+    public aiCheda<ThrowOnError extends boolean = false>(options: Options<VidyutAiChedaData, ThrowOnError, VidyutAiChedaResponse>) {
+        return (options.client ?? this.client).sse.post<VidyutAiChedaResponses, VidyutAiChedaErrors, ThrowOnError>({
             url: '/api/vidyut/ai/cheda',
             ...options,
             headers: {
@@ -140,9 +140,42 @@ export class Vidyut extends HeyApiClient {
         });
     }
     
+    public aiOutline<ThrowOnError extends boolean = false>(options: Options<VidyutAiOutlineData, ThrowOnError, VidyutAiOutlineResponse>) {
+        return (options.client ?? this.client).sse.post<VidyutAiOutlineResponses, VidyutAiOutlineErrors, ThrowOnError>({
+            url: '/api/vidyut/ai/outline',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public aiTranslate<ThrowOnError extends boolean = false>(options: Options<VidyutAiTranslateData, ThrowOnError, VidyutAiTranslateResponse>) {
+        return (options.client ?? this.client).sse.post<VidyutAiTranslateResponses, VidyutAiTranslateErrors, ThrowOnError>({
+            url: '/api/vidyut/ai/translate',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
     public chandas<ThrowOnError extends boolean = false>(options: Options<VidyutChandasData, ThrowOnError>) {
         return (options.client ?? this.client).post<VidyutChandasResponses, VidyutChandasErrors, ThrowOnError>({
             url: '/api/vidyut/chandas',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public cheda<ThrowOnError extends boolean = false>(options: Options<VidyutChedaData, ThrowOnError>) {
+        return (options.client ?? this.client).post<VidyutChedaResponses, VidyutChedaErrors, ThrowOnError>({
+            url: '/api/vidyut/cheda',
             ...options,
             headers: {
                 'Content-Type': 'application/json',
@@ -266,6 +299,40 @@ export class Vidyut extends HeyApiClient {
     public taddhita<ThrowOnError extends boolean = false>(options: Options<VidyutTaddhitaData, ThrowOnError>) {
         return (options.client ?? this.client).post<VidyutTaddhitaResponses, VidyutTaddhitaErrors, ThrowOnError>({
             url: '/api/vidyut/taddhita',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public texts<ThrowOnError extends boolean = false>(options?: Options<VidyutTextsData, ThrowOnError>) {
+        return (options?.client ?? this.client).get<VidyutTextsResponses, VidyutTextsErrors, ThrowOnError>({ url: '/api/vidyut/texts', ...options });
+    }
+    
+    public saveText<ThrowOnError extends boolean = false>(options: Options<VidyutSaveTextData, ThrowOnError>) {
+        return (options.client ?? this.client).post<VidyutSaveTextResponses, VidyutSaveTextErrors, ThrowOnError>({
+            url: '/api/vidyut/texts',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public removeText<ThrowOnError extends boolean = false>(options: Options<VidyutRemoveTextData, ThrowOnError>) {
+        return (options.client ?? this.client).delete<VidyutRemoveTextResponses, VidyutRemoveTextErrors, ThrowOnError>({ url: '/api/vidyut/texts/{id}', ...options });
+    }
+    
+    public text<ThrowOnError extends boolean = false>(options: Options<VidyutTextData, ThrowOnError>) {
+        return (options.client ?? this.client).get<VidyutTextResponses, VidyutTextErrors, ThrowOnError>({ url: '/api/vidyut/texts/{id}', ...options });
+    }
+    
+    public changeText<ThrowOnError extends boolean = false>(options: Options<VidyutChangeTextData, ThrowOnError>) {
+        return (options.client ?? this.client).patch<VidyutChangeTextResponses, VidyutChangeTextErrors, ThrowOnError>({
+            url: '/api/vidyut/texts/{id}',
             ...options,
             headers: {
                 'Content-Type': 'application/json',
