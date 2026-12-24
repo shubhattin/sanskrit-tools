@@ -192,17 +192,13 @@ fn read_query(q: &str) -> Vec<String> {
 }
 
 /// Headword-ending variants used as a fallback (Apte lists nominals declined:
-/// ज्ञानम् vs MW ज्ञान; visarga/stem variants; पुनः vs पुनर्). They come from the
+/// ज्ञानम् vs MW ज्ञान; visarga/stem variants; पुनर् → पुनः). They come from the
 /// key's canonical spelling: look them up through [`spellings`].
 pub fn ending_variants(key: &str) -> Vec<String> {
   let key = canon_key(key);
   let mut v = Vec::new();
   if let Some(stem) = key.strip_suffix('m').or_else(|| key.strip_suffix('H')) {
     push_unique(&mut v, stem.to_string());
-  }
-  if let Some(stem) = key.strip_suffix('H').filter(|s| !s.is_empty()) {
-    push_unique(&mut v, format!("{stem}r"));
-    push_unique(&mut v, format!("{stem}s"));
   }
   if let Some(stem) = key.strip_suffix(['r', 's'])
     && stem.bytes().last().is_some_and(is_vowel)
@@ -214,6 +210,17 @@ pub fn ending_variants(key: &str) -> Vec<String> {
     push_unique(&mut v, format!("{key}H"));
   }
   v
+}
+
+/// `-r` and `-s` stems for a final visarga (पुनः → पुनर्, मनः → मनस्). Used only
+/// when neither the inflection tables nor the kosha read the word (e.g. `forms=0`),
+/// so ordinary `-a` nominatives like कः or आयः do not pull in कस् / आयस्.
+pub fn visarga_stems(key: &str) -> Vec<String> {
+  let key = canon_key(key);
+  match key.strip_suffix('H') {
+    Some(stem) if !stem.is_empty() => vec![format!("{stem}r"), format!("{stem}s")],
+    _ => Vec::new(),
+  }
 }
 
 /// Lookup keys for a Dhātupāṭha root: the clean root (`mfd`), the upadeśa
@@ -595,7 +602,12 @@ pub fn near_spellings(key: &str) -> Vec<String> {
   let canon = canon_key(key);
   let mut near: Vec<String> = Vec::new();
   // दुस्स्थ shows its visarga only in the canonical spelling.
-  for base in [key, canon.as_str()] {
+  let bases: &[&str] = if canon == key {
+    &[key]
+  } else {
+    &[key, canon.as_str()]
+  };
+  for &base in bases {
     for v in expand(base, &near_sites(base), MAX_NEAR_SPELLINGS) {
       if canon_key(&v) != canon {
         push_unique(&mut near, v);
@@ -680,7 +692,9 @@ pub fn prefix_spellings(prefix: &str) -> Vec<String> {
           push_unique(&mut ends, format!("{stem}{n}"));
         }
       }
-      b'N' | b'Y' | b'R' if is_vowel(before) => push_unique(&mut ends, format!("{stem}M")),
+      b'N' | b'Y' | b'R' | b'n' | b'm' if is_vowel(before) => {
+        push_unique(&mut ends, format!("{stem}M"));
+      }
       _ if before == b'r' => {
         if let Some((_, aspirate)) = ASPIRATES.iter().find(|(plain, _)| *plain == last) {
           push_unique(&mut ends, format!("{stem}{}", char::from(*aspirate)));
@@ -723,7 +737,7 @@ pub fn prefix_ranges(prefix: &str) -> Vec<(String, String)> {
       out.push(starting(p));
       continue;
     }
-    if end == b'm' {
+    if end == b'm' || (last == b'm' && end == b'M') {
       out.push(only(p));
     }
     out.extend(class.chars().map(|c| starting(&format!("{p}{c}"))));
@@ -958,6 +972,8 @@ mod tests {
       ("samaM", &["samaM", "samam", "samanta"]),
       ("kuM", &["kumBa", "kuNkuma", "kuYja", "kuRqa", "kunta"]),
       ("saY", &["saYcAra", "saMcAra"]),
+      ("sam", &["saMpada", "saMBava", "saM", "samAna"]),
+      ("san", &["saMtAna", "saMdeha", "sanAtana"]),
       ("saMbanD", &["sambanDa", "saMbanDa"]),
       ("ard", &["ardana", "arDa", "ardDa"]),
       ("Darmmak", &["Darmakzetra"]),
@@ -976,6 +992,10 @@ mod tests {
       ("kaM", "kaRa"),
       ("saY", "saMyoga"),
       ("saY", "saMkara"),
+      ("sam", "saMcAra"),
+      ("sam", "saMyoga"),
+      ("san", "saMcAra"),
+      ("san", "saMpada"),
       ("samaM", "samamitra"),
       ("ard", "arGa"),
     ] {
@@ -1019,8 +1039,11 @@ mod tests {
     // A final anusvāra is a final m.
     assert_eq!(v("samaM"), v("samam"));
     assert_eq!(v("samaM"), ["sama"]);
-    // पुनः ↔ पुनर्, मनः ↔ मनस्
-    assert_eq!(v("punaH"), ["puna", "punar", "punas"]);
+    // पुनः → पुनर् / पुनस् only via visarga_stems; पुनर् → पुनः and मनस् → मनः stay in ending_variants.
+    assert_eq!(v("punaH"), ["puna"]);
+    assert_eq!(visarga_stems("punaH"), ["punar", "punas"]);
+    assert_eq!(visarga_stems("kaH"), ["kar", "kas"]);
+    assert!(visarga_stems("H").is_empty() && visarga_stems("sama").is_empty());
     assert_eq!(v("punar"), ["punaH"]);
     assert_eq!(v("manas"), ["manaH"]);
     // From the canonical spelling: looked up through `spellings`.

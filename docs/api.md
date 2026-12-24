@@ -280,7 +280,8 @@ Split optimizer: every phonetic split (sandhi-rule reversals, plus plain cuts wh
 ends as a word can) forms a lattice per chunk (≤ 48 SLP1 letters); all its parts are checked
 against `entry_keys` / `paradigm_forms` in one query (nasals in either spelling) and against vidyut's kosha (every form the
 grammar generates), and readings are ranked by cost (known word 1, one-syllable word 2.2, unknown
-stretch 3). A chunk's last word may take its pre-sandhi final (रामो → रामः, वनं → वनम्).
+stretch 3). A chunk's last word may take its pre-sandhi final (रामो → रामः), and a chunk-final ं
+is normalized to pausal म् (वनं → वनम्) so the two spellings stay one reading.
 cheda (vidyut's statistical segmenter) adds its own reading, shown at most second.
 
 Analyses outside `/vidyut`: dictionary search runs the kosha in parallel with `paradigm_forms`

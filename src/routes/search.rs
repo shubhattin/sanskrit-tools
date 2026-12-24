@@ -18,7 +18,7 @@ use crate::entities::{
 use crate::state::AppState;
 use crate::translit::{
   canon_key, deva_key, ending_variants, form_spellings, is_archaic, loose_key, near_spellings,
-  prefix_ranges, query_keys, root_variants, slp1_to_deva, spellings,
+  prefix_ranges, query_keys, root_variants, slp1_to_deva, spellings, visarga_stems,
 };
 use crate::vidyut::kosha::{self, PadaInfo, PadaKind};
 use crate::vidyut::{prakriya, sandhi};
@@ -135,14 +135,14 @@ async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnal
   let rows = FormRow::find_by_statement(stmt(FORMS_SQL, vec![forms.into()]))
     .all(&state.db)
     .await?;
-  Ok(merge_forms(rows))
+  Ok(merge_forms(rows, keys))
 }
 
 /// One analysis per (lemma, root, source), however spelled, in [`SOURCE_RANK`] order.
 /// A form that is its own stem is skipped (the headword itself, already matched
 /// exactly; सञ्चार is not a form of संचार either). A Heritage stem that is also a kṛdanta
 /// of some root is shown once, with the root.
-fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
+fn merge_forms(rows: Vec<FormRow>, typed: &[String]) -> Vec<FormAnalysis> {
   let rows: Vec<(String, FormRow)> = rows
     .into_iter()
     .map(|r| (canon_key(&r.lemma_slp1), r))
@@ -191,6 +191,11 @@ fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
           if f.analysis != part && !f.analysis.split("; ").any(|a| a == part) {
             f.analysis = format!("{}; {part}", f.analysis);
           }
+        }
+        // Prefer the spelling the user typed when both forms merged into one lemma.
+        if typed.iter().any(|t| t == &r.form_slp1) && !typed.iter().any(|t| *t == deva_key(&f.form))
+        {
+          f.form = slp1_to_deva(&r.form_slp1);
         }
         f.paradigm_ids.push(r.id);
         f.cells.push(r.cells.clone());
@@ -515,7 +520,8 @@ pub async fn search(
   // 2. inflected forms → lemma (and root for kṛdanta / conjugation), ending
   // variants; 3. near spellings: one lookup
   let forms = forms?;
-  let form_keys = form_keys(&keys, &forms, vidyut.keys);
+  let fallback_visarga = forms.is_empty() && vidyut.forms.is_empty();
+  let form_keys = form_keys(&keys, &forms, vidyut.keys, fallback_visarga);
   let near_keys = keys.iter().flat_map(|k| near_spellings(k));
   let looked_up: HashSet<String> = word_keys.into_iter().collect();
   let more_keys = unique(form_keys.iter().cloned().chain(near_keys))
@@ -592,13 +598,26 @@ pub async fn search(
 }
 
 /// Keys to look up for a query's stems and roots (by the tables and by the kosha) and for its other
-/// endings, each word in all its spellings.
-fn form_keys(keys: &[String], forms: &[FormAnalysis], kosha: Vec<String>) -> Vec<String> {
+/// endings, each word in all its spellings. `fallback_visarga` adds `-r` / `-s` stems for a final
+/// visarga when neither the tables nor the kosha analyzed the query.
+fn form_keys(
+  keys: &[String],
+  forms: &[FormAnalysis],
+  kosha: Vec<String>,
+  fallback_visarga: bool,
+) -> Vec<String> {
   let tables = forms
     .iter()
     .flat_map(|f| std::iter::once(&f.lemma_key).chain(&f.root_key))
     .flat_map(|k| root_variants(k, k));
-  let endings = keys.iter().flat_map(|k| ending_variants(k));
+  let endings = keys.iter().flat_map(|k| {
+    ending_variants(k).into_iter().chain(
+      fallback_visarga
+        .then(|| visarga_stems(k))
+        .into_iter()
+        .flatten(),
+    )
+  });
   // One word is expanded once; the query itself already was.
   let mut seen: HashSet<String> = keys.iter().map(|k| canon_key(k)).collect();
   tables
@@ -1001,6 +1020,8 @@ mod tests {
       ),
       (&["धर्म्मः", "धर्मः"], "धर्म", "Darma"),
       (&["सँस्कारः", "सꣳस्कारः", "samskAraH"], "संस्कार", "saMskAra"),
+      (&["पुनः", "पुनर्"], "पुनर्", "punar"),
+      (&["मनः"], "मनस्", "manas"),
     ] {
       for q in queries {
         let k = kosha_of(q);
@@ -1056,30 +1077,29 @@ mod tests {
 
   #[test]
   fn keys_of_forms() {
-    let forms = merge_forms(vec![row(
-      "heritage_decl",
-      1,
-      "संचार",
-      "पुमान्",
-      "सञ्चारौ",
-      &[1],
-    )]);
+    let forms = merge_forms(
+      vec![row("heritage_decl", 1, "संचार", "पुमान्", "सञ्चारौ", &[1])],
+      &[],
+    );
     let keys = form_keys(
       &["saMcArO".to_string()],
       &forms,
       vec!["saYcAra".into(), "car".into()],
+      false,
     );
     // The lemma in both spellings, once; its root form with -a; the kosha's root.
     for k in ["saMcAra", "saYcAra", "car"] {
       assert_eq!(keys.iter().filter(|x| *x == k).count(), 1, "{k}: {keys:?}");
     }
-    // Endings, from the canonical spelling and in all: समं → सम; पुनः → पुनर्.
-    let endings = |k: &str| form_keys(&[k.to_string()], &[], vec![]);
-    assert_eq!(endings("samaM"), ["sama"]);
-    assert_eq!(endings("punaH"), ["puna", "punar", "punas"]);
-    assert_eq!(endings("DarmmaH")[..2], ["Darma", "Darmma"]);
+    // Endings, from the canonical spelling and in all: समं → सम; पुनः → पुनर् only as fallback.
+    let endings = |k: &str, fb: bool| form_keys(&[k.to_string()], &[], vec![], fb);
+    assert_eq!(endings("samaM", true), ["sama"]);
+    assert_eq!(endings("punaH", false), ["puna"]);
+    assert_eq!(endings("punaH", true), ["puna", "punar", "punas"]);
+    assert_eq!(endings("kaH", false), ["ka"]);
+    assert_eq!(endings("DarmmaH", false), ["Darma", "Darmma"]);
     // Another spelling of the query itself was looked up already.
-    assert!(form_keys(&["saYcArE".into()], &[], vec!["saMcArE".into()]).is_empty());
+    assert!(form_keys(&["saYcArE".into()], &[], vec!["saMcArE".into()], false).is_empty());
   }
 
   #[test]
@@ -1153,26 +1173,29 @@ mod tests {
 
   #[test]
   fn curated_tables_first() {
-    let forms = merge_forms(vec![
-      row("heritage_decl", 1, "अधर", "पुमान्", "अधरौ", &[1]),
-      // Homonyms of one gender differ in their label only.
-      row(
-        "ashtadhyayi_shabda",
-        8,
-        "अधर",
-        "पुमान् · अधस्तात्",
-        "अधरौ",
-        &[1, 4],
-      ),
-      row(
-        "ashtadhyayi_shabda",
-        9,
-        "अधर",
-        "पुमान् · अधरोष्ठमात्रम्",
-        "अधरौ",
-        &[1, 4],
-      ),
-    ]);
+    let forms = merge_forms(
+      vec![
+        row("heritage_decl", 1, "अधर", "पुमान्", "अधरौ", &[1]),
+        // Homonyms of one gender differ in their label only.
+        row(
+          "ashtadhyayi_shabda",
+          8,
+          "अधर",
+          "पुमान् · अधस्तात्",
+          "अधरौ",
+          &[1, 4],
+        ),
+        row(
+          "ashtadhyayi_shabda",
+          9,
+          "अधर",
+          "पुमान् · अधरोष्ठमात्रम्",
+          "अधरौ",
+          &[1, 4],
+        ),
+      ],
+      &[],
+    );
     let sources: Vec<&str> = forms.iter().map(|f| f.source.as_str()).collect();
     assert_eq!(sources, ["ashtadhyayi_shabda", "heritage_decl"]);
     assert_eq!(forms[0].paradigm_ids, [8, 9]);
@@ -1185,16 +1208,19 @@ mod tests {
 
   #[test]
   fn forms_merge_across_spellings() {
-    let forms = merge_forms(vec![
-      // The stem itself in another spelling is no form of it.
-      row("heritage_decl", 1, "संचार", "पुमान्", "सञ्चार", &[7]),
-      row("heritage_decl", 2, "संकल्प", "पुमान्", "सङ्कल्पौ", &[1]),
-      row("heritage_decl", 3, "सङ्कल्प", "पुमान्", "सङ्कल्पौ", &[1, 4]),
-      row("heritage_decl", 4, "वार्त्ता", "स्त्री", "वार्ताः", &[2]),
-      row("heritage_decl", 5, "वार्ता", "स्त्री", "वार्ताः", &[2]),
-      // Another stem whose form looks like a stem stays.
-      row("heritage_decl", 6, "धर्मन्", "नपुंसकम्", "धर्म", &[0]),
-    ]);
+    let forms = merge_forms(
+      vec![
+        // The stem itself in another spelling is no form of it.
+        row("heritage_decl", 1, "संचार", "पुमान्", "सञ्चार", &[7]),
+        row("heritage_decl", 2, "संकल्प", "पुमान्", "सङ्कल्पौ", &[1]),
+        row("heritage_decl", 3, "सङ्कल्प", "पुमान्", "संकल्पौ", &[1, 4]),
+        row("heritage_decl", 4, "वार्त्ता", "स्त्री", "वार्ताः", &[2]),
+        row("heritage_decl", 5, "वार्ता", "स्त्री", "वार्ताः", &[2]),
+        // Another stem whose form looks like a stem stays.
+        row("heritage_decl", 6, "धर्मन्", "नपुंसकम्", "धर्म", &[0]),
+      ],
+      &["saMkalpO".into()],
+    );
     let got: Vec<(&str, &[i32])> = forms
       .iter()
       .map(|f| (f.lemma.as_str(), f.paradigm_ids.as_slice()))
@@ -1203,6 +1229,8 @@ mod tests {
       got,
       [("संकल्प", &[2, 3][..]), ("वार्त्ता", &[4, 5]), ("धर्मन्", &[6])]
     );
+    // Typed form spelling wins over an earlier row's alternate spelling.
+    assert_eq!(forms[0].form, "संकल्पौ");
     // Each cell once, though both tables have it.
     assert_eq!(
       forms[0].analysis,
@@ -1216,10 +1244,13 @@ mod tests {
   fn kridanta_hides_the_same_stem_in_another_spelling() {
     let mut kridanta = row("heritage_kridanta", 9, "संपन्न", "पुमान्", "सम्पन्नौ", &[1]);
     (kridanta.root, kridanta.root_slp1) = (Some("पद्".into()), Some("pad".into()));
-    let forms = merge_forms(vec![
-      row("heritage_decl", 1, "सम्पन्न", "पुमान्", "सम्पन्नौ", &[1]),
-      kridanta,
-    ]);
+    let forms = merge_forms(
+      vec![
+        row("heritage_decl", 1, "सम्पन्न", "पुमान्", "सम्पन्नौ", &[1]),
+        kridanta,
+      ],
+      &[],
+    );
     assert_eq!(forms.len(), 1);
     assert_eq!(forms[0].source, "heritage_kridanta");
   }
