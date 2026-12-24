@@ -370,15 +370,6 @@ export const zSandhiRule = z.object({
     second: z.string()
 });
 
-export const zSearchResponse = z.object({
-    did_you_mean: z.array(z.string()),
-    forms: z.array(zFormAnalysis),
-    groups: z.array(zDictionaryHits),
-    mode: z.string(),
-    query: z.string(),
-    slp1: z.array(z.string())
-});
-
 export const zSplit = z.object({
     left: z.string(),
     left_known: z.boolean(),
@@ -622,6 +613,16 @@ export const zChunkSplit = z.object({
 export const zPinnedSplit = z.object({
     left: zPart,
     right: zReading
+});
+
+export const zSearchResponse = z.object({
+    did_you_mean: z.array(z.string()),
+    forms: z.array(zFormAnalysis),
+    groups: z.array(zDictionaryHits),
+    mode: z.string(),
+    query: z.string(),
+    slp1: z.array(z.string()),
+    vidyut_forms: z.array(zPadaInfo)
 });
 
 export const zWordAnalysis = z.object({

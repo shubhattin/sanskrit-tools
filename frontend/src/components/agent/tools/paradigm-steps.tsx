@@ -7,7 +7,12 @@ import type { AgentToolPart } from '../message-parts';
 import { ToolShell, toolStepStatus } from './tool-shell';
 
 function isParadigmSource(value: string): value is ParadigmSource {
-  return value === 'heritage_decl' || value === 'heritage_kridanta' || value === 'heritage_conj';
+  return (
+    value === 'ashtadhyayi_shabda' ||
+    value === 'heritage_decl' ||
+    value === 'heritage_kridanta' ||
+    value === 'heritage_conj'
+  );
 }
 
 export function FindParadigmsStep({

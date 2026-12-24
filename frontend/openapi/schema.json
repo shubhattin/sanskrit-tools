@@ -2285,7 +2285,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`heritage_decl` | `heritage_kridanta` | `heritage_conj`"
+            "description": "`ashtadhyayi_shabda` | `heritage_decl` | `heritage_kridanta` | `heritage_conj`"
           }
         }
       },
@@ -3172,6 +3172,7 @@
           "mode",
           "groups",
           "forms",
+          "vidyut_forms",
           "did_you_mean"
         ],
         "properties": {
@@ -3204,6 +3205,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "vidyut_forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PadaInfo"
+            },
+            "description": "The query's readings by vidyut's kosha (all forms its grammar generates),\nlikeliest first, at most 24. Empty in English mode, with `forms=0` and for\nseveral words."
           }
         }
       },

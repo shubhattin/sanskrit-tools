@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link } from '@tanstack/react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon, SearchIcon, XIcon } from 'lucide-react';
-import { paradigmQuery, paradigmsQuery } from '@/lib/api/client';
+import { paradigmQuery, paradigmsQuery, sutrasQuery } from '@/lib/api/client';
 import {
   PARADIGM_SOURCE_LABELS,
   type FormAnalysis,
   type Paradigm,
+  type ParadigmNote,
   type ParadigmSource,
   type ParadigmSummary,
   type ParadigmTable
@@ -29,9 +30,33 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
+import { SutraQuickSheet } from './quick-view';
+import { SenseHtml } from './sense';
 
-export function ParadigmSourceBadge({ source }: { source: ParadigmSource }) {
-  return <Badge variant="secondary">{PARADIGM_SOURCE_LABELS[source]}</Badge>;
+/** Whose table it is. The curated Pāṇinian ones stand out in the primary green. */
+export function ParadigmSourceBadge({
+  source,
+  brief = false
+}: {
+  source: ParadigmSource;
+  /** `Heritage` alone, where the kind of table is plain from what stands beside it. */
+  brief?: boolean;
+}) {
+  if (source === 'ashtadhyayi_shabda')
+    return (
+      <Badge
+        variant="outline"
+        className="border-primary/25 bg-primary/10 text-primary"
+        title="Curated declension of ashtadhyayi.com"
+      >
+        {PARADIGM_SOURCE_LABELS[source]}
+      </Badge>
+    );
+  return (
+    <Badge variant="secondary" title="Sanskrit Heritage inflection tables">
+      {brief ? 'Heritage' : `Heritage · ${PARADIGM_SOURCE_LABELS[source]}`}
+    </Badge>
+  );
 }
 
 type GridTableT = Extract<ParadigmTable, { rows: unknown }>;
@@ -268,6 +293,131 @@ function ConjugationGroup({
   );
 }
 
+/* ───────────────────────────── Word note ───────────────────────────── */
+
+/** The word's meanings, above its table. */
+function NoteMeaning({ note }: { note: ParadigmNote }) {
+  const glosses = [
+    { lang: 'en', text: note.artha_en },
+    { lang: 'hi', text: note.artha_hi }
+  ].filter((g) => g.text);
+  if (!note.artha && glosses.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5 px-0.5">
+      {note.artha ? (
+        <p lang="sa" className="font-devanagari text-[15px] leading-relaxed text-pretty">
+          {note.artha}
+        </p>
+      ) : null}
+      {glosses.map((g) => (
+        <p
+          key={g.lang}
+          lang={g.lang}
+          className={cn(
+            'text-sm leading-relaxed text-pretty text-muted-foreground',
+            g.lang === 'hi' && 'font-devanagari'
+          )}
+        >
+          {g.text}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** How the word is formed, what its forms depend on and where the Kaumudīs treat it. */
+function NoteDetails({ note }: { note: ParadigmNote }) {
+  const { vyutpatti, notes, info, rules, sk, lsk } = note;
+  if (!vyutpatti && !notes && !info && !rules?.length && !sk?.length && !lsk?.length) return null;
+  return (
+    <dl className="flex flex-col gap-3 border-t px-0.5 pt-3">
+      {rules?.length ? (
+        <NoteRow name="Rules">
+          <NoteRules rules={rules} />
+        </NoteRow>
+      ) : null}
+      {vyutpatti ? (
+        <NoteRow name="Etymology">
+          <SenseHtml html={vyutpatti} className="font-devanagari" />
+        </NoteRow>
+      ) : null}
+      {notes ? (
+        <NoteRow name="Notes">
+          <SenseHtml html={notes} className="font-devanagari" />
+        </NoteRow>
+      ) : null}
+      {info ? (
+        <NoteRow name="Stem class">
+          <SenseHtml html={info} className="font-devanagari" />
+        </NoteRow>
+      ) : null}
+      {sk?.length ? <KaumudiRow name="Siddhāntakaumudī" numbers={sk} /> : null}
+      {lsk?.length ? <KaumudiRow name="Laghukaumudī" numbers={lsk} /> : null}
+    </dl>
+  );
+}
+
+function NoteRow({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-x-4 gap-y-0.5 sm:grid-cols-[8rem_minmax(0,1fr)]">
+      <dt className="text-xs leading-6 font-medium text-muted-foreground">{name}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
+  );
+}
+
+function KaumudiRow({ name, numbers }: { name: string; numbers: number[] }) {
+  return (
+    <NoteRow name={name}>
+      <span className="text-sm leading-6 tabular-nums">{numbers.join(', ')}</span>
+    </NoteRow>
+  );
+}
+
+/**
+ * The rules by name. One that is a sūtra word for word opens it in a sheet; the rest are saṃjñās
+ * and names of the declension's special cases (`घि`, `आबन्त`), shown as text.
+ */
+function NoteRules({ rules }: { rules: string[] }) {
+  const [sutraId, setSutraId] = useState<string | null>(null);
+  const found = useQueries({ queries: rules.map((r) => sutrasQuery(r)) });
+  return (
+    <>
+      <ul className="flex flex-wrap gap-x-2 gap-y-1.5">
+        {rules.map((rule, i) => {
+          const sutra = found[i]?.data?.find((s) => matchKey(s.text) === matchKey(rule));
+          return (
+            <li key={rule} className="max-w-full">
+              {sutra ? (
+                <button
+                  type="button"
+                  onClick={() => setSutraId(sutra.id)}
+                  title="Read the sūtra and its commentaries"
+                  className="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-md border border-primary/30 bg-primary/5 px-2 py-0.5 text-left font-devanagari text-sm text-primary transition-colors hover:border-primary/60 hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {sutra.text}
+                  <span className="font-sans text-xs tabular-nums opacity-80">
+                    {sutra.adhyaya}.{sutra.pada}.{sutra.num}
+                  </span>
+                </button>
+              ) : (
+                <span className="inline-block max-w-full rounded-md border px-2 py-0.5 font-devanagari text-sm text-foreground/85">
+                  {rule}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <SutraQuickSheet
+        sutraId={sutraId}
+        open={sutraId !== null}
+        onOpenChange={(open) => !open && setSutraId(null)}
+      />
+    </>
+  );
+}
+
 /**
  * Renders a full paradigm. `highlight` lists cell numbers (running counter
  * from 0 over tables: grid cells row-major, list items) to emphasize; the
@@ -346,8 +496,10 @@ export function ParadigmView({
   if (groups.length <= 1) {
     const only = groups[0];
     if (!only) return null;
+    const note = tables.find(isGridTable)?.note;
     const content = (
       <div className="flex flex-col gap-3">
+        {note ? <NoteMeaning note={note} /> : null}
         {only.idx.map((i) => {
           const t = tables[i];
           const n = nums[i];
@@ -379,6 +531,7 @@ export function ParadigmView({
           }
           return null;
         })}
+        {note ? <NoteDetails note={note} /> : null}
       </div>
     );
     return scrollBody ? (
@@ -459,7 +612,13 @@ function ParadigmTabIcon({ id, cell }: { id: number; cell?: number }) {
 
 /** What a paradigm is of: `पुमान्`, its kind, `from भू` (the root searched in a new tab). */
 export function ParadigmFacts({ paradigm: p }: { paradigm: Paradigm }) {
-  const label = p.source === 'heritage_conj' && !p.label ? DERIVED_LABEL : p.label;
+  // Of `पुमान् · अधस्तात्` only the gender: the meaning stands above the table.
+  const label =
+    p.source === 'heritage_conj' && !p.label
+      ? DERIVED_LABEL
+      : p.source === 'ashtadhyayi_shabda' && p.label
+        ? genderOf(p.label)
+        : p.label;
   return (
     <>
       {label ? (
@@ -525,15 +684,53 @@ function ParadigmDialogBody({
   );
 }
 
+/** Switches a dialog between tables. A label not loaded yet is a skeleton. */
+function TableChoice({
+  choices,
+  value,
+  onChange
+}: {
+  choices: { id: number; label: string | null }[];
+  value: number;
+  onChange: (id: number) => void;
+}) {
+  return (
+    <div role="group" className="flex shrink-0 flex-wrap gap-1.5 pr-16" aria-label="Choose table">
+      {choices.map(({ id, label }) =>
+        label === null ? (
+          <Skeleton key={id} className="h-7 w-24 rounded-lg" />
+        ) : (
+          <Button
+            key={id}
+            variant={id === value ? 'default' : 'outline'}
+            size="sm"
+            className="max-w-full font-devanagari"
+            aria-pressed={id === value}
+            title={label}
+            onClick={() => onChange(id)}
+          >
+            <span className="max-w-56 truncate">{label}</span>
+          </Button>
+        )
+      )}
+    </div>
+  );
+}
+
 /** Dialog showing one paradigm table (no highlight). Used by inflection sections. */
 export function ParadigmDialog({
   paradigmId,
+  choices = [],
+  onChoose,
   highlight = [],
   wide = false,
   open,
   onOpenChange
 }: {
   paradigmId: number;
+  /** Tables to switch between in the dialog, with `onChoose`. */
+  choices?: ParadigmSummary[];
+  onChoose?: (id: number) => void;
   highlight?: number[];
   /** Use the wider fixed layout for multi-table conjugation paradigms. */
   wide?: boolean;
@@ -546,7 +743,14 @@ export function ParadigmDialog({
         className={wide ? DIALOG_WIDE : DIALOG_COMPACT}
         headerActions={<ParadigmTabIcon id={paradigmId} cell={highlight[0]} />}
       >
-        <ParadigmDialogBody paradigmId={paradigmId} highlight={highlight} />
+        {choices.length > 1 && onChoose ? (
+          <TableChoice
+            choices={choices.map((c) => ({ id: c.id, label: c.label ?? c.lemma }))}
+            value={paradigmId}
+            onChange={onChoose}
+          />
+        ) : null}
+        <ParadigmDialogBody key={paradigmId} paradigmId={paradigmId} highlight={highlight} />
       </DialogContent>
     </Dialog>
   );
@@ -578,29 +782,14 @@ export function FormParadigmDialog({
         headerActions={<ParadigmTabIcon id={selectedId} cell={highlight[0]} />}
       >
         {form.paradigm_ids.length > 1 ? (
-          <div
-            role="group"
-            className="flex shrink-0 flex-wrap gap-1.5 pr-16"
-            aria-label="Choose table"
-          >
-            {form.paradigm_ids.map((id, i) => {
-              const r = results[i];
-              if (r?.isPending) return <Skeleton key={id} className="h-7 w-24 rounded-lg" />;
-              const label = r?.data?.label ?? `#${id}`;
-              return (
-                <Button
-                  key={id}
-                  variant={i === sel ? 'default' : 'outline'}
-                  size="sm"
-                  className="font-devanagari"
-                  aria-pressed={i === sel}
-                  onClick={() => setSel(i)}
-                >
-                  {label}
-                </Button>
-              );
-            })}
-          </div>
+          <TableChoice
+            choices={form.paradigm_ids.map((id, i) => ({
+              id,
+              label: results[i]?.isPending ? null : (results[i]?.data?.label ?? `#${id}`)
+            }))}
+            value={selectedId}
+            onChange={(id) => setSel(form.paradigm_ids.indexOf(id))}
+          />
         ) : null}
         <ParadigmDialogBody key={selectedId} paradigmId={selectedId} highlight={highlight} />
       </DialogContent>
@@ -617,6 +806,16 @@ const GENDERS: { label: string; short: string }[] = [
   { label: FEMININE, short: 'स्त्री' },
   { label: 'नपुंसकम्', short: 'नपुं' }
 ];
+
+/** The gender of a declension's label: `पुमान् · अधस्तात्` → `पुमान्`, `त्रिषु` as it is. */
+export function genderOf(label: string): string {
+  return label.split(' · ')[0]!;
+}
+
+/** What follows the gender when a curated stem has several tables of one: `अधस्तात्`. */
+function meaningOf(label: string): string {
+  return label.split(' · ').slice(1).join(' · ');
+}
 
 /** A stem with its tables, the feminine one (`एधमाना`) under the base stem (`एधमान`). */
 interface StemGroup {
@@ -653,7 +852,8 @@ function baseStems(feminine: string): string[] {
 /**
  * Summaries grouped by stem: same lemma first, then every feminine-only lemma folded into the base
  * stem it is formed from. Keeps the order of first appearance. Heritage lists some stems once per
- * homonymous root; a second table of the same gender is left out.
+ * homonymous root; a second table of the same gender is left out. Curated homonyms are different
+ * words (their labels name the meaning): all of them stay.
  */
 function groupStems(items: ParadigmSummary[]): StemGroup[] {
   const groups = new Map<string, StemGroup>();
@@ -663,9 +863,10 @@ function groupStems(items: ParadigmSummary[]): StemGroup[] {
     const key = keyOf(root, s.lemma);
     const g = groups.get(key);
     if (!g) groups.set(key, { key, lemma: s.lemma, root, items: [s] });
-    else if (!g.items.some((x) => x.label === s.label)) g.items.push(s);
+    else if (s.source === 'ashtadhyayi_shabda' || !g.items.some((x) => x.label === s.label))
+      g.items.push(s);
   }
-  const feminineOnly = (g: StemGroup) => g.items.every((s) => s.label === FEMININE);
+  const feminineOnly = (g: StemGroup) => g.items.every((s) => genderOf(s.label ?? '') === FEMININE);
   const folded = new Set<string>();
   for (const g of groups.values()) {
     if (!feminineOnly(g)) continue;
@@ -677,7 +878,7 @@ function groupStems(items: ParadigmSummary[]): StemGroup[] {
     folded.add(g.key);
   }
   const rank = (s: ParadigmSummary) => {
-    const i = GENDERS.findIndex((x) => x.label === s.label);
+    const i = GENDERS.findIndex((x) => x.label === genderOf(s.label ?? ''));
     return i < 0 ? GENDERS.length : i;
   };
   return [...groups.values()]
@@ -696,8 +897,15 @@ function StemCard({
   showRoot: boolean;
   onOpen: (id: number) => void;
 }) {
+  // Homonyms are told apart by meaning: the card takes the whole row to have room for it.
+  const homonyms = group.items.some((s) => meaningOf(s.label ?? ''));
   return (
-    <li className="flex items-center justify-between gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3.5 shadow-xs transition-colors hover:border-primary/35">
+    <li
+      className={cn(
+        'flex items-center justify-between gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3.5 shadow-xs transition-colors hover:border-primary/35',
+        homonyms && 'col-span-full flex-wrap'
+      )}
+    >
       <span className="min-w-0 font-devanagari text-base font-semibold wrap-anywhere">
         {group.lemma}
         {showRoot && group.root ? (
@@ -707,10 +915,15 @@ function StemCard({
       <span
         role="group"
         aria-label={`Tables of ${group.lemma}`}
-        className="flex shrink-0 gap-0.5 rounded-lg bg-muted/70 p-0.5"
+        className={cn(
+          'flex gap-0.5 rounded-lg bg-muted/70 p-0.5',
+          homonyms ? 'max-w-full min-w-0 flex-wrap' : 'shrink-0'
+        )}
       >
         {group.items.map((s) => {
           const label = s.label ?? PARADIGM_SOURCE_LABELS[s.source];
+          const gender = genderOf(label);
+          const meaning = meaningOf(label);
           return (
             <button
               key={s.id}
@@ -718,9 +931,12 @@ function StemCard({
               onClick={() => onOpen(s.id)}
               title={`${s.lemma} (${label})`}
               aria-label={`${s.lemma} (${label})`}
-              className="h-7 rounded-md px-2 font-devanagari text-[13px] font-medium text-foreground/80 transition-colors hover:bg-background hover:text-primary hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="h-7 max-w-full truncate rounded-md px-2 font-devanagari text-[13px] font-medium text-foreground/80 transition-colors hover:bg-background hover:text-primary hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              {GENDERS.find((g) => g.label === s.label)?.short ?? label}
+              {GENDERS.find((g) => g.label === gender)?.short ?? gender}
+              {meaning ? (
+                <span className="ml-1.5 font-normal text-muted-foreground">{meaning}</span>
+              ) : null}
             </button>
           );
         })}
@@ -743,6 +959,7 @@ function StemGrid({ groups, onOpen }: { groups: StemGroup[]; onOpen: (id: number
 /* ───────────────────────────── Inflection section ───────────────────────────── */
 
 const SECTION_TERM: Record<ParadigmSource, string> = {
+  ashtadhyayi_shabda: 'सुबन्तम्',
   heritage_decl: 'सुबन्तम्',
   heritage_conj: 'तिङन्तम्',
   heritage_kridanta: 'कृदन्तम्'
@@ -892,8 +1109,9 @@ function StemFilter({ value, onChange }: { value: string; onChange: (v: string) 
 }
 
 /**
- * The Heritage tables of a stem or root, by source; each opens in a dialog. `embedded` leaves out
- * the card and its heading, for a page that has its own (the Heritage tab of a dhātu).
+ * The inflection tables of a stem or root, by source, the curated ones first; each opens in a
+ * dialog. `embedded` is for the Heritage tab of a dhātu: no card or heading, and Heritage's tables
+ * only.
  */
 export function InflectionSection({
   query,
@@ -929,17 +1147,27 @@ export function InflectionSection({
     );
   }
 
-  if (result.isError || result.data.length === 0) return null;
+  if (result.isError) return null;
 
-  const of = (source: ParadigmSource) => result.data.filter((s) => s.source === source);
+  const tables = embedded
+    ? result.data.filter((s) => s.source !== 'ashtadhyayi_shabda')
+    : result.data;
+  if (tables.length === 0) return null;
+  const of = (source: ParadigmSource) => tables.filter((s) => s.source === source);
+  const curated = of('ashtadhyayi_shabda');
   const decl = of('heritage_decl');
   const conj = of('heritage_conj');
   const kridanta = of('heritage_kridanta');
 
   const body = (
     <div className="flex flex-col gap-5">
+      {curated.length > 0 ? (
+        <SubSection source="ashtadhyayi_shabda" note="Curated declension">
+          <StemGrid groups={groupStems(curated)} onOpen={onOpen} />
+        </SubSection>
+      ) : null}
       {decl.length > 0 ? (
-        <SubSection source="heritage_decl">
+        <SubSection source="heritage_decl" note={curated.length > 0 ? 'Heritage' : undefined}>
           <StemGrid groups={groupStems(decl)} onOpen={onOpen} />
         </SubSection>
       ) : null}
@@ -955,7 +1183,7 @@ export function InflectionSection({
       {paradigmId !== null ? (
         <ParadigmDialog
           paradigmId={paradigmId}
-          wide={result.data.find((s) => s.id === paradigmId)?.source === 'heritage_conj'}
+          wide={tables.find((s) => s.id === paradigmId)?.source === 'heritage_conj'}
           open={dialogOpen}
           onOpenChange={setDialogOpen}
         />
@@ -969,7 +1197,15 @@ export function InflectionSection({
       <CardContent className="flex flex-col gap-4">
         <h2 className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold">
           Inflection
-          <span className="text-xs font-normal text-muted-foreground">Heritage tables</span>
+          <span className="text-xs font-normal text-muted-foreground">
+            {[
+              curated.length > 0 ? 'Aṣṭādhyāyī' : null,
+              curated.length < tables.length ? 'Heritage' : null
+            ]
+              .filter(Boolean)
+              .join(' · ')}{' '}
+            tables
+          </span>
         </h2>
         {body}
       </CardContent>

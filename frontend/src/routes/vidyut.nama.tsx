@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { PlusIcon, ShapesIcon, XIcon } from 'lucide-react';
+import { BookMarkedIcon, PlusIcon, ShapesIcon, XIcon } from 'lucide-react';
+import { paradigmsQuery } from '@/lib/api/client';
+import { ParadigmDialog, genderOf } from '@/components/dict/paradigm';
 import { GrammarTerm, TermInfoIcon } from '@/components/grammar/term-info';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -100,7 +102,7 @@ function NamaTool() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <DevaInput
           value={text}
           onChange={setText}
@@ -121,6 +123,7 @@ function NamaTool() {
           />
           <TermInfoIcon term={LINGA_LABEL[linga]} side="bottom" />
         </div>
+        {stem && !search.from ? <CuratedTables key={stem} stem={stem} linga={linga} /> : null}
       </div>
       {search.from && stem ? (
         <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -192,6 +195,54 @@ function NamaTool() {
         </Tabs>
       )}
     </div>
+  );
+}
+
+/** `पुंलिङ्गम्` is named by its nominative in the tables. */
+const TABLE_GENDER: Record<LingaId, string> = {
+  pum: 'पुमान्',
+  stri: 'स्त्रीः',
+  napumsaka: 'नपुंसकम्'
+};
+
+/**
+ * ashtadhyayi.com's tables of the stem, to compare with the derived one: opens on the gender being
+ * declined, the others a click away. Nothing for a stem it does not have.
+ */
+function CuratedTables({ stem, linga }: { stem: string; linga: LingaId }) {
+  const q = useQuery(paradigmsQuery(stem));
+  const [id, setId] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const tables = (q.data ?? []).filter(
+    (p) => p.source === 'ashtadhyayi_shabda' && p.lemma === stem
+  );
+  const start =
+    tables.find((t) => genderOf(t.label ?? '') === TABLE_GENDER[linga]) ?? tables[0] ?? null;
+  if (!start) return null;
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="animate-surface self-start rounded-full border-primary/25 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary sm:self-auto"
+        title="The declension as ashtadhyayi.com gives it, with meanings and rules"
+        onClick={() => {
+          setId(start.id);
+          setOpen(true);
+        }}
+      >
+        <BookMarkedIcon aria-hidden /> Aṣṭādhyāyī curated ({tables.length})
+      </Button>
+      {id !== null ? (
+        <ParadigmDialog
+          paradigmId={id}
+          choices={tables}
+          onChoose={setId}
+          open={open}
+          onOpenChange={setOpen}
+        />
+      ) : null}
+    </>
   );
 }
 
