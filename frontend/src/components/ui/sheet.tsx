@@ -28,7 +28,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
     <SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/10 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-xs",
+        "fixed inset-0 z-50 bg-black/40 backdrop-blur-sm transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/60",
         className
       )}
       {...props}
@@ -36,15 +36,33 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
   )
 }
 
+type SheetSide = "top" | "right" | "bottom" | "left"
+
+/**
+ * Per-side placement. Plain utilities (no `data-[side]` variants), so a `className` such as
+ * `sm:max-w-2xl` or `max-w-xs` replaces the default width. `before:` is the luminous edge.
+ */
+const SIDE: Record<SheetSide, string> = {
+  right:
+    "inset-y-0 right-0 h-full w-full border-l data-ending-style:translate-x-10 data-starting-style:translate-x-10 sm:max-w-xl before:inset-y-0 before:-left-px before:w-px before:bg-linear-to-b",
+  left: "inset-y-0 left-0 h-full w-[88%] max-w-sm border-r data-ending-style:-translate-x-10 data-starting-style:-translate-x-10 before:inset-y-0 before:-right-px before:w-px before:bg-linear-to-b",
+  top: "inset-x-0 top-0 h-auto border-b data-ending-style:-translate-y-10 data-starting-style:-translate-y-10 before:inset-x-0 before:-bottom-px before:h-px before:bg-linear-to-r",
+  bottom:
+    "inset-x-0 bottom-0 h-auto border-t data-ending-style:translate-y-10 data-starting-style:translate-y-10 before:inset-x-0 before:-top-px before:h-px before:bg-linear-to-r",
+}
+
 function SheetContent({
   className,
   children,
   side = "right",
   showCloseButton = true,
+  headerActions,
   ...props
 }: SheetPrimitive.Popup.Props & {
-  side?: "top" | "right" | "bottom" | "left"
+  side?: SheetSide
   showCloseButton?: boolean
+  /** Icon buttons shown left of Close (open in a new tab…). */
+  headerActions?: React.ReactNode
 }) {
   return (
     <SheetPortal>
@@ -52,29 +70,35 @@ function SheetContent({
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}
+        data-actions={headerActions ? "" : undefined}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-3/4 data-[side=left]:border-r data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-3/4 data-[side=right]:border-l data-[side=right]:data-ending-style:translate-x-[2.5rem] data-[side=right]:data-starting-style:translate-x-[2.5rem] data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem] data-[side=left]:sm:max-w-sm data-[side=right]:sm:max-w-sm",
+          "group/sheet-content surface-raised fixed z-50 flex flex-col gap-4 text-sm text-popover-foreground outline-none transition duration-250 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "before:pointer-events-none before:absolute before:z-10 before:from-transparent before:via-primary/60 before:to-transparent",
+          // Dimmed while another sheet or dialog is open on top (nested ones have no backdrop).
+          "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:bg-black/45 after:opacity-0 after:transition-opacity after:duration-200 data-nested-dialog-open:after:opacity-100",
+          SIDE[side],
           className
         )}
         {...props}
       >
         {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              />
-            }
+        {headerActions || showCloseButton ? (
+          <div
+            data-slot="sheet-actions"
+            className="absolute top-3 right-3 z-10 flex items-center gap-0.5"
           >
-            <XIcon
-            />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
-        )}
+            {headerActions}
+            {showCloseButton && (
+              <SheetPrimitive.Close
+                data-slot="sheet-close"
+                render={<Button variant="ghost" size="icon-sm" />}
+              >
+                <XIcon />
+                <span className="sr-only">Close</span>
+              </SheetPrimitive.Close>
+            )}
+          </div>
+        ) : null}
       </SheetPrimitive.Popup>
     </SheetPortal>
   )
@@ -84,7 +108,10 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-0.5 p-4", className)}
+      className={cn(
+        "flex flex-col gap-0.5 p-4 pr-12 group-data-actions/sheet-content:pr-20",
+        className
+      )}
       {...props}
     />
   )
@@ -105,7 +132,7 @@ function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
     <SheetPrimitive.Title
       data-slot="sheet-title"
       className={cn(
-        "text-base font-medium text-foreground",
+        "text-base font-semibold text-foreground",
         className
       )}
       {...props}
