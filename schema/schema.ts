@@ -202,7 +202,7 @@ export const paradigms = pgTable(
   'paradigms',
   {
     id: integer().primaryKey().generatedAlwaysAsIdentity(),
-    /** `heritage_decl` | `heritage_kridanta` | `heritage_conj` */
+    /** `ashtadhyayi_shabda` | `heritage_decl` | `heritage_kridanta` | `heritage_conj` */
     source: varchar({ length: 32 }).notNull(),
     /** Order within the source */
     seq: integer().notNull(),

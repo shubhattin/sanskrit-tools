@@ -25,7 +25,7 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Bump when parsing/normalization changes so every work is re-imported.
-pub const IMPORTER_VERSION: &str = "12";
+pub const IMPORTER_VERSION: &str = "13";
 
 // ------------------------------------------------------------ COPY helpers
 
@@ -187,7 +187,7 @@ async fn copy_paradigms(
   layouts: &mut HashMap<String, i32>,
 ) -> Result<usize> {
   // Declension / kṛdanta tables share a few layouts: store only their forms.
-  let use_layouts = matches!(source, "heritage_decl" | "heritage_kridanta");
+  let use_layouts = source != "heritage_conj";
   let mut data = String::new();
   for (i, p) in items.iter().enumerate() {
     let root_key = p.root.as_deref().map(deva_key);
@@ -274,8 +274,9 @@ async fn copy_paradigms(
   Ok(n)
 }
 
-/// Rebuild all inflection tables (Heritage declension / kṛdanta /
-/// conjugation). One transaction per source.
+/// Rebuild the Heritage inflection tables (declension / kṛdanta /
+/// conjugation). One transaction per source. The declensions of
+/// ashtadhyayi.com are imported with its Dhātupāṭha ([`import_source`]).
 pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
   let mut sources: Vec<(&str, Vec<&str>)> = Vec::new();
   for (src, base) in paradigms::HERITAGE_FILES {
@@ -304,6 +305,30 @@ pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
       t0.elapsed()
     );
   }
+  Ok(())
+}
+
+const SHABDA_SOURCE: &str = "ashtadhyayi_shabda";
+/// The work the ashtadhyayi.com declensions are imported with. Paradigms have
+/// no source hash of their own, so theirs is part of this work's.
+const SHABDA_WORK: &str = "dhatupatha";
+
+/// Replace the curated declensions of ashtadhyayi.com, in one transaction.
+async fn import_shabdas(pool: &PgPool, dir: &Path) -> Result<()> {
+  let t0 = Instant::now();
+  let items = ashtadhyayi::parse_shabdas(dir)?;
+  let mut tx = pool.begin().await?;
+  sqlx::query("delete from paradigms where source = $1")
+    .bind(SHABDA_SOURCE)
+    .execute(&mut *tx)
+    .await?;
+  let nforms = copy_paradigms(&mut tx, SHABDA_SOURCE, 0, &items, &mut HashMap::new()).await?;
+  tx.commit().await?;
+  eprintln!(
+    "paradigms {SHABDA_SOURCE:<18} {:>7} tables {nforms:>8} forms in {:.1?}",
+    items.len(),
+    t0.elapsed()
+  );
   Ok(())
 }
 
@@ -396,7 +421,12 @@ pub async fn import_source(
   force: bool,
 ) -> Result<()> {
   let t0 = Instant::now();
-  let hash = hash_files(dir, src.files)?;
+  let with_shabdas = src.slug == SHABDA_WORK;
+  let mut files = src.files.to_vec();
+  if with_shabdas {
+    files.push(ashtadhyayi::SHABDAS);
+  }
+  let hash = hash_files(dir, &files)?;
   let existing: Option<(i32, Option<String>)> =
     sqlx::query_as("select id, source_hash from dictionaries where slug = $1")
       .bind(src.slug)
@@ -428,6 +458,10 @@ pub async fn import_source(
   if !force && existing.as_ref().and_then(|e| e.1.as_deref()) == Some(hash.as_str()) {
     eprintln!("{:<22} unchanged, skipped", src.slug);
     return Ok(());
+  }
+  // Before the work stores the hash: a failure here is retried next time.
+  if with_shabdas {
+    import_shabdas(pool, dir).await?;
   }
 
   let mut recs = (src.parse)(dir).with_context(|| format!("parsing {}", src.slug))?;

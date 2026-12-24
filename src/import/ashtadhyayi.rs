@@ -1,19 +1,23 @@
 //! `dict_data/v2/ashtadhyayi/` (github.com/ashtadhyayi-com/data, fetched by
-//! `scripts/fetch-ashtadhyayi.sh`): sūtras, their commentaries and the
-//! Dhātupāṭha. Sūtra and root numbers are the ones vidyut uses.
+//! `scripts/fetch-ashtadhyayi.sh`): sūtras, their commentaries, the
+//! Dhātupāṭha and the declensions. Sūtra and root numbers are the ones vidyut uses.
 
 use super::markup::{self, AshtaOpts, ashtadhyayi_to_html, escape, link, short_sutra_id};
+use super::paradigms::{self, Paradigm};
 use super::sources::{KeyKind, Rec};
 use crate::translit::{deva_key, nfc};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 pub const SUTRAS: &str = "v2/ashtadhyayi/sutraani/data.txt";
 pub const DHATUS: &str = "v2/ashtadhyayi/dhatu/data.txt";
+pub const SHABDAS: &str = "v2/ashtadhyayi/shabda/data2.txt";
 
 #[derive(Deserialize)]
 struct DataFile<T> {
@@ -743,6 +747,207 @@ fn dhatu_rec(d: &Dhatu) -> Rec {
   }
 }
 
+// ---------------------------------------------------------------- declensions
+
+/// One declined word of `shabda/data2.txt`. Page numbers, given for seven
+/// words, are left out.
+#[derive(Deserialize)]
+struct RawShabda {
+  word: String,
+  /// `P` | `S` | `N`, `A` for अस्मद् and युष्मद्
+  linga: String,
+  artha: String,
+  artha_hin: String,
+  artha_eng: String,
+  /// Siddhāntakaumudī / Laghukaumudī numbers: `187, 188`
+  sk: String,
+  lsk: String,
+  vyutpatti: String,
+  shabda_notes: String,
+  info: String,
+  /// Rules and saṃjñās the declension depends on: `{"न_भूसुधियोः": true}`
+  prakriya_options: Map<String, Value>,
+  /// 24 cells joined by `;`, प्रथमा … सप्तमी, सम्बोधनम् (each form after `हे `);
+  /// alternatives within a cell are joined by `-`
+  forms: String,
+}
+
+impl RawShabda {
+  /// Gender, named as in the Heritage tables.
+  fn gender(&self) -> Result<&'static str> {
+    Ok(match self.linga.as_str() {
+      "P" => "पुमान्",
+      "S" => "स्त्रीः",
+      "N" => "नपुंसकम्",
+      "A" => "त्रिषु", // the same in all three
+      l => bail!("{}: unknown gender {l:?}", self.word),
+    })
+  }
+
+  fn cells(&self) -> Result<Vec<Vec<String>>> {
+    let cells: Vec<Vec<String>> = self
+      .forms
+      .split(';')
+      .map(|c| {
+        c.split('-')
+          .map(|f| f.trim().trim_start_matches("हे ").trim())
+          .filter(|f| !f.is_empty())
+          .map(spaced)
+          .collect()
+      })
+      .collect();
+    if cells.len() != paradigms::DECLENSION_CELLS {
+      bail!("{}: {} cells", self.word, cells.len());
+    }
+    Ok(cells)
+  }
+
+  /// `ParadigmNote` of `docs/api.md`; what the source leaves empty is absent.
+  fn note(&self, sutras: &HashMap<String, String>) -> Result<Value> {
+    let mut m = Map::new();
+    for (k, v) in [
+      ("artha", &self.artha),
+      ("artha_hi", &self.artha_hin),
+      ("artha_en", &self.artha_eng),
+    ] {
+      if !v.trim().is_empty() {
+        m.insert(k.into(), nfc(v.trim()).into());
+      }
+    }
+    for (k, v) in [
+      ("vyutpatti", &self.vyutpatti),
+      ("notes", &self.shabda_notes),
+      ("info", &self.info),
+    ] {
+      if !v.trim().is_empty() {
+        m.insert(k.into(), shabda_note_html(v, sutras).into());
+      }
+    }
+    for (k, v) in [("sk", &self.sk), ("lsk", &self.lsk)] {
+      let nums = v
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|n| n.parse::<u16>())
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| format!("{}: {k} {v:?}", self.word))?;
+      if !nums.is_empty() {
+        m.insert(k.into(), json!(nums));
+      }
+    }
+    let rules: Vec<String> = self
+      .prakriya_options
+      .iter()
+      .filter(|(_, v)| **v == Value::Bool(true))
+      .map(|(k, _)| spaced(k))
+      .collect();
+    if !rules.is_empty() {
+      m.insert("rules".into(), json!(rules));
+    }
+    Ok(Value::Object(m))
+  }
+}
+
+/// The notes add to the markup of the commentaries: `<qt>word</qt>`, `<b>`,
+/// `<br>`, Uṇādi numbers (`<{UN4.223}>`) and links to declensions by their
+/// number on the site (`<<पपी>> <{SH4.1}>`), which says nothing here.
+fn shabda_note_html(raw: &str, sutras: &HashMap<String, String>) -> String {
+  static SHABDA_REF: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*(?:\(<\{SH[\d.]+\}>\)|<\{SH[\d.]+\}>)").unwrap());
+  // `<वार्त्तिकम्>>` and `<<सूत्रम्>`: a bracket is missing in ten notes.
+  static HALF_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[^<])<([\u{0900}-\u{097F}])").unwrap());
+  static HALF_CLOSED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([\u{0900}-\u{097F}])>([^>]|$)").unwrap());
+  static CITATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<<([^<>\[\]\n]+)>>\s*\[\[([\d.]+)\]\]").unwrap());
+  let raw = HALF_OPEN.replace_all(raw, "$1<<$2");
+  let raw = HALF_CLOSED.replace_all(&raw, "$1>>$2");
+  // Five sūtras are cited under wrong numbers (नेयङुवङ्… 1.4.4 as 1.3.4):
+  // the text decides, when it is that of one other sūtra.
+  let raw = CITATION.replace_all(&raw, |c: &regex::Captures| {
+    let ids: Vec<&str> = sutras
+      .iter()
+      .filter(|(_, text)| *text == c[1].trim())
+      .map(|(id, _)| id.as_str())
+      .collect();
+    match ids[..] {
+      [id] => format!("<<{}>> [[{}]]", &c[1], short_sutra_id(id)),
+      _ => c[0].to_string(),
+    }
+  });
+  let s = SHABDA_REF
+    .replace_all(&raw, "")
+    .replace("<qt>", "‘")
+    .replace("</qt>", "’")
+    .replace("<b>", "<!")
+    .replace("</b>", "!>")
+    .replace("<br>", "\n")
+    .replace("<{UN", " <{उणादिः ");
+  // One vārttika is closed but not opened.
+  ashtadhyayi_to_html(&s, sutras, AshtaOpts::default()).replace("!&gt;", "")
+}
+
+/// `न_भूसुधियोः` → `न भूसुधियोः`
+fn spaced(s: &str) -> String {
+  nfc(&s.replace('_', " "))
+}
+
+/// What tells words of one stem and gender apart: the first meaning of each,
+/// else all its meanings, else these numbered.
+fn distinct_meanings(arthas: &[&str]) -> Vec<String> {
+  let unique = |v: &[String]| v.iter().collect::<HashSet<_>>().len() == v.len();
+  let first: Vec<String> = arthas
+    .iter()
+    .map(|a| nfc(a.split(',').next().unwrap_or(a).trim()))
+    .collect();
+  if unique(&first) {
+    return first;
+  }
+  let full: Vec<String> = arthas.iter().map(|a| nfc(a.trim())).collect();
+  if unique(&full) {
+    return full;
+  }
+  full
+    .iter()
+    .enumerate()
+    .map(|(i, a)| format!("{a} ({})", i + 1))
+    .collect()
+}
+
+/// The curated declensions, in the order of the file.
+pub fn parse_shabdas(dir: &Path) -> Result<Vec<Paradigm>> {
+  let sutras: HashMap<String, String> = parse_sutras(dir)?.into_iter().collect();
+  let raw = read_json::<DataFile<RawShabda>>(dir, SHABDAS)?.data;
+  let mut homonyms: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+  for (i, s) in raw.iter().enumerate() {
+    homonyms.entry((&s.word, &s.linga)).or_default().push(i);
+  }
+  let mut meaning: HashMap<usize, String> = HashMap::new();
+  for ids in homonyms.values().filter(|ids| ids.len() > 1) {
+    let arthas: Vec<&str> = ids.iter().map(|&i| raw[i].artha.as_str()).collect();
+    meaning.extend(ids.iter().copied().zip(distinct_meanings(&arthas)));
+  }
+  raw
+    .iter()
+    .enumerate()
+    .map(|(i, s)| {
+      let gender = s.gender()?;
+      let label = match meaning.get(&i) {
+        Some(m) => format!("{gender} · {m}"),
+        None => gender.to_string(),
+      };
+      Ok(paradigms::declension(
+        spaced(s.word.trim()),
+        label,
+        gender,
+        &s.cells()?,
+        s.note(&sutras)?,
+      ))
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -889,5 +1094,161 @@ mod tests {
       assert!(d.pada.is_some() && d.it.is_some() && !d.artha.is_empty());
       assert!(d.number.starts_with(&format!("{:02}.", d.gana)));
     }
+  }
+
+  #[test]
+  fn homonym_labels() {
+    assert_eq!(distinct_meanings(&["क, ख", "ग"]), ["क", "ग"]);
+    assert_eq!(distinct_meanings(&["क, ख", "क"]), ["क, ख", "क"]);
+    assert_eq!(distinct_meanings(&["क", "क"]), ["क (1)", "क (2)"]);
+  }
+
+  #[test]
+  fn shabda_notes() {
+    let f = |s: &str| shabda_note_html(s, &HashMap::new());
+    assert_eq!(
+      f("<b>प्रथमा</b> <qt>एह</qt>-आदेशः\n--> [<<नञि>> <{UN4.223}>इति]"),
+      "<b>प्रथमा</b> ‘एह’-आदेशः<br>--&gt; [‘नञि’ <span class=\"ref\">उणादिः 4.223</span>इति]"
+    );
+    let sutras = [
+      ("1.3.004", "न विभक्तौ तुस्माः"),
+      ("1.4.004", "नेयङुवङ्स्थानावस्त्री"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .into();
+    assert_eq!(
+      shabda_note_html("<<नेयङुवङ्स्थानावस्त्री>> [[1.3.4]]", &sutras),
+      "<a data-q=\"नेयङुवङ्स्थानावस्त्री\">नेयङुवङ्स्थानावस्त्री</a> <span class=\"ref\">1.4.4</span>"
+    );
+    assert_eq!(f("<अ इ>> <<उ> ए"), "‘अ इ’ ‘उ’ ए");
+    assert_eq!(
+      f("क (<{SH4.4}>)-सदृशानि, <<पपी>> <{SH4.1}> -सदृशानि"),
+      "क-सदृशानि, ‘पपी’ -सदृशानि"
+    );
+  }
+
+  /// The real file (skipped where it is absent).
+  #[test]
+  fn shabdas_file() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("dict_data");
+    if !dir.join(SHABDAS).exists() {
+      return;
+    }
+    let all = parse_shabdas(&dir).unwrap();
+    assert_eq!(all.len(), 9007);
+    let by_label = |l: &str| all.iter().filter(|p| p.tables[0]["label"] == l).count();
+    assert_eq!(
+      ["पुमान्", "स्त्रीः", "नपुंसकम्", "त्रिषु"].map(by_label),
+      [4791, 2108, 2106, 2]
+    );
+
+    let mut layouts = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut nforms = 0;
+    for p in &all {
+      let (word, table) = (&p.lemma, &p.tables[0]);
+      let label = p.label.as_deref().unwrap();
+      assert!(!deva_key(word).is_empty(), "{word}");
+      assert!(seen.insert((word, label)), "{word} {label}: ambiguous");
+      let (layout, forms) = paradigms::split_layout(&p.tables).unwrap();
+      assert_eq!(
+        paradigms::expand_layout(&layout, &forms),
+        p.tables,
+        "{word}"
+      );
+      layouts.insert(layout.to_string());
+
+      // Every form shown is indexed under its cell, without the हे.
+      let index: HashMap<&str, &Vec<i16>> = p.forms.iter().map(|(k, c)| (k.as_str(), c)).collect();
+      assert!(!index.is_empty(), "{word}");
+      nforms += index.len();
+      let rows = table["rows"].as_array().unwrap();
+      let cells = rows.iter().flat_map(|r| r["cells"].as_array().unwrap());
+      for (n, cell) in cells.enumerate() {
+        for f in cell.as_array().unwrap().iter().map(|f| f.as_str().unwrap()) {
+          assert!(!f.contains(['-', '_', ';']) && !f.starts_with("हे "), "{f}");
+          assert!(index[deva_key(f).as_str()].contains(&(n as i16)), "{f}");
+        }
+      }
+      for k in ["vyutpatti", "notes", "info"] {
+        let html = table["note"][k].as_str().unwrap_or("");
+        // Arrows (`-->`) are the only escaped `<` / `>` left.
+        let text = html.replace("--&gt;", "");
+        for left in ["[[", "]]", "&lt;", "&gt;", "‘‘", "SH4", "UN"] {
+          assert!(!text.contains(left), "{word} {k}: {left} in {html}");
+        }
+      }
+    }
+    assert_eq!(layouts.len(), 4); // one per gender label
+    println!("ashtadhyayi_shabda: {} tables, {nforms} forms", all.len());
+
+    let get = |word: &str| all.iter().filter(|p| p.lemma == word).collect::<Vec<_>>();
+    let analyses = |p: &Paradigm, form: &str| {
+      let (_, cells) = p.forms.iter().find(|(k, _)| *k == deva_key(form)).unwrap();
+      paradigms::describe_cells(&p.tables, cells)
+    };
+
+    let rama = get("राम")[0];
+    assert_eq!(rama.label.as_deref(), Some("पुमान्"));
+    assert_eq!(analyses(rama, "रामेण"), "पुमान् · तृतीया · एकवचनम्");
+    assert_eq!(analyses(rama, "राम"), "पुमान् · सम्बोधनम् · एकवचनम्");
+    assert_eq!(analyses(rama, "रामात्"), "पुमान् · पञ्चमी · एकवचनम्");
+    let note = &rama.tables[0]["note"];
+    assert_eq!(note["artha_en"], "Lord Ram");
+    assert_eq!(note["sk"][0], 187);
+    assert!(note.get("vyutpatti").is_none());
+
+    let sudhi = get("सुधी");
+    let labels: Vec<_> = sudhi.iter().filter_map(|p| p.label.as_deref()).collect();
+    assert_eq!(
+      labels,
+      [
+        "पुमान्",
+        "स्त्रीः · उत्तमा ध्यायिका",
+        "स्त्रीः · शोभना बुद्धिः",
+        "नपुंसकम्"
+      ]
+    );
+    assert_eq!(
+      analyses(sudhi[0], "सुधियौ"),
+      "पुमान् · प्रथमा · द्विवचनम्; पुमान् · द्वितीया · द्विवचनम्; पुमान् · सम्बोधनम् · द्विवचनम्"
+    );
+    let note = &sudhi[0].tables[0]["note"];
+    assert!(note["vyutpatti"].as_str().unwrap().contains("3.2.178"));
+    assert!(
+      note["rules"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("न भूसुधियोः"))
+    );
+
+    let dadhi = get("दधि")[0];
+    assert_eq!(
+      dadhi.tables[0]["rows"][6]["cells"][0],
+      json!(["दध्नि", "दधनि"])
+    );
+    assert_eq!(dadhi.tables[0]["rows"][7]["cells"][0], json!(["दधि", "दधे"]));
+    assert_eq!(
+      analyses(dadhi, "दधिभ्याम्"),
+      ["तृतीया", "चतुर्थी", "पञ्चमी"]
+        .map(|v| format!("नपुंसकम् · {v} · द्विवचनम्"))
+        .join("; ")
+    );
+    assert_eq!(
+      analyses(get("पथिन्")[0], "पन्थाः"),
+      "पुमान् · प्रथमा · एकवचनम्; पुमान् · सम्बोधनम् · एकवचनम्"
+    );
+    assert!(analyses(get("द्यो")[0], "द्यौः").starts_with("स्त्रीः · प्रथमा · एकवचनम्"));
+    assert_eq!(get("द्वि").len(), 3);
+    assert_eq!(
+      analyses(get("द्वि")[0], "द्वौ"),
+      "पुमान् · प्रथमा · द्विवचनम्; पुमान् · द्वितीया · द्विवचनम्"
+    );
+    assert_eq!(
+      get("द्वि")[0].tables[0]["rows"][0]["cells"],
+      json!([[], ["द्वौ"], []])
+    );
+    assert_eq!(get("अस्मद्")[0].label.as_deref(), Some("त्रिषु"));
+    assert_eq!(get("अतिथीनां सपर्या").len(), 1);
   }
 }

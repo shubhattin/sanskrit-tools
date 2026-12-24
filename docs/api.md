@@ -59,7 +59,7 @@ interface DictionaryHits {
   total: number;            // hits in this dictionary (entries may be truncated)
 }
 
-interface FormAnalysis {     // inflected form → stem / root (Heritage tables)
+interface FormAnalysis {     // inflected form → stem / root (inflection tables)
   form: string;              // Devanagari
   lemma: string;             // stem (declension) or root (conjugation)
   root: string | null;       // verbal root of a kṛdanta stem (गत → गम्)
@@ -69,17 +69,28 @@ interface FormAnalysis {     // inflected form → stem / root (Heritage tables)
   cells: number[][];         // cell numbers of the form, parallel to paradigm_ids
 }
 
-type ParadigmSource = 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj';
+// ashtadhyayi_shabda: curated declensions of ashtadhyayi.com; heritage_*: Sanskrit Heritage
+type ParadigmSource = 'ashtadhyayi_shabda' | 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj';
 
 interface ParadigmSummary { id: number; source: ParadigmSource; lemma: string; root: string | null;
-  label: string | null; }   // label: gender (पुमान्/स्त्री/नपुंसकम्) or 'गणः १'
+  label: string | null; }   // label: gender (पुमान्/स्त्रीः/नपुंसकम्) or 'गणः १'
+// ashtadhyayi_shabda: त्रिषु for अस्मद् / युष्मद्; when a stem has several tables of one gender, the gender is
+// followed by a meaning ('पुमान् · अधस्तात्', 'पुमान् · अधरोष्ठमात्रम्'). The table's own label is always the bare gender.
 
 // Cells are numbered 0,1,2,… row-major across `tables` in order; each list item is one cell.
 type ParadigmTable =
   | { group: string | null; title: string | null; label: string | null;
-      cols: string[]; rows: { label: string; cells: string[][] }[] }   // a cell may hold 0..n forms
+      cols: string[]; rows: { label: string; cells: string[][] }[];    // a cell may hold 0..n forms
+      note?: ParadigmNote }                                            // ashtadhyayi_shabda only
   | { group: string | null; title: string | null;
       list: { label: string; text: string; forms: string[] }[] };     // kṛdanta / avyaya lists
+// What ashtadhyayi.com says about the word. A field is absent when the source has nothing.
+interface ParadigmNote {
+  artha?: string; artha_hi?: string; artha_en?: string;    // meanings, plain text
+  vyutpatti?: string; notes?: string; info?: string;       // HTML with the tags of `senses`
+  sk?: number[]; lsk?: number[];                           // Siddhānta- / Laghukaumudī numbers
+  rules?: string[];          // sūtras and saṃjñās the forms depend on ('न भूसुधियोः', 'घि')
+}
 interface Paradigm extends ParadigmSummary { tables: ParadigmTable[]; }
 // Conjugations: `group` = derivation (अप्रत्ययान्तधातु, णिच्, सन्, यङ्, कृदन्त, अव्यय …),
 // `title` = lakāra (लट्, लङ् …), `label` = voice (परस्मैपदे / आत्मनेपदे / कर्मणि).
@@ -89,7 +100,9 @@ interface SearchResponse {
   slp1: string[];            // SLP1 candidate keys the query was interpreted as
   mode: 'sa' | 'en';
   groups: DictionaryHits[];  // ordered by dictionary sort_order
-  forms: FormAnalysis[];
+  forms: FormAnalysis[];     // by the inflection tables, curated ashtadhyayi_shabda first
+  vidyut_forms: PadaInfo[];  // by vidyut's kosha, likeliest first, max 24 (PadaInfo: see "Vidyut" types below);
+                             // [] in 'en' mode, with forms=0 and for a query of several words
   did_you_mean: string[];    // Devanagari headwords when nothing exact was found
 }
 
@@ -114,7 +127,7 @@ interface DhatuDetail { dhatu: Dhatu; works: { dictionary: Dictionary; entries: 
 | Method | Path | Query | Response |
 |---|---|---|---|
 | GET | `/api/dictionaries` | – | `Dictionary[]` |
-| GET | `/api/search` | `q` (required), `mode`=`sa`\|`en` (default `sa`), `dicts`=comma slugs (optional), `limit` per dict (default 20, max 100), `forms`=`0` to skip inflected-form analysis (default on; ending variants like ज्ञानम् ↔ ज्ञान still match) | `SearchResponse` |
+| GET | `/api/search` | `q` (required), `mode`=`sa`\|`en` (default `sa`), `dicts`=comma slugs (optional), `limit` per dict (default 20, max 100), `forms`=`0` to skip inflected-form analysis, tables and kosha (default on; ending variants like ज्ञानम् ↔ ज्ञान still match) | `SearchResponse` |
 | GET | `/api/suggest` | `q`, `limit` (default 12, max 50) | `Suggestion[]` (prefix autocomplete) |
 | GET | `/api/entries/{id}` | – | `{ entry: Entry, dictionary: Dictionary }` |
 | GET | `/api/dictionaries/{slug}/browse` | `seq` (center, default 0), `before` (default 15), `after` (default 30); or `q` to jump to a headword | `{ dictionary: Dictionary, items: BrowseItem[], center: number }` (`center` = seq jumped to) |
@@ -122,13 +135,19 @@ interface DhatuDetail { dhatu: Dhatu; works: { dictionary: Dictionary; entries: 
 | GET | `/api/sutras/{id}` | – | `SutraDetail` |
 | GET | `/api/dhatus` | `q` optional, `gana` optional | `Dhatu[]` (whole list, ≤ 2,259) |
 | GET | `/api/dhatus/{id}` | – | `DhatuDetail` |
-| GET | `/api/paradigms` | `q` (stem or root, any script) | `ParadigmSummary[]` (stem's declensions; for a root also its conjugation and all kṛdanta stems; max 300) |
+| GET | `/api/paradigms` | `q` (stem or root, any script) | `ParadigmSummary[]` (stem's declensions, curated `ashtadhyayi_shabda` first, then Heritage; for a root also its conjugation and all kṛdanta stems; max 300) |
 | GET | `/api/paradigms/{id}` | – | `Paradigm` |
 
 Search input may be Devanagari, IAST, Harvard-Kyoto, ITRANS, SLP1 or lipilekhika "Normal";
 the server normalizes it. `mode=en` runs English full-text over Sanskrit→English lexicons and
 English headwords (computer terms, Apte / Monier-Williams / Borooah English→Sanskrit).
 In `en` mode English→Sanskrit works come first and an exact English headword ranks highest.
+
+Inflected forms: every one-word Sanskrit search looks the word up in the inflection tables (`forms`)
+and in vidyut's kosha (`vidyut_forms`) in parallel; the stems and roots of both (for a prefixed root
+also the root joined to its upasargas) are searched as `match: 'form'` hits. The kosha also reads a
+word whose end was changed by sandhi (रामो → रामः), and for plain ASCII without an analysis as typed it
+tries the spellings it can stand for (`adraksham` → अद्राक्षम्: vowel length, retroflexes, ṣ, ṛ, nasals).
 
 ## Vidyut (`/api/vidyut/*`)
 
@@ -247,14 +266,15 @@ grammar generates), and readings are ranked by cost (known word 1, one-syllable 
 stretch 3). A chunk's last word may take its pre-sandhi final (रामो → रामः, वनं → वनम्).
 cheda (vidyut's statistical segmenter) adds its own reading, shown at most second.
 
-Analyses outside `/vidyut`: dictionary search shows a grammar card (`GET /pada`) for a Sanskrit
-word without `forms`; the Dhātu / Nāma tools suggest the root / stem of an inflected form typed
-in their field.
+Analyses outside `/vidyut`: dictionary search runs the kosha in parallel with `paradigm_forms`
+and returns both (`forms` + `vidyut_forms`) in one response; the search page unifies them in one
+inflected-form card and calls `GET /api/vidyut/pada` only for sandhi splits when both lists are
+empty. The Dhātu / Nāma tools suggest the root / stem of an inflected form typed in their field.
 
-Kosha + cheda (`src/vidyut/kosha.rs`): Ambuda's py-0.4.0 data (~81 MB) committed as zstd copies
-(~23 MB, `src/vidyut/data/{kosha,cheda}`, rebuilt by `scripts/vidyut-data.sh`), embedded with
-`include_bytes!` and decompressed on the first request that needs it (~0.35 s, ~250 MB RAM, once
-per process). Loading from bytes and a cheda scoring fix come from our vidyut fork
+Kosha + cheda (`src/vidyut/kosha.rs`): the kosha built from our vidyut fork and cheda's model from
+Ambuda's py-0.4.0 release, committed as zstd copies (`src/vidyut/data/{kosha,cheda}`, rebuilt by
+`scripts/vidyut-data.sh`), embedded with `include_bytes!` and decompressed on the first request that
+needs it, any Sanskrit search included (~0.35 s, ~250 MB RAM, once per process). Loading from bytes and a cheda scoring fix come from our vidyut fork
 (github.com/shubhattin/vidyut).
 
 AI readings (`src/ai.rs`, `/api/vidyut/ai/*`): `google/gemini-helium` (override with

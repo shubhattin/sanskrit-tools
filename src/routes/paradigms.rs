@@ -94,8 +94,10 @@ pub async fn list(
             .add(C::LemmaSlp1.is_in(root_keys)),
         ),
     )
+    // The curated declensions before Heritage's.
     .order_by_asc(Expr::cust(
-      "case source when 'heritage_decl' then 0 when 'heritage_conj' then 1 else 2 end",
+      "case source when 'ashtadhyayi_shabda' then 0 when 'heritage_decl' then 1
+       when 'heritage_conj' then 2 else 3 end",
     ))
     .order_by_asc(C::LemmaSlp1)
     .order_by_asc(C::Seq)

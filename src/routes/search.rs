@@ -1,14 +1,19 @@
 //! `/api/search` and `/api/suggest`.
 //!
-//! Sanskrit mode cascade: exact SLP1 key → inflected form (Heritage / JNU
-//! paradigms) and ending variants (ज्ञानम् ↔ ज्ञान) → loose key equality →
-//! prefix; when nothing matched, trigram "did you mean" over loose keys.
+//! Sanskrit mode cascade: exact SLP1 key → inflected form (the inflection tables
+//! and vidyut's kosha, side by side) and ending variants (ज्ञानम् ↔ ज्ञान) →
+//! loose key equality → prefix; when nothing matched, trigram "did you mean"
+//! over loose keys.
 //! English mode: full-text search over `entries.search_en`.
 
 use super::{ApiError, ApiResult, Dictionary, Entry, int_array, stmt};
 use crate::entities::{entries, entry_keys, enums::Lang};
 use crate::state::AppState;
-use crate::translit::{ending_variants, loose_key, query_keys, root_variants, slp1_to_deva};
+use crate::translit::{
+  deva_key, ending_variants, loose_key, query_keys, root_variants, slp1_to_deva,
+};
+use crate::vidyut::kosha::{self, PadaInfo, PadaKind};
+use crate::vidyut::{prakriya, sandhi};
 use axum::Json;
 use axum::extract::{Query, State};
 use sea_orm::{
@@ -62,7 +67,7 @@ pub struct FormAnalysis {
   root: Option<String>,
   /// e.g. `पुमान् · तृतीया · एकः; नपुंसकम् · तृतीया · एकः`
   analysis: String,
-  /// `heritage_decl` | `heritage_kridanta` | `heritage_conj`
+  /// `ashtadhyayi_shabda` | `heritage_decl` | `heritage_kridanta` | `heritage_conj`
   source: String,
   /// Paradigms containing the form (first is the primary one)
   paradigm_ids: Vec<i32>,
@@ -88,12 +93,15 @@ struct FormRow {
   tables: serde_json::Value,
 }
 
-const SOURCE_RANK: [&str; 3] = ["heritage_kridanta", "heritage_conj", "heritage_decl"];
+const SOURCE_RANK: [&str; 4] = [
+  "ashtadhyayi_shabda",
+  "heritage_decl",
+  "heritage_kridanta",
+  "heritage_conj",
+];
 
-/// Look the query keys up in `paradigm_forms`, merging the hits per
-/// (lemma, root, source). A stem that is also a kṛdanta of some root is shown
-/// once, with the root. A form identical to its own stem is skipped (that is
-/// the headword itself, already matched exactly).
+/// Look the query keys up in `paradigm_forms`. A form identical to its own stem
+/// is skipped (that is the headword itself, already matched exactly).
 async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnalysis>, ApiError> {
   if keys.is_empty() {
     return Ok(vec![]);
@@ -105,11 +113,17 @@ async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnal
      from paradigm_forms f join paradigms p on p.id = f.paradigm_id
      left join paradigm_layouts l on l.id = p.layout_id
      where f.form_slp1 = any($1) and p.lemma_slp1 <> f.form_slp1
-     order by p.id limit 80",
+     order by p.source <> 'ashtadhyayi_shabda', p.id limit 80",
     vec![keys.to_vec().into()],
   ))
   .all(&state.db)
   .await?;
+  Ok(merge_forms(rows))
+}
+
+/// One analysis per (lemma, root, source), in [`SOURCE_RANK`] order. A Heritage
+/// stem that is also a kṛdanta of some root is shown once, with the root.
+fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
   let kridanta_lemmas: std::collections::HashSet<String> = rows
     .iter()
     .filter(|r| r.source == "heritage_kridanta")
@@ -141,8 +155,17 @@ async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnal
       .find(|f| f.lemma_slp1 == r.lemma_slp1 && f.root_slp1 == r.root_slp1 && f.source == r.source)
     {
       Some(f) => {
-        if !f.analysis.split("; ").any(|a| a == analysis) {
-          f.analysis = format!("{}; {}", f.analysis, analysis);
+        // Tables of one gender (homonyms) describe the same cells: list each once.
+        // A conjugation's gaṇa stands only before its first cell, so those stay whole.
+        let parts = if r.source == "heritage_conj" {
+          vec![analysis.as_str()]
+        } else {
+          analysis.split("; ").collect()
+        };
+        for part in parts {
+          if !f.analysis.split("; ").any(|a| a == part) {
+            f.analysis = format!("{}; {part}", f.analysis);
+          }
         }
         f.paradigm_ids.push(r.id);
         f.cells.push(r.cells.clone());
@@ -161,7 +184,113 @@ async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnal
     }
   }
   out.sort_by_key(|f| SOURCE_RANK.iter().position(|s| *s == f.source).unwrap_or(9));
-  Ok(out)
+  out
+}
+
+/// Most kosha analyses returned for one search.
+const MAX_VIDYUT_FORMS: usize = 24;
+
+/// The query as vidyut's kosha reads it.
+#[derive(Default)]
+struct KoshaForms {
+  forms: Vec<PadaInfo>,
+  /// Dictionary keys (SLP1) of their stems and roots.
+  keys: Vec<String>,
+}
+
+/// Analyse the query's SLP1 readings with the kosha. A query of several words has
+/// no analysis. Blocking: the first call decompresses the kosha.
+fn kosha_forms(q: &str, keys: &[String]) -> KoshaForms {
+  let words = q
+    .split_whitespace()
+    .filter(|w| w.chars().any(char::is_alphabetic))
+    .count();
+  if words != 1 {
+    return KoshaForms::default();
+  }
+  let mut forms = analyze_words(keys.iter().flat_map(|k| pausal_words(k)));
+  // Plain ASCII leaves out vowel length and the like (adraksham): guess them.
+  if forms.is_empty()
+    && q.is_ascii()
+    && let Some(k) = keys.first()
+  {
+    forms = analyze_words(
+      pausal_words(k)
+        .iter()
+        .flat_map(|w| kosha::spellings(w))
+        .collect::<Vec<_>>(),
+    );
+  }
+  let mut keys = Vec::new();
+  for k in forms.iter().flat_map(lemma_keys) {
+    if !keys.contains(&k) {
+      keys.push(k);
+    }
+  }
+  KoshaForms { forms, keys }
+}
+
+/// The word as it stands before a pause, then as it was if sandhi with a next
+/// word changed its end (रामो → रामः, वनं → वनम्).
+fn pausal_words(key: &str) -> Vec<String> {
+  let mut out = vec![sandhi::pada_final(key)];
+  for v in sandhi::final_variants(key) {
+    if !out.contains(&v) {
+      out.push(v);
+    }
+  }
+  out
+}
+
+/// The words' analyses in order, each reading (`PadaInfo::key`) once.
+fn analyze_words(words: impl IntoIterator<Item = String>) -> Vec<PadaInfo> {
+  let mut out: Vec<PadaInfo> = Vec::new();
+  for w in words {
+    for i in kosha::analyses(&w) {
+      if out.len() == MAX_VIDYUT_FORMS {
+        return out;
+      }
+      if !out.iter().any(|o| o.key == i.key) {
+        out.push(i);
+      }
+    }
+  }
+  out
+}
+
+/// Dictionary keys of an analysis: its stem, and its root.
+fn lemma_keys(i: &PadaInfo) -> Vec<String> {
+  let mut out = Vec::new();
+  if i.kind == PadaKind::Tinanta {
+    out.extend(dhatu_keys(&i.lemma));
+  } else {
+    let k = deva_key(&i.lemma);
+    out.extend(root_variants(&k, &k));
+  }
+  if let Some(d) = &i.dhatu {
+    out.extend(dhatu_keys(d));
+  }
+  out
+}
+
+/// Keys of a dhātu as `PadaInfo` writes it, part by part (`सम् + गम् + णिच्`): the
+/// root, and the root joined to its upasargas (`saMgam`, `saNgam`).
+fn dhatu_keys(label: &str) -> Vec<String> {
+  let parts: Vec<String> = label
+    .split(" + ")
+    .filter(|p| !matches!(*p, "णिच्" | "सन्" | "यङ्" | "यङ्लुक्"))
+    // The ṅ of the upasarga आङ् is only a marker.
+    .map(|p| if p == "आङ्" { "आ" } else { p }.to_string())
+    .collect();
+  let Some(root) = parts.last().map(|r| deva_key(r)) else {
+    return vec![];
+  };
+  let mut out = root_variants(&root, &root);
+  if parts.len() > 1 {
+    let joined = prakriya::join_words(&parts).unwrap_or_default();
+    out.extend(joined.iter().map(|j| deva_key(j)));
+  }
+  out
 }
 
 #[derive(Serialize, ToSchema)]
@@ -171,6 +300,10 @@ pub struct SearchResponse {
   mode: String,
   groups: Vec<DictionaryHits>,
   forms: Vec<FormAnalysis>,
+  /// The query's readings by vidyut's kosha (all forms its grammar generates),
+  /// likeliest first, at most 24. Empty in English mode, with `forms=0` and for
+  /// several words.
+  vidyut_forms: Vec<PadaInfo>,
   did_you_mean: Vec<String>,
 }
 
@@ -263,30 +396,48 @@ pub async fn search(
       }
     };
 
-  // 1. exact key hits and 2. inflected-form analysis are independent —
-  // run them concurrently (each holds its own pool connection).
-  let (exact_rows, forms) =
-    tokio::join!(match_keys(&state, KeyColumn::Slp1, &keys, &dicts), async {
+  // 1. exact key hits and 2. inflected-form analysis (the tables, and vidyut's
+  // kosha on a blocking thread) are independent: run them concurrently (each
+  // query holds its own pool connection).
+  let (exact_rows, forms, vidyut) = tokio::join!(
+    match_keys(&state, KeyColumn::Slp1, &keys, &dicts),
+    async {
       if with_forms {
         analyze_forms(&state, &keys).await
       } else {
         Ok(Vec::new())
       }
-    },);
+    },
+    async {
+      if !with_forms {
+        return KoshaForms::default();
+      }
+      let (q, keys) = (q.to_string(), keys.clone());
+      tokio::task::spawn_blocking(move || kosha_forms(&q, &keys))
+        .await
+        .unwrap_or_else(|e| {
+          // The dictionaries can still answer.
+          eprintln!("search: kosha analysis failed: {e}");
+          KoshaForms::default()
+        })
+    },
+  );
   add(exact_rows?, "exact", &mut hits);
+  let exact_hits = hits.len();
 
   // 2. inflected forms → lemma (and root for kṛdanta / conjugation); ending variants
   let forms = forms?;
   let mut form_keys: Vec<String> = Vec::new();
-  for f in &forms {
+  let table_keys = forms.iter().flat_map(|f| {
     let mut ks = root_variants(&f.lemma_slp1, &f.lemma_slp1);
     if let Some(r) = &f.root_slp1 {
       ks.extend(root_variants(r, r));
     }
-    for k in ks {
-      if !form_keys.contains(&k) && !keys.contains(&k) {
-        form_keys.push(k);
-      }
+    ks
+  });
+  for k in table_keys.chain(vidyut.keys) {
+    if !form_keys.contains(&k) && !keys.contains(&k) {
+      form_keys.push(k);
     }
   }
   for k in &keys {
@@ -312,7 +463,9 @@ pub async fn search(
     v.dedup();
     v
   };
-  if hits.len() < 5 {
+  // Hits through the kosha alone don't replace it: krishna may stand for more
+  // than the one word whose form it could be.
+  if hits.len() < 5 || (forms.is_empty() && exact_hits < 5) {
     add(
       match_keys(&state, KeyColumn::Loose, &loose, &dicts).await?,
       "fuzzy",
@@ -364,6 +517,7 @@ pub async fn search(
     mode: "sa".to_string(),
     groups,
     forms,
+    vidyut_forms: vidyut.forms,
     did_you_mean,
   }))
 }
@@ -547,6 +701,7 @@ async fn english(
     mode: "en".to_string(),
     groups,
     forms: vec![],
+    vidyut_forms: vec![],
     did_you_mean: vec![],
   }))
 }
@@ -617,4 +772,149 @@ pub async fn suggest(
       })
       .collect(),
   ))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn kosha_of(q: &str) -> KoshaForms {
+    kosha_forms(q, &query_keys(q))
+  }
+
+  #[test]
+  fn kosha_reads_every_script() {
+    for (queries, lemma, key) in [
+      (
+        &["अद्राक्षम्", "adrākṣam", "adrAkSam", "adrAkSham", "adraksham"][..],
+        "दृश्",
+        "dfS",
+      ),
+      (
+        &["एधाञ्चक्रे", "edhāñcakre", "edhAJcakre", "edhancakre"],
+        "एध्",
+        "eD",
+      ),
+      (
+        &["दधिभ्याम्", "dadhibhyām", "dadhibhyAm", "dadhibhyam"],
+        "दधि",
+        "daDi",
+      ),
+      (&["द्वौ", "dvau"], "द्वि", "dvi"),
+      (&["सुधियौ", "sudhiyau"], "सुधी", "suDI"),
+      (&["ध्राघते", "dhrāghate", "dhrAghate"], "ध्राघ्", "DrAG"),
+      // The end changed by sandhi with a next word.
+      (&["रामो", "rāmo", "rAmo"], "राम", "rAma"),
+      (&["वनं", "vanaM"], "वन", "vana"),
+    ] {
+      for q in queries {
+        let k = kosha_of(q);
+        assert!(
+          k.forms.iter().any(|i| i.lemma == lemma),
+          "{q}: {:?}",
+          k.forms
+        );
+        assert!(k.keys.iter().any(|x| x == key), "{q}: {:?}", k.keys);
+      }
+    }
+  }
+
+  #[test]
+  fn kosha_forms_are_unique_and_bounded() {
+    for q in ["राम", "rama", "bhavati", "tad", "द्वौ", "te", "रामः ।"] {
+      let forms = kosha_of(q).forms;
+      assert!(!forms.is_empty(), "{q}");
+      assert!(forms.len() <= MAX_VIDYUT_FORMS, "{q}: {}", forms.len());
+      let keys: std::collections::HashSet<&str> = forms.iter().map(|i| i.key.as_str()).collect();
+      assert_eq!(keys.len(), forms.len(), "{q}: {forms:?}");
+    }
+    // The same word twice adds nothing.
+    let once = analyze_words(["gacCati".to_string()]);
+    assert_eq!(analyze_words(vec!["gacCati".to_string(); 3]), once);
+    // Nothing to analyse: several words, no letters, no such form, too long to guess.
+    for q in [
+      "रामो गच्छति",
+      "ramo gacchati",
+      "।",
+      "123",
+      "क्ष्म्र्य",
+      &"ta".repeat(100),
+    ] {
+      let k = kosha_of(q);
+      assert!(
+        k.forms.is_empty() && k.keys.is_empty(),
+        "{q}: {:?}",
+        k.forms
+      );
+    }
+  }
+
+  #[test]
+  fn keys_of_roots() {
+    assert_eq!(dhatu_keys("भू"), ["BU"]);
+    assert_eq!(dhatu_keys("गम् + णिच्"), ["gam", "gama"]);
+    assert_eq!(dhatu_keys("सम् + गम्"), ["gam", "gama", "saMgam", "saNgam"]);
+    assert_eq!(dhatu_keys("वि + आङ् + कृ"), ["kf", "vyAkf"]);
+    // A kṛdanta gives its stem, its root and the root with its upasarga.
+    let k = kosha_of("उद्भवनम्");
+    for key in ["udBavana", "BU", "udBU"] {
+      assert!(k.keys.iter().any(|x| x == key), "{key}: {:?}", k.keys);
+    }
+  }
+
+  fn row(source: &str, id: i32, lemma: &str, label: &str, form: &str, cells: &[i16]) -> FormRow {
+    let gender = label.split(" · ").next().unwrap();
+    let blank = vec![vec![]; crate::import::paradigms::DECLENSION_CELLS];
+    let p = crate::import::paradigms::declension(
+      lemma.into(),
+      label.into(),
+      gender,
+      &blank,
+      serde_json::json!({}),
+    );
+    FormRow {
+      id,
+      source: source.into(),
+      lemma: lemma.into(),
+      lemma_slp1: deva_key(lemma),
+      root: None,
+      root_slp1: None,
+      label: Some(label.into()),
+      form_slp1: deva_key(form),
+      cells: cells.to_vec(),
+      tables: p.tables,
+    }
+  }
+
+  #[test]
+  fn curated_tables_first() {
+    let forms = merge_forms(vec![
+      row("heritage_decl", 1, "अधर", "पुमान्", "अधरौ", &[1]),
+      // Homonyms of one gender differ in their label only.
+      row(
+        "ashtadhyayi_shabda",
+        8,
+        "अधर",
+        "पुमान् · अधस्तात्",
+        "अधरौ",
+        &[1, 4],
+      ),
+      row(
+        "ashtadhyayi_shabda",
+        9,
+        "अधर",
+        "पुमान् · अधरोष्ठमात्रम्",
+        "अधरौ",
+        &[1, 4],
+      ),
+    ]);
+    let sources: Vec<&str> = forms.iter().map(|f| f.source.as_str()).collect();
+    assert_eq!(sources, ["ashtadhyayi_shabda", "heritage_decl"]);
+    assert_eq!(forms[0].paradigm_ids, [8, 9]);
+    assert_eq!(forms[0].form, "अधरौ");
+    assert_eq!(
+      forms[0].analysis,
+      "पुमान् · प्रथमा · द्विवचनम्; पुमान् · द्वितीया · द्विवचनम्"
+    );
+  }
 }
