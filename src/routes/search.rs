@@ -1,26 +1,33 @@
 //! `/api/search` and `/api/suggest`.
 //!
-//! Sanskrit mode cascade: exact SLP1 key → inflected form (the inflection tables
-//! and vidyut's kosha, side by side) and ending variants (ज्ञानम् ↔ ज्ञान) →
-//! loose key equality → prefix; when nothing matched, trigram "did you mean"
-//! over loose keys.
+//! Sanskrit mode cascade: exact SLP1 key, also in the other spellings of the word
+//! (संचार ↔ सञ्चार) → inflected form (the inflection tables and vidyut's kosha, side by
+//! side), ending variants (ज्ञानम् ↔ ज्ञान) and near spellings (तत्त्व ↔ तत्व) → loose key
+//! equality → prefix; when nothing matched, trigram "did you mean" over loose keys.
+//!
+//! Round trips: one for the exact keys and the form tables (in parallel), one for all
+//! keys that follow from them, one for the entries; the loose lookup is a fourth, only
+//! with few hits.
 //! English mode: full-text search over `entries.search_en`.
 
 use super::{ApiError, ApiResult, Dictionary, Entry, int_array, stmt};
-use crate::entities::{entries, entry_keys, enums::Lang};
+use crate::entities::{
+  entries,
+  enums::{DictKind, Lang},
+};
 use crate::state::AppState;
 use crate::translit::{
-  deva_key, ending_variants, loose_key, query_keys, root_variants, slp1_to_deva,
+  canon_key, deva_key, ending_variants, form_spellings, is_archaic, loose_key, near_spellings,
+  prefix_ranges, query_keys, root_variants, slp1_to_deva, spellings, visarga_stems,
 };
 use crate::vidyut::kosha::{self, PadaInfo, PadaKind};
 use crate::vidyut::{prakriya, sandhi};
 use axum::Json;
 use axum::extract::{Query, State};
-use sea_orm::{
-  ColumnTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
-};
+use sea_orm::{ColumnTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -73,10 +80,11 @@ pub struct FormAnalysis {
   paradigm_ids: Vec<i32>,
   /// Cell numbers of the form in each paradigm (parallel to `paradigm_ids`)
   cells: Vec<Vec<i16>>,
+  /// Canonical keys ([`canon_key`]): one lemma whatever its tables spell it like.
   #[serde(skip)]
-  lemma_slp1: String,
+  lemma_key: String,
   #[serde(skip)]
-  root_slp1: Option<String>,
+  root_key: Option<String>,
 }
 
 #[derive(FromQueryResult)]
@@ -100,40 +108,57 @@ const SOURCE_RANK: [&str; 4] = [
   "heritage_conj",
 ];
 
-/// Look the query keys up in `paradigm_forms`. A form identical to its own stem
-/// is skipped (that is the headword itself, already matched exactly).
+/// The strings in order, each once.
+fn unique(keys: impl IntoIterator<Item = String>) -> Vec<String> {
+  let mut seen = HashSet::new();
+  keys
+    .into_iter()
+    .filter(|k| !k.is_empty() && seen.insert(k.clone()))
+    .collect()
+}
+
+const FORMS_SQL: &str =
+  "select p.id, p.source, p.lemma, p.lemma_slp1, p.root, p.root_slp1, p.label,
+          f.form_slp1, f.cells, coalesce(p.tables, l.layout) as tables
+   from paradigm_forms f join paradigms p on p.id = f.paradigm_id
+   left join paradigm_layouts l on l.id = p.layout_id
+   where f.form_slp1 = any($1)
+   order by p.source <> 'ashtadhyayi_shabda', p.id limit 120";
+
+/// Look the query keys up in `paradigm_forms`, in all their spellings.
 async fn analyze_forms(state: &AppState, keys: &[String]) -> Result<Vec<FormAnalysis>, ApiError> {
-  if keys.is_empty() {
+  let forms = unique(keys.iter().flat_map(|k| form_spellings(k)));
+  if forms.is_empty() {
     return Ok(vec![]);
   }
   // Cell descriptions only need labels: a layout has the same structure.
-  let rows = FormRow::find_by_statement(stmt(
-    "select p.id, p.source, p.lemma, p.lemma_slp1, p.root, p.root_slp1, p.label,
-            f.form_slp1, f.cells, coalesce(p.tables, l.layout) as tables
-     from paradigm_forms f join paradigms p on p.id = f.paradigm_id
-     left join paradigm_layouts l on l.id = p.layout_id
-     where f.form_slp1 = any($1) and p.lemma_slp1 <> f.form_slp1
-     order by p.source <> 'ashtadhyayi_shabda', p.id limit 80",
-    vec![keys.to_vec().into()],
-  ))
-  .all(&state.db)
-  .await?;
-  Ok(merge_forms(rows))
+  let rows = FormRow::find_by_statement(stmt(FORMS_SQL, vec![forms.into()]))
+    .all(&state.db)
+    .await?;
+  Ok(merge_forms(rows, keys))
 }
 
-/// One analysis per (lemma, root, source), in [`SOURCE_RANK`] order. A Heritage
-/// stem that is also a kṛdanta of some root is shown once, with the root.
-fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
-  let kridanta_lemmas: std::collections::HashSet<String> = rows
+/// One analysis per (lemma, root, source), however spelled, in [`SOURCE_RANK`] order.
+/// A form that is its own stem is skipped (the headword itself, already matched
+/// exactly; सञ्चार is not a form of संचार either). A Heritage stem that is also a kṛdanta
+/// of some root is shown once, with the root.
+fn merge_forms(rows: Vec<FormRow>, typed: &[String]) -> Vec<FormAnalysis> {
+  let rows: Vec<(String, FormRow)> = rows
+    .into_iter()
+    .map(|r| (canon_key(&r.lemma_slp1), r))
+    .filter(|(lemma, r)| *lemma != canon_key(&r.form_slp1))
+    .collect();
+  let kridanta_lemmas: HashSet<String> = rows
     .iter()
-    .filter(|r| r.source == "heritage_kridanta")
-    .map(|r| r.lemma_slp1.clone())
+    .filter(|(_, r)| r.source == "heritage_kridanta")
+    .map(|(lemma, _)| lemma.clone())
     .collect();
   let mut out: Vec<FormAnalysis> = Vec::new();
-  for r in rows {
-    if r.source == "heritage_decl" && kridanta_lemmas.contains(&r.lemma_slp1) {
+  for (lemma_key, r) in rows {
+    if r.source == "heritage_decl" && kridanta_lemmas.contains(&lemma_key) {
       continue;
     }
+    let root_key = r.root_slp1.as_deref().map(canon_key);
     let mut analysis = crate::import::paradigms::describe_cells(&r.tables, &r.cells);
     if let Some(l) = r
       .label
@@ -152,7 +177,7 @@ fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
     }
     match out
       .iter_mut()
-      .find(|f| f.lemma_slp1 == r.lemma_slp1 && f.root_slp1 == r.root_slp1 && f.source == r.source)
+      .find(|f| f.lemma_key == lemma_key && f.root_key == root_key && f.source == r.source)
     {
       Some(f) => {
         // Tables of one gender (homonyms) describe the same cells: list each once.
@@ -163,9 +188,14 @@ fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
           analysis.split("; ").collect()
         };
         for part in parts {
-          if !f.analysis.split("; ").any(|a| a == part) {
+          if f.analysis != part && !f.analysis.split("; ").any(|a| a == part) {
             f.analysis = format!("{}; {part}", f.analysis);
           }
+        }
+        // Prefer the spelling the user typed when both forms merged into one lemma.
+        if typed.iter().any(|t| t == &r.form_slp1) && !typed.iter().any(|t| *t == deva_key(&f.form))
+        {
+          f.form = slp1_to_deva(&r.form_slp1);
         }
         f.paradigm_ids.push(r.id);
         f.cells.push(r.cells.clone());
@@ -178,8 +208,8 @@ fn merge_forms(rows: Vec<FormRow>) -> Vec<FormAnalysis> {
         source: r.source,
         paradigm_ids: vec![r.id],
         cells: vec![r.cells.clone()],
-        lemma_slp1: r.lemma_slp1,
-        root_slp1: r.root_slp1,
+        lemma_key,
+        root_key,
       }),
     }
   }
@@ -233,12 +263,11 @@ fn kosha_forms(q: &str, keys: &[String]) -> KoshaForms {
 /// The word as it stands before a pause, then as it was if sandhi with a next
 /// word changed its end (रामो → रामः, वनं → वनम्).
 fn pausal_words(key: &str) -> Vec<String> {
-  let mut out = vec![sandhi::pada_final(key)];
-  for v in sandhi::final_variants(key) {
-    if !out.contains(&v) {
-      out.push(v);
-    }
-  }
+  let word = sandhi::pada_final(key);
+  let mut out = sandhi::final_variants(key);
+  // The kosha reads वनं as वनम् itself.
+  out.retain(|v| canon_key(v) != canon_key(&word));
+  out.insert(0, word);
   out
 }
 
@@ -307,7 +336,58 @@ pub struct SearchResponse {
   did_you_mean: Vec<String>,
 }
 
-const MATCH_RANK: [&str; 5] = ["exact", "form", "fuzzy", "prefix", "fulltext"];
+/// How a Sanskrit search found an entry, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+  /// The key as typed
+  Exact,
+  /// The same word in another spelling
+  Spelling,
+  /// The stem or root of the form, or another ending
+  Form,
+  /// A near spelling (तत्त्व ↔ तत्व)
+  Near,
+  /// The same loose key
+  Loose,
+  Prefix,
+}
+
+impl Match {
+  /// The API's `match`: only kinds that every client knows.
+  fn label(self) -> &'static str {
+    match self {
+      Match::Exact | Match::Spelling => "exact",
+      Match::Form => "form",
+      Match::Near | Match::Loose => "fuzzy",
+      Match::Prefix => "prefix",
+    }
+  }
+}
+
+/// Entry → its dictionary and best match.
+#[derive(Default)]
+struct Hits(HashMap<i32, (i32, Match)>);
+
+impl Hits {
+  fn add(&mut self, rows: Vec<KeyMatch>, kind: impl Fn(&str) -> Match) {
+    for r in rows {
+      let found = kind(&r.key);
+      self
+        .0
+        .entry(r.entry_id)
+        .and_modify(|(_, best)| *best = found.min(*best))
+        .or_insert((r.dictionary_id, found));
+    }
+  }
+}
+
+#[derive(FromQueryResult)]
+struct KeyMatch {
+  entry_id: i32,
+  dictionary_id: i32,
+  /// The key that matched.
+  key: String,
+}
 
 #[derive(Clone, Copy)]
 enum KeyColumn {
@@ -315,32 +395,43 @@ enum KeyColumn {
   Loose,
 }
 
-/// (entry_id, dictionary_id) matched by keys.
+/// Entries with any of these keys, once per key.
 async fn match_keys(
   state: &AppState,
   column: KeyColumn,
-  keys: &[String],
+  keys: Vec<String>,
   dicts: &Option<Vec<i32>>,
-) -> Result<Vec<(i32, i32)>, DbErr> {
+) -> Result<Vec<KeyMatch>, DbErr> {
   if keys.is_empty() {
     return Ok(vec![]);
   }
   let col = match column {
-    KeyColumn::Slp1 => entry_keys::Column::KeySlp1,
-    KeyColumn::Loose => entry_keys::Column::KeyLoose,
+    KeyColumn::Slp1 => "key_slp1",
+    KeyColumn::Loose => "key_loose",
   };
-  let mut q = entry_keys::Entity::find()
-    .select_only()
-    .column(entry_keys::Column::EntryId)
-    .column(entry_keys::Column::DictionaryId)
-    .distinct()
-    .filter(col.is_in(keys.to_vec()))
-    .limit(5000);
+  let mut sql =
+    format!("select entry_id, dictionary_id, {col} as key from entry_keys where {col} = any($1)");
+  let mut values = vec![keys.into()];
   if let Some(d) = dicts {
-    q = q.filter(entry_keys::Column::DictionaryId.is_in(d.clone()));
+    sql += " and dictionary_id = any($2)";
+    values.push(d.clone().into());
   }
-  q.into_tuple().all(&state.db).await
+  sql += " limit 5000";
+  KeyMatch::find_by_statement(stmt(&sql, values))
+    .all(&state.db)
+    .await
 }
+
+/// Entries whose key is in one of the ranges (`$1` ≤ key < `$2`): bounded scans of the C-collated
+/// b-tree, one per range. (Not `like p || '%'`: with a `p` from a row that reads the whole index.)
+const PREFIX_SQL: &str = "select k.entry_id, k.dictionary_id, k.key_slp1 as key
+   from unnest($1::text[], $2::text[]) as r(lo, hi)
+   cross join lateral (
+     select entry_id, dictionary_id, key_slp1 from entry_keys
+     where key_slp1 >= r.lo and key_slp1 < r.hi
+       and ($3::int[] is null or dictionary_id = any($3))
+     order by key_slp1 limit 200) k
+   limit 200";
 
 #[derive(FromQueryResult)]
 struct KeyRow {
@@ -388,19 +479,14 @@ pub async fn search(
 
   let with_forms = !matches!(p.forms.as_deref(), Some("0" | "false"));
   let keys = query_keys(q);
-  let mut hits: HashMap<i32, (i32, &'static str)> = HashMap::new(); // entry → (dict, match)
-  let add =
-    |rows: Vec<(i32, i32)>, kind: &'static str, hits: &mut HashMap<i32, (i32, &'static str)>| {
-      for (e, d) in rows {
-        hits.entry(e).or_insert((d, kind));
-      }
-    };
+  let mut hits = Hits::default();
 
-  // 1. exact key hits and 2. inflected-form analysis (the tables, and vidyut's
-  // kosha on a blocking thread) are independent: run them concurrently (each
-  // query holds its own pool connection).
+  // 1. key hits, as typed and in the word's other spellings, and 2. inflected-form
+  // analysis (the tables, and vidyut's kosha on a blocking thread) are independent:
+  // run them concurrently (each query holds its own pool connection).
+  let word_keys = unique((keys.iter().cloned()).chain(keys.iter().flat_map(|k| spellings(k))));
   let (exact_rows, forms, vidyut) = tokio::join!(
-    match_keys(&state, KeyColumn::Slp1, &keys, &dicts),
+    match_keys(&state, KeyColumn::Slp1, word_keys.clone(), &dicts),
     async {
       if with_forms {
         analyze_forms(&state, &keys).await
@@ -422,77 +508,66 @@ pub async fn search(
         })
     },
   );
-  add(exact_rows?, "exact", &mut hits);
-  let exact_hits = hits.len();
-
-  // 2. inflected forms → lemma (and root for kṛdanta / conjugation); ending variants
-  let forms = forms?;
-  let mut form_keys: Vec<String> = Vec::new();
-  let table_keys = forms.iter().flat_map(|f| {
-    let mut ks = root_variants(&f.lemma_slp1, &f.lemma_slp1);
-    if let Some(r) = &f.root_slp1 {
-      ks.extend(root_variants(r, r));
+  hits.add(exact_rows?, |k| {
+    if keys.iter().any(|typed| typed == k) {
+      Match::Exact
+    } else {
+      Match::Spelling
     }
-    ks
   });
-  for k in table_keys.chain(vidyut.keys) {
-    if !form_keys.contains(&k) && !keys.contains(&k) {
-      form_keys.push(k);
-    }
-  }
-  for k in &keys {
-    for v in ending_variants(k) {
-      if !form_keys.contains(&v) && !keys.contains(&v) {
-        form_keys.push(v);
+  let exact_hits = hits.0.len();
+
+  // 2. inflected forms → lemma (and root for kṛdanta / conjugation), ending
+  // variants; 3. near spellings: one lookup
+  let forms = forms?;
+  let fallback_visarga = forms.is_empty() && vidyut.forms.is_empty();
+  let form_keys = form_keys(&keys, &forms, vidyut.keys, fallback_visarga);
+  let near_keys = keys.iter().flat_map(|k| near_spellings(k));
+  let looked_up: HashSet<String> = word_keys.into_iter().collect();
+  let more_keys = unique(form_keys.iter().cloned().chain(near_keys))
+    .into_iter()
+    .filter(|k| !looked_up.contains(k))
+    .collect();
+  let form_keys: HashSet<String> = form_keys.into_iter().collect();
+  hits.add(
+    match_keys(&state, KeyColumn::Slp1, more_keys, &dicts).await?,
+    |k| {
+      if form_keys.contains(k) {
+        Match::Form
+      } else {
+        Match::Near
       }
-    }
-  }
-  add(
-    match_keys(&state, KeyColumn::Slp1, &form_keys, &dicts).await?,
-    "form",
-    &mut hits,
+    },
   );
 
-  // 3. loose equality (vowel length, jñ typed as jn, sibilants, …)
-  let loose: Vec<String> = {
-    let mut v: Vec<String> = keys
-      .iter()
-      .map(|k| loose_key(k))
-      .filter(|k| k.len() >= 2)
-      .collect();
-    v.dedup();
-    v
-  };
+  // 4. loose equality (vowel length, jñ typed as jn, sibilants, …)
+  let loose = unique((keys.iter().map(|k| loose_key(k))).filter(|k| k.len() >= 2));
   // Hits through the kosha alone don't replace it: krishna may stand for more
   // than the one word whose form it could be.
-  if hits.len() < 5 || (forms.is_empty() && exact_hits < 5) {
-    add(
-      match_keys(&state, KeyColumn::Loose, &loose, &dicts).await?,
-      "fuzzy",
-      &mut hits,
+  if hits.0.len() < 5 || (forms.is_empty() && exact_hits < 5) {
+    hits.add(
+      match_keys(&state, KeyColumn::Loose, loose.clone(), &dicts).await?,
+      |_| Match::Loose,
     );
   }
 
-  // 4. prefix (C-collated b-tree range scan)
-  if hits.is_empty()
+  // 5. prefix
+  if hits.0.is_empty()
     && let Some(k) = keys.first().filter(|k| k.len() >= 3)
   {
-    let mut pq = entry_keys::Entity::find()
-      .select_only()
-      .column(entry_keys::Column::EntryId)
-      .column(entry_keys::Column::DictionaryId)
-      .filter(entry_keys::Column::KeySlp1.starts_with(k))
-      .order_by_asc(entry_keys::Column::KeySlp1)
-      .limit(200);
-    if let Some(d) = &dicts {
-      pq = pq.filter(entry_keys::Column::DictionaryId.is_in(d.clone()));
-    }
-    add(pq.into_tuple().all(&state.db).await?, "prefix", &mut hits);
+    let (lo, hi): (Vec<String>, Vec<String>) = prefix_ranges(k).into_iter().unzip();
+    let values = vec![lo.into(), hi.into(), int_array(dicts.as_ref())];
+    hits.add(
+      KeyMatch::find_by_statement(stmt(PREFIX_SQL, values))
+        .all(&state.db)
+        .await?,
+      |_| Match::Prefix,
+    );
   }
 
-  // 5. did you mean (trigram similarity on loose keys)
+  // 6. did you mean (trigram similarity on loose keys)
   let mut did_you_mean = Vec::new();
-  if hits.is_empty()
+  if hits.0.is_empty()
     && let Some(l) = loose.first()
   {
     let rows = KeyRow::find_by_statement(stmt(
@@ -522,6 +597,37 @@ pub async fn search(
   }))
 }
 
+/// Keys to look up for a query's stems and roots (by the tables and by the kosha) and for its other
+/// endings, each word in all its spellings. `fallback_visarga` adds `-r` / `-s` stems for a final
+/// visarga when neither the tables nor the kosha analyzed the query.
+fn form_keys(
+  keys: &[String],
+  forms: &[FormAnalysis],
+  kosha: Vec<String>,
+  fallback_visarga: bool,
+) -> Vec<String> {
+  let tables = forms
+    .iter()
+    .flat_map(|f| std::iter::once(&f.lemma_key).chain(&f.root_key))
+    .flat_map(|k| root_variants(k, k));
+  let endings = keys.iter().flat_map(|k| {
+    ending_variants(k).into_iter().chain(
+      fallback_visarga
+        .then(|| visarga_stems(k))
+        .into_iter()
+        .flatten(),
+    )
+  });
+  // One word is expanded once; the query itself already was.
+  let mut seen: HashSet<String> = keys.iter().map(|k| canon_key(k)).collect();
+  tables
+    .chain(kosha)
+    .chain(endings)
+    .filter(|k| seen.insert(canon_key(k)))
+    .flat_map(|k| spellings(&k))
+    .collect()
+}
+
 async fn entries_by_ids(state: &AppState, ids: Vec<i32>) -> Result<Vec<Entry>, DbErr> {
   Ok(
     entries::Entity::find()
@@ -536,15 +642,14 @@ async fn entries_by_ids(state: &AppState, ids: Vec<i32>) -> Result<Vec<Entry>, D
 
 async fn load_groups(
   state: &AppState,
-  hits: HashMap<i32, (i32, &'static str)>,
+  Hits(hits): Hits,
   limit: i64,
   all_dicts: Vec<Dictionary>,
 ) -> Result<Vec<DictionaryHits>, ApiError> {
   // Per dictionary: order by match rank then book order, keep `limit`.
-  let mut per_dict: HashMap<i32, Vec<(usize, i32)>> = HashMap::new();
-  for (e, (d, kind)) in &hits {
-    let rank = MATCH_RANK.iter().position(|k| k == kind).unwrap_or(9);
-    per_dict.entry(*d).or_default().push((rank, *e));
+  let mut per_dict: HashMap<i32, Vec<(Match, i32)>> = HashMap::new();
+  for (e, (d, found)) in hits {
+    per_dict.entry(d).or_default().push((found, e));
   }
   let mut wanted: Vec<i32> = Vec::new();
   let mut totals: HashMap<i32, i64> = HashMap::new();
@@ -564,16 +669,16 @@ async fn load_groups(
     let Some(v) = per_dict.get(&d.id) else {
       continue;
     };
-    let mut items: Vec<(usize, i32, EntryHit)> = Vec::new();
-    for (rank, id) in v.iter().take(limit as usize) {
+    let mut items: Vec<(Match, i32, EntryHit)> = Vec::new();
+    for (found, id) in v.iter().take(limit as usize) {
       if let Some(entry) = by_id.remove(id) {
         let seq = entry.seq;
         items.push((
-          *rank,
+          *found,
           seq,
           EntryHit {
             entry,
-            match_kind: MATCH_RANK[*rank].to_string(),
+            match_kind: found.label().to_string(),
             snippet: None,
           },
         ));
@@ -743,35 +848,77 @@ pub async fn suggest(
   State(state): State<AppState>,
   Query(p): Query<SuggestParams>,
 ) -> ApiResult<Vec<Suggestion>> {
-  let limit = p.limit.unwrap_or(12).clamp(1, 50);
+  let limit = p.limit.unwrap_or(12).clamp(1, 50) as usize;
   let keys = query_keys(p.q.as_deref().unwrap_or(""));
-  let Some(k) = keys.first().filter(|k| !k.is_empty()) else {
+  let Some(typed) = keys.first() else {
     return Ok(Json(vec![]));
   };
-  // Bounded prefix scan on the C-collated b-tree, then shortest keys first.
   // Concordances (pāda phrases) are excluded: they are not headwords.
+  let concordances: Vec<i32> = super::all_dictionaries(&state)
+    .await?
+    .iter()
+    .filter(|d| d.kind == DictKind::Concordance)
+    .map(|d| d.id)
+    .collect();
+  let (lo, hi): (Vec<String>, Vec<String>) = prefix_ranges(typed).into_iter().unzip();
   let rows = SuggestRow::find_by_statement(stmt(
-    "with c as (
-       select key_slp1 from entry_keys
-       where key_slp1 like $1 || '%'
-         and dictionary_id not in (select id from dictionaries where kind = 'concordance')
-       order by key_slp1 limit 600)
-     select key_slp1, count(*) as count from c group by key_slp1
-     order by length(key_slp1), key_slp1 limit $2",
-    vec![k.clone().into(), limit.into()],
+    SUGGEST_SQL,
+    vec![lo.into(), hi.into(), concordances.into()],
   ))
   .all(&state.db)
   .await?;
-  Ok(Json(
-    rows
-      .into_iter()
-      .map(|r| Suggestion {
-        headword: slp1_to_deva(&r.key_slp1),
-        slp1: r.key_slp1,
-        count: r.count,
-      })
-      .collect(),
-  ))
+  Ok(Json(group_suggestions(rows, typed, limit)))
+}
+
+/// Keys in the ranges of a prefix (`$1` ≤ key < `$2`) with their number of entries: index-only,
+/// bounded scans of the C-collated b-tree, the typed prefix deeper than its other spellings.
+const SUGGEST_SQL: &str = "select k.key_slp1, count(*) as count
+   from unnest($1::text[], $2::text[]) with ordinality as r(lo, hi, i)
+   cross join lateral (
+     select key_slp1 from entry_keys
+     where key_slp1 >= r.lo and key_slp1 < r.hi and dictionary_id <> all($3)
+     order by key_slp1 limit case when r.i = 1 then 600 else 200 end) k
+   group by r.i, k.key_slp1";
+
+/// One suggestion per word, whatever its spellings, with the entries of all of them. Shown is the
+/// spelling that goes on from what was typed, but धर्म्म and कमलं only to who types that way, then the
+/// commonest. Words that start as typed come first, shortest first.
+fn group_suggestions(rows: Vec<SuggestRow>, typed: &str, limit: usize) -> Vec<Suggestion> {
+  // Ranges can overlap: a key counts once.
+  let mut counts: HashMap<String, i64> = HashMap::new();
+  for r in rows {
+    let n = counts.entry(r.key_slp1).or_default();
+    *n = r.count.max(*n);
+  }
+  let mut words: HashMap<String, Vec<(&str, i64)>> = HashMap::new();
+  for (key, &count) in &counts {
+    let word = words.entry(canon_key(key)).or_default();
+    word.push((key, count));
+  }
+  let archaic = is_archaic(typed);
+  // (does not start as typed, length, key), then the count
+  let mut out: Vec<((bool, usize, &str), i64)> = words
+    .values()
+    .filter_map(|spelled| {
+      let as_typed = spelled.iter().any(|(k, _)| k.starts_with(typed));
+      let count = spelled.iter().map(|(_, n)| n).sum();
+      let (shown, _) = spelled.iter().min_by_key(|(k, n)| {
+        let unusual = is_archaic(k) && !archaic;
+        (unusual, !k.starts_with(typed), Reverse(*n), *k)
+      })?;
+      Some(((!as_typed, shown.len(), *shown), count))
+    })
+    .collect();
+  out.sort();
+  out.truncate(limit);
+  out
+    .into_iter()
+    .map(|((_, _, key), count)| Suggestion {
+      headword: slp1_to_deva(key),
+      slp1: key.to_string(),
+      count,
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -862,6 +1009,144 @@ mod tests {
     }
   }
 
+  #[test]
+  fn kosha_reads_every_spelling() {
+    for (queries, lemma, key) in [
+      (&["समं", "समम्", "samaM", "samaṁ"][..], "सम", "sama"),
+      (
+        &["संचारः", "सञ्चारः", "saṁcāraḥ", "samcAraH"],
+        "संचार",
+        "saMcAra",
+      ),
+      (&["धर्म्मः", "धर्मः"], "धर्म", "Darma"),
+      (&["सँस्कारः", "सꣳस्कारः", "samskAraH"], "संस्कार", "saMskAra"),
+      (&["पुनः", "पुनर्"], "पुनर्", "punar"),
+      (&["मनः"], "मनस्", "manas"),
+    ] {
+      for q in queries {
+        let k = kosha_of(q);
+        let stem = k.forms.iter().find(|i| i.lemma == lemma && i.krt.is_none());
+        assert!(stem.is_some(), "{q}: {:?}", k.forms);
+        assert!(k.keys.iter().any(|x| x == key), "{q}: {:?}", k.keys);
+      }
+    }
+    // The same readings, whichever way it is written.
+    assert_eq!(kosha_of("समं").forms, kosha_of("समम्").forms);
+  }
+
+  #[test]
+  fn ranks() {
+    let hit = |entry_id, key: &str| KeyMatch {
+      entry_id,
+      dictionary_id: 1,
+      key: key.into(),
+    };
+    let mut hits = Hits::default();
+    hits.add(
+      vec![hit(1, "saMcAra"), hit(2, "saYcAra"), hit(1, "saYcAra")],
+      |k| {
+        if k == "saYcAra" {
+          Match::Exact
+        } else {
+          Match::Spelling
+        }
+      },
+    );
+    // An entry keeps its best match, in whatever order they come.
+    hits.add(vec![hit(2, "car"), hit(3, "car")], |_| Match::Form);
+    assert_eq!(hits.0[&1], (1, Match::Exact));
+    assert_eq!(hits.0[&2], (1, Match::Exact));
+    assert_eq!(hits.0[&3], (1, Match::Form));
+
+    let order = [
+      Match::Exact,
+      Match::Spelling,
+      Match::Form,
+      Match::Near,
+      Match::Loose,
+      Match::Prefix,
+    ];
+    assert!(order.is_sorted());
+    // Open tabs know these kinds and no other.
+    let labels = order.map(Match::label);
+    assert_eq!(
+      labels,
+      ["exact", "exact", "form", "fuzzy", "fuzzy", "prefix"]
+    );
+  }
+
+  #[test]
+  fn keys_of_forms() {
+    let forms = merge_forms(
+      vec![row("heritage_decl", 1, "संचार", "पुमान्", "सञ्चारौ", &[1])],
+      &[],
+    );
+    let keys = form_keys(
+      &["saMcArO".to_string()],
+      &forms,
+      vec!["saYcAra".into(), "car".into()],
+      false,
+    );
+    // The lemma in both spellings, once; its root form with -a; the kosha's root.
+    for k in ["saMcAra", "saYcAra", "car"] {
+      assert_eq!(keys.iter().filter(|x| *x == k).count(), 1, "{k}: {keys:?}");
+    }
+    // Endings, from the canonical spelling and in all: समं → सम; पुनः → पुनर् only as fallback.
+    let endings = |k: &str, fb: bool| form_keys(&[k.to_string()], &[], vec![], fb);
+    assert_eq!(endings("samaM", true), ["sama"]);
+    assert_eq!(endings("punaH", false), ["puna"]);
+    assert_eq!(endings("punaH", true), ["puna", "punar", "punas"]);
+    assert_eq!(endings("kaH", false), ["ka"]);
+    assert_eq!(endings("DarmmaH", false), ["Darma", "Darmma"]);
+    // Another spelling of the query itself was looked up already.
+    assert!(form_keys(&["saYcArE".into()], &[], vec!["saMcArE".into()], false).is_empty());
+  }
+
+  #[test]
+  fn suggestions_by_word() {
+    let rows = |r: &[(&str, i64)]| -> Vec<SuggestRow> {
+      r.iter()
+        .map(|(k, count)| SuggestRow {
+          key_slp1: k.to_string(),
+          count: *count,
+        })
+        .collect()
+    };
+    let show = |r: &[(&str, i64)], typed: &str, limit| -> Vec<(String, i64)> {
+      group_suggestions(rows(r), typed, limit)
+        .into_iter()
+        .map(|s| (s.slp1, s.count))
+        .collect()
+    };
+    let sancara = [("saYcAra", 6), ("saMcAra", 9), ("saYca", 2)];
+    // One word, all its entries, spelled as typed though the other is commoner.
+    let as_typed = [("saYca".into(), 2), ("saYcAra".into(), 15)];
+    assert_eq!(show(&sancara, "saYc", 12), as_typed);
+    assert_eq!(show(&sancara, "saMc", 12)[0], ("saMcAra".into(), 15));
+    // अर्द् → अर्ध, not अर्द्ध; धर्म्म only as typed; कमलम्, not कमलं.
+    let ardha = [("ardDa", 5), ("arDa", 17), ("ardana", 8)];
+    let got = show(&ardha, "ard", 12);
+    assert_eq!(got, [("arDa".into(), 22), ("ardana".into(), 8)]);
+    let dharma = [("Darmma", 3), ("Darma", 25)];
+    assert_eq!(show(&dharma, "Dar", 12), [("Darma".into(), 28)]);
+    assert_eq!(show(&dharma, "Darmm", 12), [("Darmma".into(), 28)]);
+    let kamala = [("kamalaM", 9), ("kamalam", 1)];
+    assert_eq!(show(&kamala, "kama", 12), [("kamalam".into(), 10)]);
+    // Overlapping ranges count a key once.
+    let twice = [("Darmma", 3), ("Darmma", 3), ("Darma", 25)];
+    assert_eq!(show(&twice, "Darmm", 12), [("Darmma".into(), 28)]);
+    // Words that start as typed first, then by length; at most `limit`.
+    let mixed = [("saNga", 9), ("saMyogita", 1), ("saMSaya", 2)];
+    let got: Vec<String> = show(&mixed, "saM", 12).into_iter().map(|s| s.0).collect();
+    assert_eq!(got, ["saMSaya", "saMyogita", "saNga"]);
+    assert_eq!(show(&mixed, "saM", 1).len(), 1);
+    assert_eq!(
+      group_suggestions(rows(&dharma), "Dar", 1)[0].headword,
+      "धर्म"
+    );
+    assert!(show(&[], "x", 12).is_empty());
+  }
+
   fn row(source: &str, id: i32, lemma: &str, label: &str, form: &str, cells: &[i16]) -> FormRow {
     let gender = label.split(" · ").next().unwrap();
     let blank = vec![vec![]; crate::import::paradigms::DECLENSION_CELLS];
@@ -888,26 +1173,29 @@ mod tests {
 
   #[test]
   fn curated_tables_first() {
-    let forms = merge_forms(vec![
-      row("heritage_decl", 1, "अधर", "पुमान्", "अधरौ", &[1]),
-      // Homonyms of one gender differ in their label only.
-      row(
-        "ashtadhyayi_shabda",
-        8,
-        "अधर",
-        "पुमान् · अधस्तात्",
-        "अधरौ",
-        &[1, 4],
-      ),
-      row(
-        "ashtadhyayi_shabda",
-        9,
-        "अधर",
-        "पुमान् · अधरोष्ठमात्रम्",
-        "अधरौ",
-        &[1, 4],
-      ),
-    ]);
+    let forms = merge_forms(
+      vec![
+        row("heritage_decl", 1, "अधर", "पुमान्", "अधरौ", &[1]),
+        // Homonyms of one gender differ in their label only.
+        row(
+          "ashtadhyayi_shabda",
+          8,
+          "अधर",
+          "पुमान् · अधस्तात्",
+          "अधरौ",
+          &[1, 4],
+        ),
+        row(
+          "ashtadhyayi_shabda",
+          9,
+          "अधर",
+          "पुमान् · अधरोष्ठमात्रम्",
+          "अधरौ",
+          &[1, 4],
+        ),
+      ],
+      &[],
+    );
     let sources: Vec<&str> = forms.iter().map(|f| f.source.as_str()).collect();
     assert_eq!(sources, ["ashtadhyayi_shabda", "heritage_decl"]);
     assert_eq!(forms[0].paradigm_ids, [8, 9]);
@@ -916,5 +1204,54 @@ mod tests {
       forms[0].analysis,
       "पुमान् · प्रथमा · द्विवचनम्; पुमान् · द्वितीया · द्विवचनम्"
     );
+  }
+
+  #[test]
+  fn forms_merge_across_spellings() {
+    let forms = merge_forms(
+      vec![
+        // The stem itself in another spelling is no form of it.
+        row("heritage_decl", 1, "संचार", "पुमान्", "सञ्चार", &[7]),
+        row("heritage_decl", 2, "संकल्प", "पुमान्", "सङ्कल्पौ", &[1]),
+        row("heritage_decl", 3, "सङ्कल्प", "पुमान्", "संकल्पौ", &[1, 4]),
+        row("heritage_decl", 4, "वार्त्ता", "स्त्री", "वार्ताः", &[2]),
+        row("heritage_decl", 5, "वार्ता", "स्त्री", "वार्ताः", &[2]),
+        // Another stem whose form looks like a stem stays.
+        row("heritage_decl", 6, "धर्मन्", "नपुंसकम्", "धर्म", &[0]),
+      ],
+      &["saMkalpO".into()],
+    );
+    let got: Vec<(&str, &[i32])> = forms
+      .iter()
+      .map(|f| (f.lemma.as_str(), f.paradigm_ids.as_slice()))
+      .collect();
+    assert_eq!(
+      got,
+      [("संकल्प", &[2, 3][..]), ("वार्त्ता", &[4, 5]), ("धर्मन्", &[6])]
+    );
+    // Typed form spelling wins over an earlier row's alternate spelling.
+    assert_eq!(forms[0].form, "संकल्पौ");
+    // Each cell once, though both tables have it.
+    assert_eq!(
+      forms[0].analysis,
+      "पुमान् · प्रथमा · द्विवचनम्; पुमान् · द्वितीया · द्विवचनम्"
+    );
+    assert_eq!(forms[0].cells, [vec![1], vec![1, 4]]);
+    assert_eq!(forms[0].lemma_key, "saMkalpa");
+  }
+
+  #[test]
+  fn kridanta_hides_the_same_stem_in_another_spelling() {
+    let mut kridanta = row("heritage_kridanta", 9, "संपन्न", "पुमान्", "सम्पन्नौ", &[1]);
+    (kridanta.root, kridanta.root_slp1) = (Some("पद्".into()), Some("pad".into()));
+    let forms = merge_forms(
+      vec![
+        row("heritage_decl", 1, "सम्पन्न", "पुमान्", "सम्पन्नौ", &[1]),
+        kridanta,
+      ],
+      &[],
+    );
+    assert_eq!(forms.len(), 1);
+    assert_eq!(forms[0].source, "heritage_kridanta");
   }
 }

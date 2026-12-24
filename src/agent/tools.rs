@@ -65,8 +65,8 @@ pub fn agent_tools(ctx: &ToolCtx) -> AgentTools {
   t.add::<SuggestInput, _, _>(
     ctx,
     "suggest_headwords",
-    "Headwords that start with a prefix, across all dictionaries, with how many dictionaries \
-     have each. Useful to check spellings or find compounds.",
+    "Headwords that start with a prefix, across all dictionaries, with how many entries each has \
+     (spelling variants like संचार / सञ्चार merged). Useful to check spellings or find compounds.",
     suggest_headwords,
   );
   t.add::<BrowseInput, _, _>(

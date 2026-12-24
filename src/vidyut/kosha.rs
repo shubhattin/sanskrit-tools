@@ -11,6 +11,7 @@ use super::prakriya::{
   dhatu_label, krdanta_stem, suffix_label,
 };
 use super::to_deva;
+use crate::translit::{canon_key, deva_key, grammar_spellings};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::sync::LazyLock;
@@ -135,6 +136,15 @@ impl PadaInfo {
         .collect(),
     };
     format!("{out} {}", tags.join(" "))
+  }
+
+  /// The same analysis, of a stem that may be spelled differently (कर्तृ, कर्त्तृ).
+  fn same_reading(&self, other: &PadaInfo) -> bool {
+    fn tags(i: &PadaInfo) -> Option<&str> {
+      i.key.strip_prefix(i.lemma.as_str())
+    }
+    let stem = |i: &PadaInfo| canon_key(&deva_key(&i.lemma));
+    self.key == other.key || (tags(self) == tags(other) && stem(self) == stem(other))
   }
 
   /// Vocative singular: also how a bare stem (a compound's first member) reads.
@@ -268,10 +278,11 @@ fn kosha_keys(slp1: &str) -> Vec<String> {
   }
 }
 
-/// Whether the kosha has this form (SLP1 letters).
+/// Whether the kosha has this form (SLP1 letters), in any spelling (समं, संचारः).
 pub fn contains(slp1: &str) -> bool {
   let k = kosha();
-  kosha_keys(slp1).iter().any(|key| k.contains_key(key))
+  let has = |form: &str| kosha_keys(form).iter().any(|key| k.contains_key(key));
+  has(slp1) || grammar_spellings(slp1).iter().any(|s| s != slp1 && has(s))
 }
 
 /// The present participle (śatṛ) whose stem this is (SLP1, -at), as a prātipadika to decline:
@@ -299,15 +310,16 @@ pub(crate) fn satr_stem(slp1: &str) -> Option<Pratipadika> {
 
 const MAX_ANALYSES: usize = 6;
 
-/// Analyses of a form (SLP1 letters), most useful first (vocatives last), without duplicates.
+/// Analyses of a form (SLP1 letters), most useful first (vocatives last), without duplicates. In
+/// all its spellings: plain stems are in the kosha only as सञ्चार, kṛdantas as संचार too.
 pub fn analyses(slp1: &str) -> Vec<PadaInfo> {
   let k = kosha();
   let mut out: Vec<PadaInfo> = Vec::new();
-  for key in kosha_keys(slp1) {
+  for key in grammar_spellings(slp1).iter().flat_map(|s| kosha_keys(s)) {
     for e in k.get_all(&key) {
       let i = info(&e);
-      // Same reading from homonymous roots: listed once.
-      if !out.iter().any(|o| o.key == i.key) {
+      // Same reading from homonymous roots, or of a stem in two spellings: listed once.
+      if !out.iter().any(|o| o.same_reading(&i)) {
         out.push(i);
       }
     }
@@ -408,6 +420,50 @@ pub fn segment(chunk: &str) -> Option<Vec<ChedaWord>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn forms_in_any_spelling() {
+    let keys = |w: &str| -> Vec<String> { analyses(w).into_iter().map(|a| a.key).collect() };
+    for (forms, lemma) in [
+      (&["samam", "samaM"][..], "सम"),
+      // The plain stem is in the kosha only as saYcAra.
+      (&["saYcAraH", "saMcAraH"], "संचार"),
+      (
+        &["sambanDam", "saMbanDaM", "saMbaMDam", "sambanDaM"],
+        "सम्बन्ध",
+      ),
+      (&["aNkuraH", "aMkuraH"], "अङ्कुर"),
+      (&["sannyAsaH", "saMnyAsaH"], "संन्यास"),
+      (&["DarmaH", "DarmmaH"], "धर्म"),
+      (&["UrDvam", "UrdDvaM"], "ऊर्ध्व"),
+      (&["duHsahaH", "dussahaH"], "दुःसह"),
+      (&["paricCedaH", "pariCedaH"], "परिच्छेद"),
+    ] {
+      let first = keys(forms[0]);
+      assert!(!first.is_empty(), "{forms:?}");
+      for w in forms {
+        assert!(contains(w), "{w}");
+        let a = analyses(w);
+        assert!(
+          a.iter().any(|a| a.lemma == lemma && a.krt.is_none()),
+          "{w}: {a:?}"
+        );
+        assert_eq!(
+          keys(w).iter().collect::<std::collections::HashSet<_>>(),
+          first.iter().collect(),
+          "{w}"
+        );
+      }
+    }
+    // A stem listed in two spellings is one reading, as typed.
+    let kartr = analyses("kartf");
+    assert_eq!(kartr[0].lemma, "कर्तृ");
+    assert!(!kartr.iter().any(|a| a.lemma == "कर्त्तृ"), "{kartr:?}");
+    // Other words stay other words.
+    for bogus in ["samyogaH", "saMaM", "M", "darSSanam"] {
+      assert!(!contains(bogus) && analyses(bogus).is_empty(), "{bogus}");
+    }
+  }
 
   #[test]
   fn spelling_guesses() {

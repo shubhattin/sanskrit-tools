@@ -20,7 +20,8 @@ const MATCH: Record<MatchKind, { label: string; title: string; dot: string }> = 
 
 /** How an entry matched the search, in small print. */
 export function MatchBadge({ match }: { match: MatchKind }) {
-  const { label, title, dot } = MATCH[match];
+  // A newer server may name a kind that this tab does not know yet.
+  const { label, title, dot } = MATCH[match] ?? MATCH.fuzzy;
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground"

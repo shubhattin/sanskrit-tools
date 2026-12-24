@@ -7,7 +7,7 @@
 
 # Structure
 
-- `src/translit.rs` – SLP1 / loose search keys (vidyut-lipi, lipilekhika "Normal" input).
+- `src/translit.rs` – SLP1 / loose search keys (vidyut-lipi, lipilekhika "Normal" input) and spelling variants: `canon_key` compares keys, `spellings` (समं ↔ समम्, सञ्चार ↔ संचार, धर्म्म ↔ धर्म; same word) and `near_spellings` (तत्व ↔ तत्त्व) list what to look up. Query-side only: `entry_keys` keep each work's own spelling.
 - `src/import/` – `sources.rs` (registry of the 42 works + indic-dict Babylon / CSV parsers), `cologne.rs` (Cologne csl-orig text: MW, Apte, Macdonell, BHSD, Vācaspatyam, the English→Sanskrit works …), `indowordnet.rs` (Sanskrit–Hindi–English synsets), `ashtadhyayi.rs` (ashtadhyayi.com sūtras, commentaries, vārttikas, kāvya prayogas, Dhātupāṭha, the curated declensions `ashtadhyayi_shabda`), `paradigms.rs` (Heritage inflection tables; layout / cell format of all tables), `markup.rs` (source text → sanitized HTML), `stardict.rs` (reader for the Heritage files), `mod.rs` (COPY loader). A new `data` field that `senses` already prints goes in `IN_SENSES` of `frontend/src/components/dict/entry-data.tsx`.
 - `src/entities/` – SeaORM entities mirroring `schema/schema.ts` (drizzle stays the only migration system; update both together).
 - `src/auth.rs` – Better Auth session-cookie gates (same pattern as `tsc-links`): forwards `Cookie` to `${VITE_BETTER_AUTH_URL}/api/auth/get-session` and blocks cross-site writes. `require_user` allows any signed-in user (`/api/vidyut/ai/*`); `require_admin` requires the admin role (`/api/agent/*`).

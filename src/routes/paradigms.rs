@@ -3,7 +3,7 @@
 use super::{ApiError, ApiResult};
 use crate::entities::{paradigm_layouts, paradigms};
 use crate::state::AppState;
-use crate::translit::{query_keys, root_variants};
+use crate::translit::{query_keys, root_variants, spellings};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use sea_orm::sea_query::Expr;
@@ -68,14 +68,15 @@ pub async fn list(
   if keys.is_empty() {
     return Err(ApiError::bad_request("q is required"));
   }
-  let mut root_keys = Vec::new();
-  for k in &keys {
-    for v in root_variants(k, k) {
-      if !root_keys.contains(&v) {
-        root_keys.push(v);
-      }
-    }
-  }
+  // Heritage lists some stems in two spellings (संकल्प, सङ्कल्प) and the rest in one: any will do.
+  let spelled = |keys: Vec<String>| -> Vec<String> {
+    let mut out: Vec<String> = keys.iter().flat_map(|k| spellings(k)).collect();
+    out.sort();
+    out.dedup();
+    out
+  };
+  let root_keys = spelled(keys.iter().flat_map(|k| root_variants(k, k)).collect());
+  let keys = spelled(keys);
   use paradigms::Column as C;
   let rows = paradigms::Entity::find()
     .select_only()

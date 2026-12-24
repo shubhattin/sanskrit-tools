@@ -49,6 +49,8 @@ interface Entry {
 }
 
 interface EntryHit extends Entry {
+  // exact: the headword, in any spelling (the one typed first); form: stem / root of the form, or another
+  // ending; fuzzy: near spelling or same loose key. See "Spelling variants" below.
   match: 'exact' | 'form' | 'prefix' | 'fuzzy' | 'fulltext';
   snippet: string | null;   // fulltext mode: HTML with <mark>…</mark>
 }
@@ -59,7 +61,7 @@ interface DictionaryHits {
   total: number;            // hits in this dictionary (entries may be truncated)
 }
 
-interface FormAnalysis {     // inflected form → stem / root (inflection tables)
+interface FormAnalysis {     // inflected form → stem / root (inflection tables), once per stem however spelled
   form: string;              // Devanagari
   lemma: string;             // stem (declension) or root (conjugation)
   root: string | null;       // verbal root of a kṛdanta stem (गत → गम्)
@@ -106,7 +108,8 @@ interface SearchResponse {
   did_you_mean: string[];    // Devanagari headwords when nothing exact was found
 }
 
-interface Suggestion { headword: string; slp1: string; count: number; }
+interface Suggestion { headword: string; slp1: string;
+  count: number; }           // entries under the headword in all its spellings
 
 interface BrowseItem { id: number; seq: number; headword: string; }
 
@@ -128,9 +131,9 @@ interface DhatuDetail { dhatu: Dhatu; works: { dictionary: Dictionary; entries: 
 |---|---|---|---|
 | GET | `/api/dictionaries` | – | `Dictionary[]` |
 | GET | `/api/search` | `q` (required), `mode`=`sa`\|`en` (default `sa`), `dicts`=comma slugs (optional), `limit` per dict (default 20, max 100), `forms`=`0` to skip inflected-form analysis, tables and kosha (default on; ending variants like ज्ञानम् ↔ ज्ञान still match) | `SearchResponse` |
-| GET | `/api/suggest` | `q`, `limit` (default 12, max 50) | `Suggestion[]` (prefix autocomplete) |
+| GET | `/api/suggest` | `q`, `limit` (default 12, max 50) | `Suggestion[]` (prefix autocomplete, one per word: its spellings are merged) |
 | GET | `/api/entries/{id}` | – | `{ entry: Entry, dictionary: Dictionary }` |
-| GET | `/api/dictionaries/{slug}/browse` | `seq` (center, default 0), `before` (default 15), `after` (default 30); or `q` to jump to a headword | `{ dictionary: Dictionary, items: BrowseItem[], center: number }` (`center` = seq jumped to) |
+| GET | `/api/dictionaries/{slug}/browse` | `seq` (center, default 0), `before` (default 15), `after` (default 30); or `q` to jump to a headword (as typed, else in another spelling, else loosely equal or starting with it) | `{ dictionary: Dictionary, items: BrowseItem[], center: number }` (`center` = seq jumped to) |
 | GET | `/api/sutras` | `q` optional (number prefix like `1.1` or text); `all=1` for the whole list (q ignored) | `Sutra[]` (max 200 unless `all=1`) |
 | GET | `/api/sutras/{id}` | – | `SutraDetail` |
 | GET | `/api/dhatus` | `q` optional, `gana` optional | `Dhatu[]` (whole list, ≤ 2,259) |
@@ -142,6 +145,20 @@ Search input may be Devanagari, IAST, Harvard-Kyoto, ITRANS, SLP1 or lipilekhika
 the server normalizes it. `mode=en` runs English full-text over Sanskrit→English lexicons and
 English headwords (computer terms, Apte / Monier-Williams / Borooah English→Sanskrit).
 In `en` mode English→Sanskrit works come first and an exact English headword ranks highest.
+
+Spelling variants (`src/translit.rs`): works spell one word in several ways, so search, suggest,
+browse, `/api/paradigms` and `/api/dhatus` look all of them up.
+- Same word (`spellings`): final म् / ं (समम्, समं); anusvāra or the nasal of the class before a stop or
+  nasal (संचार, सञ्चार; संन्यास, सन्न्यास); a consonant doubled after र् (धर्म, धर्म्म; अर्ध, अर्द्ध); visarga or a
+  doubled sibilant (दुःसह, दुस्सह); छ / च्छ after a vowel (परिछेद, परिच्छेद). At most 64 per key; a long
+  compound with more is tried in the styles of the works (all its nasals alike, …). They match as
+  `exact`, after the spelling typed.
+- Near spellings (`near_spellings`): त्त्व / त्व, त्त्र / त्र, ज्ज्व / ज्व (तत्त्व, तत्व); visarga dropped before
+  sibilant + stop (दुःस्थ, दुस्थ); ःख / ष्ख, ःप / ष्प (दुःख, दुष्ख); ळ as ड or ल. They match as `fuzzy`, after
+  the inflected forms.
+- Typing: `ṁ`, `m̐`, ँ and ꣳ are anusvāra (in an upadeśa like एधँ, ँ is also read as the mark it is);
+  a nasal typed for another class is put right (`shankara`, `panca`, `samhita`) and an initial `sam` before
+  y r l v also read as सं (`samyoga`). The keys so found are in `slp1`; the spelling variants are not.
 
 Inflected forms: every one-word Sanskrit search looks the word up in the inflection tables (`forms`)
 and in vidyut's kosha (`vidyut_forms`) in parallel; the stems and roots of both (for a prefixed root
@@ -261,9 +278,10 @@ interface MeterInfo { name: string; kind; padas: { pattern: string;      // '.' 
 
 Split optimizer: every phonetic split (sandhi-rule reversals, plus plain cuts where the first part
 ends as a word can) forms a lattice per chunk (≤ 48 SLP1 letters); all its parts are checked
-against `entry_keys` / `paradigm_forms` in one query and against vidyut's kosha (every form the
+against `entry_keys` / `paradigm_forms` in one query (nasals in either spelling) and against vidyut's kosha (every form the
 grammar generates), and readings are ranked by cost (known word 1, one-syllable word 2.2, unknown
-stretch 3). A chunk's last word may take its pre-sandhi final (रामो → रामः, वनं → वनम्).
+stretch 3). A chunk's last word may take its pre-sandhi final (रामो → रामः), and a chunk-final ं
+is normalized to pausal म् (वनं → वनम्) so the two spellings stay one reading.
 cheda (vidyut's statistical segmenter) adds its own reading, shown at most second.
 
 Analyses outside `/vidyut`: dictionary search runs the kosha in parallel with `paradigm_forms`

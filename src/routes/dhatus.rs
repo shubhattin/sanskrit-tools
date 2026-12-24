@@ -3,7 +3,9 @@
 use super::{ApiError, ApiResult, DictEntries, ENTRY_SELECT, Entry, stmt};
 use crate::entities::{dhatus, entries};
 use crate::state::AppState;
-use crate::translit::{deva_key, query_keys, root_variants};
+use crate::translit::{
+  deva_key, prefix_ranges, query_keys, root_variants, slp1_to_deva, spellings, taught_nasals,
+};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use sea_orm::sea_query::Expr;
@@ -86,7 +88,8 @@ pub async fn list(
 ) -> ApiResult<Vec<Dhatu>> {
   let q = p.q.unwrap_or_default();
   let q = q.trim().to_string();
-  let keys = if q.is_empty() { vec![] } else { query_keys(&q) };
+  let keys = query_keys(&q);
+  let roots: Vec<String> = keys.iter().flat_map(|k| spellings(k)).collect();
   let mut query = dhatus::Entity::find()
     .order_by_asc(dhatus::Column::Gana)
     // Dhātupāṭha number within the gaṇa (`01.1147` → 1147)
@@ -98,20 +101,28 @@ pub async fn list(
   }
   if !q.is_empty() {
     let mut cond = Condition::any()
-      .add(dhatus::Column::RootSlp1.is_in(keys.clone()))
+      .add(dhatus::Column::RootSlp1.is_in(roots.clone()))
       .add(dhatus::Column::Upadesha.contains(&q))
       .add(dhatus::Column::Artha.contains(&q));
+    // तुम्प, ग्लुञ्चु are taught as तुन्पँ, ग्लुन्चुँ.
+    for taught in keys.iter().filter_map(|k| taught_nasals(k)) {
+      cond = cond.add(dhatus::Column::Upadesha.contains(slp1_to_deva(&taught)));
+    }
     if let Some(n) = dhatu_number(&q) {
       cond = cond.add(dhatus::Column::Number.eq(n));
     }
-    if let Some(k) = keys.first() {
-      cond = cond.add(dhatus::Column::RootSlp1.starts_with(k));
+    for (lo, hi) in keys.first().into_iter().flat_map(|k| prefix_ranges(k)) {
+      cond = cond.add(
+        Condition::all()
+          .add(dhatus::Column::RootSlp1.gte(lo))
+          .add(dhatus::Column::RootSlp1.lt(hi)),
+      );
     }
     query = query.filter(cond);
   }
   let mut rows = query.all(&state.db).await?;
   // Exact root matches first (stable: keeps Dhātupāṭha order otherwise).
-  rows.sort_by_key(|r| !keys.contains(&r.root_slp1));
+  rows.sort_by_key(|r| !roots.contains(&r.root_slp1));
   Ok(Json(rows.into_iter().map(Dhatu::from).collect()))
 }
 
