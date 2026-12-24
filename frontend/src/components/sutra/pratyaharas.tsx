@@ -1,7 +1,8 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightIcon } from 'lucide-react';
+import { PanelRightOpenIcon } from 'lucide-react';
+import { SutraQuickSheet } from '@/components/dict/quick-view';
+import { NewTabRouteIcon } from '@/components/grammar/term-info';
 import { ErrorNote, LoadingBlock } from '@/components/vidyut/controls';
 import { pratyaharasQuery, sutraIdIn, type Pratyahara } from '@/lib/ashtadhyayi';
 import { matchKey, useTextCandidates } from '@/lib/sutra-match';
@@ -44,6 +45,7 @@ function rank(row: Row, key: string): number {
 export function Pratyaharas() {
   const q = useQuery(pratyaharasQuery());
   const [text, setText] = useState('');
+  const [openSutraId, setOpenSutraId] = useState<string | null>(null);
   // The names are usually written in IAST (ac, ic), where the typing scheme wants `ch` for च्.
   const { keys, pending } = useTextCandidates(useDeferredValue(text).replace(/c(?!h)/g, 'ch'));
   const rows = useMemo(() => (q.data ?? []).map(toRow), [q.data]);
@@ -76,20 +78,27 @@ export function Pratyaharas() {
           ? `${shown.length} of ${rows.length} pratyāhāras`
           : `${rows.length} pratyāhāras`}
       </p>
-      <ul className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
+      <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
         {shown.map((row) => (
           // अण् is there twice, with a different list.
           <li key={`${row.name}|${row.list}`}>
-            <PratyaharaCard row={row} />
+            <PratyaharaCard row={row} onOpenSutra={setOpenSutraId} />
           </li>
         ))}
       </ul>
       <Credit />
+      <SutraQuickSheet
+        sutraId={openSutraId}
+        open={openSutraId !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenSutraId(null);
+        }}
+      />
     </div>
   );
 }
 
-function PratyaharaCard({ row }: { row: Row }) {
+function PratyaharaCard({ row, onOpenSutra }: { row: Row; onOpenSutra: (id: string) => void }) {
   const sutra = (
     <>
       {row.sutra}
@@ -101,7 +110,7 @@ function PratyaharaCard({ row }: { row: Row }) {
     </>
   );
   return (
-    <article className="flex h-full flex-col gap-2 rounded-xl border bg-card p-3 sm:p-4">
+    <article className="card-interactive flex h-full flex-col gap-2 rounded-xl p-3 sm:p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="font-devanagari text-2xl font-semibold">{row.name}</h2>
         {row.varnas.length > 1 ? (
@@ -110,14 +119,25 @@ function PratyaharaCard({ row }: { row: Row }) {
       </div>
       <p className="font-devanagari text-base leading-relaxed text-foreground/85">{row.list}</p>
       {row.sutraId ? (
-        <Link
-          to="/sutra/$id"
-          params={{ id: row.sutraId }}
-          className="group mt-auto flex items-center gap-1.5 border-t pt-2 font-devanagari text-sm font-medium text-primary"
-        >
-          <span className="min-w-0 flex-1 underline-offset-4 group-hover:underline">{sutra}</span>
-          <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden />
-        </Link>
+        <div className="mt-auto flex items-center gap-1 border-t pt-2">
+          <button
+            type="button"
+            onClick={() => onOpenSutra(row.sutraId!)}
+            className="group flex min-w-0 flex-1 items-center gap-1.5 text-left font-devanagari text-sm font-medium text-primary"
+          >
+            <span className="min-w-0 flex-1 underline-offset-4 group-hover:underline">{sutra}</span>
+            <PanelRightOpenIcon
+              className="size-3.5 shrink-0 opacity-70 group-hover:opacity-100"
+              aria-hidden
+            />
+          </button>
+          <NewTabRouteIcon
+            to="/sutra/$id"
+            params={{ id: row.sutraId }}
+            preload={false}
+            label="Open sūtra in new tab"
+          />
+        </div>
       ) : (
         <p className="mt-auto border-t pt-2 font-devanagari text-sm">{sutra}</p>
       )}

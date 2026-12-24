@@ -1,50 +1,29 @@
 import { useDeferredValue, useState } from 'react';
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenIcon, PlusIcon, SearchIcon, XIcon } from 'lucide-react';
+import { BookOpenIcon, SearchIcon } from 'lucide-react';
+import { DhatuQuickSheet } from '@/components/dict/quick-view';
+import { GrammarTerm, NewTabRouteIcon, TermInfoIcon } from '@/components/grammar/term-info';
 import { Badge } from '@/components/ui/badge';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { DevaInput, ErrorNote, LoadingBlock, Segmented } from '@/components/vidyut/controls';
 import {
-  Chip,
-  DevaInput,
-  ErrorNote,
-  LoadingBlock,
-  Segmented,
-  SectionLabel
-} from '@/components/vidyut/controls';
+  DhatuConjugations,
+  DhatuControlsBar,
+  DhatuKrdantas
+} from '@/components/vidyut/dhatu-forms';
 import { FormSuggestions } from '@/components/vidyut/words';
-import { FormButton } from '@/components/vidyut/derivation';
-import { FormsTable } from '@/components/vidyut/forms-table';
 import { searchString } from '@/lib/search-params';
 import {
-  krdantaQuery,
-  tinantaQuery,
   vRootQuery,
   vRootsQuery,
   type DhatuArgs,
-  type KrdantaForm,
-  type PadaId,
   type PrayogaId,
   type RootInfo,
   type SanadiId
 } from '@/lib/vidyut/api';
-import {
-  GANAS,
-  LAKARAS,
-  LAKARA_LABEL,
-  PADA_LABEL,
-  PRAYOGAS,
-  PURUSHAS,
-  SANADIS,
-  SANADI_LABEL,
-  UPASARGAS,
-  VACANAS,
-  devaNum
-} from '@/lib/vidyut/labels';
-import { cn } from '@/lib/utils';
+import { GANAS, PRAYOGAS, SANADIS, UPASARGAS, devaNum } from '@/lib/vidyut/labels';
 
 type Tab = 'tin' | 'krt';
 
@@ -126,21 +105,23 @@ function RootPicker({ hasRoot, onPick }: { hasRoot: boolean; onPick: (r: RootInf
           className="sm:max-w-md"
           autoFocus={!hasRoot}
         />
-        <Segmented
-          size="sm"
-          label="Gaṇa"
-          value={String(gana)}
-          onChange={(v) => setGana(Number(v))}
-          options={[
-            { id: '0', label: 'All' },
-            ...GANAS.map((g, i) => ({
-              id: String(i + 1),
-              label: <span className="font-devanagari">{devaNum(i + 1)}</span>,
-              hint: g
-            }))
-          ]}
-          className="self-start"
-        />
+        <div className="flex items-center gap-0.5">
+          <Segmented
+            size="sm"
+            label="Gaṇa"
+            value={String(gana)}
+            onChange={(v) => setGana(Number(v))}
+            options={[
+              { id: '0', label: 'All' },
+              ...GANAS.map((g, i) => ({
+                id: String(i + 1),
+                label: <span className="font-devanagari">{devaNum(i + 1)}</span>,
+                hint: g
+              }))
+            ]}
+          />
+          <TermInfoIcon term={gana ? GANAS[gana - 1]! : 'गणः'} side="bottom" />
+        </div>
       </div>
       {q ? (
         <FormSuggestions
@@ -160,7 +141,7 @@ function RootPicker({ hasRoot, onPick }: { hasRoot: boolean; onPick: (r: RootInf
         ) : roots.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">No root found.</p>
         ) : (
-          <ul className="grid max-h-80 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid max-h-80 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl p-1 sm:grid-cols-2 lg:grid-cols-3">
             {roots.data.map((r) => (
               <li key={r.code}>
                 <button
@@ -170,7 +151,7 @@ function RootPicker({ hasRoot, onPick }: { hasRoot: boolean; onPick: (r: RootInf
                     setGana(0);
                     onPick(r);
                   }}
-                  className="flex w-full items-baseline gap-2 rounded-xl border bg-card px-3 py-2 text-left transition-colors hover:border-primary/50 hover:bg-primary/5"
+                  className="card-interactive flex w-full items-baseline gap-2 rounded-xl border bg-card px-3 py-2 text-left"
                 >
                   <span className="font-devanagari text-base font-semibold">{r.aupadeshika}</span>
                   <span className="font-devanagari text-sm text-muted-foreground">
@@ -191,6 +172,8 @@ function RootPicker({ hasRoot, onPick }: { hasRoot: boolean; onPick: (r: RootInf
 
 // ---- selected root ----------------------------------------------------------------------------
 
+const TAB_TERM: Record<Tab, string> = { tin: 'तिङन्तम्', krt: 'कृदन्तम्' };
+
 function RootWorkspace({
   code,
   sanadi,
@@ -209,330 +192,79 @@ function RootWorkspace({
   const root = useQuery(vRootQuery(code));
   const dhatu: DhatuArgs = { code, sanadi, upasargas: upa };
 
-  const toggleSanadi = (id: SanadiId) => {
-    const next = sanadi.includes(id) ? sanadi.filter((x) => x !== id) : [...sanadi, id];
-    set({ sanadi: next.length ? next : undefined });
-  };
-  const toggleUpa = (u: string) => {
-    const next = upa.includes(u) ? upa.filter((x) => x !== u) : [...upa, u];
-    set({ upa: next.length ? next : undefined });
-  };
-
   if (root.isPending) return <LoadingBlock rows={3} label="Loading root" />;
   if (root.isError) return <ErrorNote error={root.error} />;
-  const r = root.data.root;
+  const { root: r, dhatu_id: dhatuId } = root.data;
+  const gana = GANAS[r.gana - 1]!;
 
   return (
     <>
-      <Card className="py-0">
-        <CardContent className="flex flex-col gap-3 p-4">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="font-devanagari text-3xl font-bold">{r.aupadeshika}</h2>
-            <span className="font-devanagari text-lg text-muted-foreground">
-              {r.roots.join(' / ')} · {r.artha}
-            </span>
-            <Badge variant="secondary" className="font-devanagari">
-              {GANAS[r.gana - 1]} · {devaNum(`${r.gana}.${r.number}`)}
-            </Badge>
-            {root.data.dhatu_id ? (
-              <Link
-                to="/dhatu/$id"
-                params={{ id: String(root.data.dhatu_id) }}
-                className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'ml-auto')}
-              >
-                <BookOpenIcon aria-hidden /> Dhātu works
-              </Link>
-            ) : null}
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:gap-8">
-            <div className="flex flex-col gap-1.5">
-              <SectionLabel>Sanādi</SectionLabel>
-              <div className="flex flex-wrap gap-1.5">
-                {SANADIS.map((s) => (
-                  <Chip
-                    key={s.id}
-                    on={sanadi.includes(s.id)}
-                    order={sanadi.length > 1 ? sanadi.indexOf(s.id) + 1 : undefined}
-                    title={s.hint}
-                    onClick={() => toggleSanadi(s.id)}
-                  >
-                    {s.label}
-                    <span className="font-sans text-[11px] text-muted-foreground">{s.hint}</span>
-                  </Chip>
-                ))}
-              </div>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <SectionLabel>Upasarga</SectionLabel>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {upa.map((u) => (
-                  <Chip key={u} on onClick={() => toggleUpa(u)} title="Remove">
-                    {u}
-                    <XIcon className="size-3" aria-hidden />
-                  </Chip>
-                ))}
-                <UpasargaPicker chosen={upa} onToggle={toggleUpa} />
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <section
+        aria-label={`Root ${r.aupadeshika}`}
+        className="hero-card flex flex-col gap-4 rounded-2xl p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="deva-display text-3xl sm:text-4xl">{r.aupadeshika}</h2>
+          <span className="font-devanagari text-lg text-muted-foreground">
+            {r.roots.join(' / ')} · {r.artha}
+          </span>
+          <Badge variant="secondary" className="h-6 font-devanagari">
+            <GrammarTerm term={gana} label={`${devaNum(r.gana)} · ${gana}`} side="bottom" />
+          </Badge>
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">{r.code}</span>
+          {dhatuId ? <DhatuWorks key={dhatuId} dhatuId={dhatuId} /> : null}
+        </div>
+        <DhatuControlsBar
+          sanadi={sanadi}
+          upa={upa}
+          onSanadi={(next) => set({ sanadi: next.length ? next : undefined })}
+          onUpa={(next) => set({ upa: next.length ? next : undefined })}
+          className="border-t pt-3"
+        />
+      </section>
 
       <Tabs value={tab} onValueChange={(v) => set({ tab: v === 'krt' ? 'krt' : undefined })}>
-        <TabsList>
-          <TabsTrigger value="tin">
-            Conjugation <span className="font-devanagari text-xs">तिङन्तम्</span>
-          </TabsTrigger>
-          <TabsTrigger value="krt">
-            Kṛdanta <span className="font-devanagari text-xs">कृदन्तम्</span>
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="tin" className="pt-2">
-          <Conjugations
+        <div className="flex items-center gap-1">
+          <TabsList>
+            <TabsTrigger value="tin" className="px-3">
+              Conjugation <span className="font-devanagari text-xs">तिङन्तम्</span>
+            </TabsTrigger>
+            <TabsTrigger value="krt" className="px-3">
+              Kṛdanta <span className="font-devanagari text-xs">कृदन्तम्</span>
+            </TabsTrigger>
+          </TabsList>
+          <TermInfoIcon term={TAB_TERM[tab]} />
+        </div>
+        <TabsContent value="tin" className="animate-surface pt-2">
+          <DhatuConjugations
             dhatu={dhatu}
             prayoga={prayoga}
-            setPrayoga={(p) => set({ prayoga: p === 'kartari' ? undefined : p })}
+            onPrayoga={(p) => set({ prayoga: p === 'kartari' ? undefined : p })}
           />
         </TabsContent>
-        <TabsContent value="krt" className="pt-2">
-          <Krdantas dhatu={dhatu} />
+        <TabsContent value="krt" className="animate-surface pt-2">
+          <DhatuKrdantas dhatu={dhatu} />
         </TabsContent>
       </Tabs>
     </>
   );
 }
 
-function UpasargaPicker({ chosen, onToggle }: { chosen: string[]; onToggle: (u: string) => void }) {
+/** The site's page of this root (meaning, dhātu works) in a sheet, or in a new tab. */
+function DhatuWorks({ dhatuId }: { dhatuId: number }) {
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
-      <PopoverTrigger render={<Button variant="outline" size="sm" className="h-7 rounded-full" />}>
-        <PlusIcon aria-hidden /> Add
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <p className="mb-2 text-xs text-muted-foreground">
-          Pick in order: the first is outermost (उप + सम् + गम्).
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {UPASARGAS.map((u) => (
-            <Chip
-              key={u}
-              on={chosen.includes(u)}
-              order={chosen.includes(u) ? chosen.indexOf(u) + 1 : undefined}
-              onClick={() => onToggle(u)}
-            >
-              {u}
-            </Chip>
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-/** "प्र + भू + णिच्" — what a form's derivation starts from. */
-function rootLabel(stems: string[], dhatu: DhatuArgs) {
-  return [
-    ...(dhatu.upasargas ?? []),
-    stems[0] ?? '',
-    ...(dhatu.sanadi ?? []).map((s) => SANADI_LABEL[s])
-  ].join(' + ');
-}
-
-// ---- tiṅanta ------------------------------------------------------------------------------------
-
-function Conjugations({
-  dhatu,
-  prayoga,
-  setPrayoga
-}: {
-  dhatu: DhatuArgs;
-  prayoga: PrayogaId;
-  setPrayoga: (p: PrayogaId) => void;
-}) {
-  const q = useQuery(tinantaQuery(dhatu, prayoga));
-  const [padaPick, setPadaPick] = useState<PadaId | null>(null);
-  const tables = q.data?.tables ?? [];
-  const pada = tables.find((t) => t.pada === padaPick) ?? tables[0];
-  const base = q.data ? rootLabel([q.data.root.roots[0] ?? ''], dhatu) : '';
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          label="Prayoga"
-          value={prayoga}
-          onChange={setPrayoga}
-          options={PRAYOGAS.map((p) => ({
-            id: p.id,
-            label: (
-              <>
-                <span className="font-devanagari">{p.label}</span>{' '}
-                <span className="text-[11px] font-normal">{p.hint}</span>
-              </>
-            )
-          }))}
-        />
-        {tables.length > 1 ? (
-          <Segmented
-            label="Pada"
-            value={pada?.pada ?? 'parasmaipada'}
-            onChange={setPadaPick}
-            options={tables.map((t) => ({
-              id: t.pada,
-              label: <span className="font-devanagari">{PADA_LABEL[t.pada]}</span>
-            }))}
-          />
-        ) : pada ? (
-          <Badge variant="outline" className="font-devanagari">
-            {PADA_LABEL[pada.pada]}
-          </Badge>
-        ) : null}
-        {q.data && q.data.stems.length > 0 && (dhatu.sanadi?.length || dhatu.upasargas?.length) ? (
-          <span className="font-devanagari text-sm text-muted-foreground">
-            {base} →{' '}
-            {q.data.stems.map((s, i) => (
-              <span key={s}>
-                {i > 0 ? ' / ' : ''}
-                <FormButton form={s} spec={{ kind: 'dhatu', dhatu }} context={base} />
-              </span>
-            ))}
-          </span>
-        ) : null}
-      </div>
-      {q.isPending ? (
-        <LoadingBlock rows={4} label="Conjugating" />
-      ) : q.isError ? (
-        <ErrorNote error={q.error} />
-      ) : pada ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {pada.lakaras.map((l) => (
-            <FormsTable
-              key={l.lakara}
-              dense
-              caption={
-                <span className="flex items-baseline gap-2">
-                  <span className="font-devanagari text-base">{LAKARA_LABEL[l.lakara]}</span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {LAKARAS.find((x) => x.id === l.lakara)?.hint}
-                  </span>
-                </span>
-              }
-              rows={PURUSHAS.map((p) => p.label.replace('पुरुषः', ''))}
-              cols={VACANAS.map((v) => v.label.replace('वचनम्', ''))}
-              cells={l.forms}
-              specFor={(ri, ci) => ({
-                kind: 'tinanta',
-                dhatu,
-                prayoga,
-                lakara: l.lakara,
-                purusha: PURUSHAS[ri]!.id,
-                vacana: VACANAS[ci]!.id,
-                pada: pada.pada
-              })}
-              contextFor={(ri, ci) =>
-                `${base} · ${LAKARA_LABEL[l.lakara]} · ${PURUSHAS[ri]!.label} ${VACANAS[ci]!.label}`
-              }
-            />
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// ---- kṛdanta ------------------------------------------------------------------------------------
-
-function krtTitle(k: KrdantaForm) {
-  const extra = [k.lakara === 'lrt' ? 'लृट्' : null, k.prayoga === 'karmani' ? 'कर्मणि' : null].filter(
-    Boolean
-  );
-  return extra.length ? `${k.label} (${extra.join(', ')})` : k.label;
-}
-
-function Krdantas({ dhatu }: { dhatu: DhatuArgs }) {
-  const q = useQuery(krdantaQuery(dhatu));
-  const root = useQuery(vRootQuery(dhatu.code));
-  const [showOther, setShowOther] = useState(false);
-  const base = rootLabel(root.data?.root.roots ?? [], dhatu);
-  if (q.isPending) return <LoadingBlock rows={5} label="Deriving kṛdantas" />;
-  if (q.isError) return <ErrorNote error={q.error} />;
-
-  return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-      {q.data.map((g) => {
-        const other = g.key === 'other';
-        const items = other && !showOther ? g.items.slice(0, 6) : g.items;
-        return (
-          <section
-            key={g.key}
-            className={cn('rounded-xl border bg-card', other && 'lg:col-span-2')}
-            aria-label={g.label}
-          >
-            <h3 className="border-b px-3 py-2 text-sm font-semibold">{g.label}</h3>
-            <ul className={cn('divide-y', other && 'lg:grid lg:grid-cols-2 lg:divide-y-0')}>
-              {items.map((k) => {
-                const stem = {
-                  kind: 'krdanta' as const,
-                  dhatu,
-                  krt: k.krt,
-                  lakara: k.lakara ?? null,
-                  prayoga: k.prayoga ?? null
-                };
-                return (
-                  <li
-                    key={`${k.krt}-${k.lakara ?? ''}-${k.prayoga ?? ''}`}
-                    className={cn(
-                      'flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2',
-                      other && 'lg:border-b'
-                    )}
-                  >
-                    <span className="w-28 shrink-0">
-                      <span className="font-devanagari font-medium">{krtTitle(k)}</span>
-                      {k.gloss ? (
-                        <span className="block text-[11px] leading-tight text-muted-foreground">
-                          {k.gloss}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-wrap gap-x-2">
-                      {k.forms.map((f) => (
-                        <FormButton
-                          key={f}
-                          form={f}
-                          spec={{ kind: 'stem', stem }}
-                          context={`${base} + ${k.label}`}
-                          className="text-base"
-                        />
-                      ))}
-                    </span>
-                    {k.lingas.length > 0 ? (
-                      <Link
-                        to="/vidyut/nama"
-                        search={{ stem: k.forms[0], linga: k.lingas[0], from: stem }}
-                        className="text-xs text-primary hover:underline"
-                      >
-                        Decline →
-                      </Link>
-                    ) : k.avyaya ? (
-                      <span className="text-[11px] text-muted-foreground">avyaya</span>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-            {other && g.items.length > 6 ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="m-1"
-                onClick={() => setShowOther((v) => !v)}
-              >
-                {showOther ? 'Show fewer' : `Show all ${g.items.length}`}
-              </Button>
-            ) : null}
-          </section>
-        );
-      })}
+    <div className="ml-auto flex items-center gap-0.5">
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <BookOpenIcon aria-hidden /> Dhātu works
+      </Button>
+      <NewTabRouteIcon
+        to="/dhatu/$id"
+        params={{ id: String(dhatuId) }}
+        preload={false}
+        label="Open dhātu page in new tab"
+      />
+      <DhatuQuickSheet dhatuId={dhatuId} open={open} onOpenChange={setOpen} />
     </div>
   );
 }

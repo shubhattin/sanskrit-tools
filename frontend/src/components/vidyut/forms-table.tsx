@@ -1,11 +1,16 @@
 import type { ReactNode } from 'react';
 import type { WordSpec } from '@/lib/vidyut/api';
+import { GrammarTerm } from '@/components/grammar/term-info';
 import { FormButton } from './derivation';
 import { cn } from '@/lib/utils';
+
+/** Tighter cells, for many tables side by side. */
+const DENSE = '[&_td]:text-[15px] [&_:is(th,td)]:px-2.5 [&_:is(th,td)]:py-1.5';
 
 /**
  * A paradigm grid (rows × eka / dvi / bahu). Each form opens its derivation: `specFor` builds the
  * request for a cell, `contextFor` its caption in the derivation sheet.
+ * Row and column labels explain themselves on click.
  */
 export function FormsTable({
   caption,
@@ -30,35 +35,25 @@ export function FormsTable({
     <figure className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       {caption ? <figcaption className="text-sm font-semibold">{caption}</figcaption> : null}
       <div className="overflow-x-auto rounded-xl border bg-card">
-        <table className="w-full border-collapse text-sm">
+        <table className={cn('table-grammar', dense && DENSE)}>
           <thead>
-            <tr className="bg-muted/50">
-              <th scope="col" className="w-0 px-2 py-1.5" />
+            <tr>
+              <th scope="col" aria-label="Form" />
               {cols.map((c) => (
-                <th
-                  key={c}
-                  scope="col"
-                  className="px-2 py-1.5 text-left font-devanagari text-xs font-semibold whitespace-nowrap text-muted-foreground"
-                >
-                  {c}
+                <th key={c} scope="col">
+                  <GrammarTerm term={c} />
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {cells.map((row, ri) => (
-              <tr key={ri} className="border-t">
-                <th
-                  scope="row"
-                  className={cn(
-                    'px-2 text-left font-devanagari text-xs font-medium whitespace-nowrap text-muted-foreground',
-                    dense ? 'py-1' : 'py-1.5'
-                  )}
-                >
-                  {rows[ri]}
+              <tr key={ri}>
+                <th scope="row">
+                  <GrammarTerm term={rows[ri]!} />
                 </th>
                 {row.map((forms, ci) => (
-                  <td key={ci} className={cn('px-2 align-top', dense ? 'py-1' : 'py-1.5')}>
+                  <td key={ci}>
                     {forms.length === 0 ? (
                       <span className="text-muted-foreground/60">—</span>
                     ) : (
@@ -69,7 +64,6 @@ export function FormsTable({
                             form={f}
                             spec={specFor(ri, ci)}
                             context={contextFor(ri, ci)}
-                            className="text-[15px] leading-snug"
                           />
                         ))}
                       </span>
