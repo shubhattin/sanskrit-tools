@@ -15,6 +15,10 @@ static CHANDAS: LazyLock<Chandas> = LazyLock::new(|| {
 });
 
 const ANUSHTUBH: &str = "अनुष्टुप्";
+/// vidyut's name for a free mix of two similar vṛttas (इन्द्रवज्रा / उपेन्द्रवज्रा). It finds the mix
+/// itself, so its vṛtta list does not have it.
+const UPAJATI_SLP1: &str = "upajAti";
+const UPAJATI: &str = "उपजातिः";
 
 #[derive(Serialize, ToSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -43,7 +47,8 @@ pub struct MeterMatch {
   pub name: String,
   pub kind: MeterKind,
   pub fit: Fit,
-  /// e.g. "vipulā" for a śloka whose odd pāda leaves the common (pathyā) pattern.
+  /// For a śloka whose odd pāda leaves the common (pathyā) pattern: which vipulā it is
+  /// (`na-vipulā`, `bha-vipulā`, `ma-vipulā`, `ra-vipulā`; several joined with `, `).
   pub note: Option<String>,
 }
 
@@ -163,57 +168,77 @@ fn padya_match(name: &str, m: MatchType) -> Option<MeterMatch> {
     MeterKind::Vrtta
   };
   Some(MeterMatch {
-    name: to_deva(name),
+    name: if name == UPAJATI_SLP1 {
+      UPAJATI.into()
+    } else {
+      to_deva(name)
+    },
     kind,
     fit: fit(m)?,
     note: None,
   })
 }
 
-/// Anuṣṭubh: whole half-verses of 16 syllables (or full pādas of 8). Even pādas must be pathyā
-/// (5th laghu, 6th guru, 7th laghu); odd pādas are pathyā (5 L, 6 G, 7 G) or else a vipulā.
+/// What the 5th–7th syllables of an odd pāda make it: pathyā (`None`) or one of the vipulās.
+/// `Err` when no śloka has this pattern.
+fn odd_cadence(w: &[Weight]) -> std::result::Result<Option<&'static str>, ()> {
+  use Weight::{G, L};
+  match w {
+    [L, G, G] => Ok(None),
+    [L, L, L] => Ok(Some("na-vipulā")),
+    [G, L, L] => Ok(Some("bha-vipulā")),
+    [G, G, G] => Ok(Some("ma-vipulā")),
+    [G, L, G] => Ok(Some("ra-vipulā")),
+    _ => Err(()),
+  }
+}
+
+/// Anuṣṭubh: whole half-verses of 16 syllables (or full pādas of 8). Even pādas have the 5th
+/// laghu, 6th guru, 7th laghu; odd pādas are pathyā (L G G there) or one of the four vipulās. In
+/// no pāda are the 2nd and 3rd both laghu.
 fn anushtubh(rows: &[Vec<Akshara>]) -> Option<MeterMatch> {
+  use Weight::{G, L};
   let flat: Vec<Weight> = rows.iter().flatten().map(|a| a.weight()).collect();
   if flat.is_empty() || !flat.len().is_multiple_of(8) {
     return None;
   }
-  // A lone pāda can be odd or even: only the shared 5th laghu / 6th guru is checked.
-  if flat.len() == 8 {
-    return (flat[4] == Weight::L && flat[5] == Weight::G).then(|| MeterMatch {
+  if flat.chunks(8).any(|pada| pada[1..3] == [L, L]) {
+    return None;
+  }
+  let found = |fit, note| {
+    Some(MeterMatch {
       name: ANUSHTUBH.into(),
       kind: MeterKind::Anushtubh,
-      fit: Fit::Pada,
-      note: None,
-    });
+      fit,
+      note,
+    })
+  };
+  // A lone pāda can be odd or even: only the shared 5th laghu / 6th guru is checked.
+  if flat.len() == 8 {
+    return (flat[4..6] == [L, G])
+      .then(|| found(Fit::Pada, None))
+      .flatten();
   }
   if !flat.len().is_multiple_of(16) {
     return None;
   }
-  let mut vipula = false;
-  for (i, pada) in flat.chunks(8).enumerate() {
-    let (l5, g6, g7) = (
-      pada[4] == Weight::L,
-      pada[5] == Weight::G,
-      pada[6] == Weight::G,
-    );
-    if i % 2 == 1 {
-      if !(l5 && g6 && !g7) {
-        return None;
-      }
-    } else if !(l5 && g6 && g7) {
-      vipula = true;
+  let mut vipulas: Vec<&str> = Vec::new();
+  for half in flat.chunks(16) {
+    if half[12..15] != [L, G, L] {
+      return None;
+    }
+    if let Some(v) = odd_cadence(&half[4..7]).ok()?
+      && !vipulas.contains(&v)
+    {
+      vipulas.push(v);
     }
   }
-  Some(MeterMatch {
-    name: ANUSHTUBH.into(),
-    kind: MeterKind::Anushtubh,
-    fit: if flat.len() >= 32 {
-      Fit::Full
-    } else {
-      Fit::Pada
-    },
-    note: vipula.then(|| "vipulā".into()),
-  })
+  let fit = if flat.len() >= 32 {
+    Fit::Full
+  } else {
+    Fit::Pada
+  };
+  found(fit, (!vipulas.is_empty()).then(|| vipulas.join(", ")))
 }
 
 /// Scans a verse (Devanagari; a line per pāda or half-verse, daṇḍas also end lines) and names
@@ -242,10 +267,14 @@ pub fn identify(text: &str) -> Result<Scansion> {
       }
       acc
     });
-  // Anuṣṭubh is checked here: it beats a partial vṛtta match (short vṛttas match the start of
-  // anything), and otherwise stays a candidate.
+  // Anuṣṭubh is checked here: it beats a partial match (short vṛttas match the start of anything),
+  // and a whole śloka also beats a jāti whose mātrās it happens to have. A full vṛtta wins:
+  // anuṣṭubh then stays a candidate.
   if let Some(a) = anushtubh(rows) {
-    if best.as_ref().is_none_or(|b| b.fit != Fit::Full) {
+    if best
+      .as_ref()
+      .is_none_or(|b| b.fit != Fit::Full || (b.kind == MeterKind::Jati && a.fit == Fit::Full))
+    {
       if let Some(b) = best.take() {
         others.insert(0, b);
       }
@@ -336,6 +365,18 @@ pub fn meters() -> Vec<MeterInfo> {
       }
     })
     .collect();
+  vrttas.push(MeterInfo {
+    name: UPAJATI.into(),
+    kind: MeterKind::Vrtta,
+    padas: vec![MeterPada {
+      pattern: ".GLGGLLGLGG".into(),
+      // इन्द्रवज्रा starts with त, उपेन्द्रवज्रा with ज.
+      ganas: ["त/ज", "त", "ज", "ग", "ग"].map(String::from).to_vec(),
+      yati: vec![],
+    }],
+    matras: vec![],
+    syllables: vec![11; 4],
+  });
   vrttas.sort_by_key(|m| m.syllables.first().copied().unwrap_or(0));
   out.extend(vrttas);
   out.extend(c.jatis().iter().map(|j| MeterInfo {
@@ -366,5 +407,111 @@ mod tests {
     assert_eq!(pada.best.unwrap().name, "अनुष्टुप्");
     assert!(!pada.others.is_empty());
     assert!(meters().len() > 140);
+  }
+
+  /// Ślokas of the Gītā, the Rāmāyaṇa, Raghuvaṃśa 1 and the subhāṣitas.
+  const SLOKAS: &[&str] = &[
+    "धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः।\nमामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय॥",
+    "दृष्ट्वा तु पाण्डवानीकं व्यूढं दुर्योधनस्तदा।\nआचार्यमुपसङ्गम्य राजा वचनमब्रवीत्॥",
+    "पश्यैतां पाण्डुपुत्राणामाचार्य महतीं चमूम्।\nव्यूढां द्रुपदपुत्रेण तव शिष्येण धीमता॥",
+    "अशोच्यानन्वशोचस्त्वं प्रज्ञावादांश्च भाषसे।\nगतासूनगतासूंश्च नानुशोचन्ति पण्डिताः॥",
+    "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन।\nमा कर्मफलहेतुर्भूर्मा ते सङ्गोऽस्त्वकर्मणि॥",
+    "यदा यदा हि धर्मस्य ग्लानिर्भवति भारत।\nअभ्युत्थानमधर्मस्य तदात्मानं सृजाम्यहम्॥",
+    "परित्राणाय साधूनां विनाशाय च दुष्कृताम्।\nधर्मसंस्थापनार्थाय सम्भवामि युगे युगे॥",
+    "सर्वधर्मान्परित्यज्य मामेकं शरणं व्रज।\nअहं त्वा सर्वपापेभ्यो मोक्षयिष्यामि मा शुचः॥",
+    "श्रद्धावाँल्लभते ज्ञानं तत्परः संयतेन्द्रियः।\nज्ञानं लब्ध्वा परां शान्तिमचिरेणाधिगच्छति॥",
+    "क्रोधाद्भवति सम्मोहः सम्मोहात्स्मृतिविभ्रमः।\nस्मृतिभ्रंशाद्बुद्धिनाशो बुद्धिनाशात्प्रणश्यति॥",
+    "वागर्थाविव सम्पृक्तौ वागर्थप्रतिपत्तये।\nजगतः पितरौ वन्दे पार्वतीपरमेश्वरौ॥",
+    "क्व सूर्यप्रभवो वंशः क्व चाल्पविषया मतिः।\nतितीर्षुर्दुस्तरं मोहादुडुपेनास्मि सागरम्॥",
+    "मन्दः कवियशः प्रार्थी गमिष्याम्युपहास्यताम्।\nप्रांशुलभ्ये फले लोभादुद्बाहुरिव वामनः॥",
+    "विद्या ददाति विनयं विनयाद्याति पात्रताम्।\nपात्रत्वाद्धनमाप्नोति धनाद्धर्मं ततः सुखम्॥",
+    "मा निषाद प्रतिष्ठां त्वमगमः शाश्वतीः समाः।\nयत्क्रौञ्चमिथुनादेकमवधीः काममोहितम्॥",
+    "गुरुर्ब्रह्मा गुरुर्विष्णुर्गुरुर्देवो महेश्वरः।\nगुरुः साक्षात्परं ब्रह्म तस्मै श्रीगुरवे नमः॥",
+    "अयं निजः परो वेति गणना लघुचेतसाम्।\nउदारचरितानां तु वसुधैव कुटुम्बकम्॥",
+    "यत्र योगेश्वरः कृष्णो यत्र पार्थो धनुर्धरः।\nतत्र श्रीर्विजयो भूतिर्ध्रुवा नीतिर्मतिर्मम॥",
+    "अनन्तविजयं राजा कुन्तीपुत्रो युधिष्ठिरः।\nनकुलः सहदेवश्च सुघोषमणिपुष्पकौ॥",
+    "ध्यायतो विषयान्पुंसः सङ्गस्तेषूपजायते।\nसङ्गात्सञ्जायते कामः कामात्क्रोधोऽभिजायते॥",
+    "श्रुतिविप्रतिपन्ना ते यदा स्थास्यति निश्चला।\nसमाधावचला बुद्धिस्तदा योगमवाप्स्यसि॥",
+    "अथ व्यवस्थितान्दृष्ट्वा धार्तराष्ट्रान्कपिध्वजः।\nप्रवृत्ते शस्त्रसम्पाते धनुरुद्यम्य पाण्डवः॥",
+    "योगस्थः कुरु कर्माणि सङ्गं त्यक्त्वा धनञ्जय।\nसिद्ध्यसिद्ध्योः समो भूत्वा समत्वं योग उच्यते॥",
+    "यदृच्छया चोपपन्नं स्वर्गद्वारमपावृतम्।\nसुखिनः क्षत्रियाः पार्थ लभन्ते युद्धमीदृशम्॥",
+  ];
+
+  #[test]
+  fn reads_real_slokas() {
+    for v in SLOKAS {
+      let best = identify(v).unwrap().best.unwrap();
+      assert_eq!(best.name, ANUSHTUBH, "{v}");
+      assert!(best.fit == Fit::Full, "{v}");
+    }
+    let note = |v: &str| identify(v).unwrap().best.unwrap().note;
+    // विद्या ददाति विनयं (na), स्मृतिभ्रंशाद्बुद्धिनाशः (ra).
+    let find = |s: &str| SLOKAS.iter().find(|v| v.starts_with(s)).unwrap();
+    assert_eq!(note(find("विद्या")).as_deref(), Some("na-vipulā"));
+    assert_eq!(note(find("क्रोधाद्")).as_deref(), Some("ra-vipulā"));
+    assert_eq!(note(SLOKAS[0]), None);
+  }
+
+  /// A half-verse with these weights (ता = G, त = L).
+  fn half(pattern: &str) -> Vec<Vec<Akshara>> {
+    let text: String = pattern
+      .chars()
+      .map(|c| if c == 'G' { "tA" } else { "ta" })
+      .collect();
+    CHANDAS.classify(&text).aksharas().to_vec()
+  }
+
+  #[test]
+  fn checks_anushtubh_cadences() {
+    let note = |odd: &str| {
+      let m = anushtubh(&half(&format!("GGGG{odd}GGGGGLGLG")));
+      m.map(|m| m.note.unwrap_or_default())
+    };
+    assert_eq!(note("LGG").as_deref(), Some(""));
+    assert_eq!(note("LLL").as_deref(), Some("na-vipulā"));
+    assert_eq!(note("GLL").as_deref(), Some("bha-vipulā"));
+    assert_eq!(note("GGG").as_deref(), Some("ma-vipulā"));
+    assert_eq!(note("GLG").as_deref(), Some("ra-vipulā"));
+    for bad in ["LGL", "LLG", "GGL"] {
+      assert!(note(bad).is_none(), "{bad}");
+    }
+    // Even pāda: only L G L.
+    assert!(anushtubh(&half("GGGGLGGGGGGGLGGG")).is_none());
+    // The 2nd and 3rd are not both laghu, in either pāda.
+    assert!(anushtubh(&half("GLLGLGGGGGGGLGLG")).is_none());
+    assert!(anushtubh(&half("GGGGLGGGGLLGLGLG")).is_none());
+    // L G L in an odd pāda: प्रमाणिका, not a śloka.
+    let v = "नमामि भक्तवत्सलं कृपालुशीलकोमलम्।\nभजामि ते पदाम्बुजम् अकामिनां स्वधामदम्॥";
+    let v = identify(v).unwrap();
+    assert!(v.others.iter().all(|m| m.name != ANUSHTUBH));
+    assert_eq!(v.best.unwrap().name, "प्रमाणिका");
+  }
+
+  #[test]
+  fn identifies_upajati_and_arya() {
+    let gita_11_15 = "पश्यामि देवांस्तव देव देहे\nसर्वांस्तथा भूतविशेषसङ्घान्।\n\
+      ब्रह्माणमीशं कमलासनस्थम्\nऋषींश्च सर्वानुरगांश्च दिव्यान्॥";
+    let best = identify(gita_11_15).unwrap().best.unwrap();
+    assert_eq!(best.name, UPAJATI);
+    assert!(best.kind == MeterKind::Vrtta && best.fit == Fit::Full);
+    let info = meters().into_iter().find(|m| m.name == UPAJATI).unwrap();
+    assert_eq!(info.syllables, vec![11; 4]);
+    assert_eq!(info.padas[0].pattern, ".GLGGLLGLGG");
+
+    // Abhijñānaśākuntala 1.2.
+    let arya = "आ परितोषाद्विदुषां न साधु मन्ये प्रयोगविज्ञानम्।\n\
+      बलवदपि शिक्षितानामात्मन्यप्रत्ययं चेतः॥";
+    let best = identify(arya).unwrap().best.unwrap();
+    assert_eq!(best.name, "आर्या");
+    assert!(best.kind == MeterKind::Jati && best.fit == Fit::Full);
+  }
+
+  /// A final consonant closes the last syllable, unless the next line's vowel takes it.
+  #[test]
+  fn weighs_final_consonants() {
+    let first = |t: &str| identify(t).unwrap().lines[0].pattern.clone();
+    assert_eq!(first("अनीकम्"), "LGG");
+    assert_eq!(first("अनीकम्\nएव"), "LGL");
+    assert_eq!(first("अनीकम्\nतत्"), "LGG");
   }
 }

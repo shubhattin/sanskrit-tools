@@ -4,19 +4,84 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type Akshara = {
-    varnas: Array<Varna>;
+export type AiCheda = {
+    /**
+     * Prose word order (अन्वयः) in Devanagari.
+     */
+    anvaya: string;
+    /**
+     * One per chunk of the text, in order.
+     */
+    chunks: Array<AiChunk>;
+    /**
+     * Optional brief grammatical/interpretive note.
+     */
+    note?: string | null;
+    /**
+     * Clear, faithful English translation.
+     */
+    translation: string;
 };
 
-export type AnalysesRequest = {
+export type AiChunk = {
     /**
-     * The whole text (context).
+     * Original written chunk (Devanagari).
      */
-    text: string;
+    chunk: string;
     /**
-     * The words of the chosen reading, in order (Devanagari, as `Part.text`).
+     * Corrected Devanagari words when none of the candidate readings is right; null otherwise.
      */
-    words: Array<string>;
+    override_words?: Array<string> | null;
+    /**
+     * Chosen 0-based index into `ChunkSplit.readings`; null when using `override_words`.
+     */
+    reading_index?: number | null;
+    /**
+     * Contextual analysis & gloss for each word of the chosen reading (or `override_words`).
+     */
+    words: Array<AiWord>;
+};
+
+export type AiPick = {
+    /**
+     * Chosen option label (meter name or joined phrase).
+     */
+    choice: string;
+    /**
+     * 0-based index into the candidates list.
+     */
+    index: number;
+    /**
+     * Concise 1-sentence grammatical or metrical reason.
+     */
+    reason: string;
+};
+
+export type AiWord = {
+    /**
+     * Exact `PadaInfo.key` from candidate analyses if one matches; null otherwise.
+     */
+    analysis_key?: string | null;
+    /**
+     * Brief contextual English gloss (2–6 words).
+     */
+    gloss: string;
+    /**
+     * Concise grammatical tag (e.g. "m. loc. sg.", "pres. 3pl.", "ind.").
+     */
+    grammar: string;
+    /**
+     * Base stem or dhātu in Devanagari (always filled).
+     */
+    lemma: string;
+    /**
+     * Word as it appears in this chunk's reading (Devanagari).
+     */
+    word: string;
+};
+
+export type Akshara = {
+    varnas: Array<Varna>;
 };
 
 export type BrowseItem = {
@@ -32,11 +97,6 @@ export type BrowseResponse = {
     center: number;
     dictionary: Dictionary;
     items: Array<BrowseItem>;
-};
-
-export type ChunkPick = {
-    chunk: string;
-    pick?: null | JevPick;
 };
 
 export type ChunkSplit = {
@@ -196,25 +256,9 @@ export type FormAnalysis = {
      */
     root?: string | null;
     /**
-     * `heritage_decl` | `heritage_kridanta` | `heritage_conj` | `jnu_tinanta`
+     * `heritage_decl` | `heritage_kridanta` | `heritage_conj`
      */
     source: string;
-};
-
-/**
- * Jev's answer to one question: the chosen option (index into the options given) and how sure.
- */
-export type JevPick = {
-    choice: number;
-    confidence?: number | null;
-    /**
-     * The options as they were put to Jev.
-     */
-    options: Array<string>;
-    /**
-     * Probability per option (same order).
-     */
-    probabilities: Array<number>;
 };
 
 export type JoinRequest = {
@@ -271,7 +315,7 @@ export type LakaraTable = {
     lakara: LakaraId;
 };
 
-export type Lang = 'sa' | 'en' | 'hi';
+export type Lang = 'sa' | 'en' | 'hi' | 'kn';
 
 export type LingaId = 'pum' | 'stri' | 'napumsaka';
 
@@ -299,7 +343,8 @@ export type MeterMatch = {
     kind: MeterKind;
     name: string;
     /**
-     * e.g. "vipulā" for a śloka whose odd pāda leaves the common (pathyā) pattern.
+     * For a śloka whose odd pāda leaves the common (pathyā) pattern: which vipulā it is
+     * (`na-vipulā`, `bha-vipulā`, `ma-vipulā`, `ra-vipulā`; several joined with `, `).
      */
     note?: string | null;
 };
@@ -336,7 +381,7 @@ export type PadaInfo = {
     dhatu?: string | null;
     /**
      * One-line summary (`उद्भवन (उद्भू + ल्युट्) napumsaka prathama eka`): a stable key for the
-     * analysis (Jev's option label) and the agent's view of it.
+     * analysis (what the AI reading picks by) and the agent's view of it.
      */
     key: string;
     kind: PadaKind;
@@ -413,7 +458,7 @@ export type Reading = {
      */
     cheda: boolean;
     /**
-     * `तथा✓ + एव✓` (✓ = known): how the reading is shown to Jev, and its option label.
+     * `तथा✓ + एव✓` (✓ = known): the reading in one line.
      */
     label: string;
     parts: Array<Part>;
@@ -706,11 +751,6 @@ export type WordAnalysis = {
      * The word, as a part (known / dictionary / analyses).
      */
     word: Part;
-};
-
-export type WordPick = {
-    pick?: null | JevPick;
-    word: string;
 };
 
 /**
@@ -1142,6 +1182,129 @@ export type SutrasGetResponses = {
 
 export type SutrasGetResponse = SutrasGetResponses[keyof SutrasGetResponses];
 
+export type VidyutAiChedaData = {
+    body: TextRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/ai/cheda';
+};
+
+export type VidyutAiChedaErrors = {
+    /**
+     * Bad text
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Rate limit exceeded
+     */
+    429: ErrorBody;
+    /**
+     * The AI (or the auth service) failed
+     */
+    502: ErrorBody;
+    /**
+     * AI not configured
+     */
+    503: ErrorBody;
+};
+
+export type VidyutAiChedaError = VidyutAiChedaErrors[keyof VidyutAiChedaErrors];
+
+export type VidyutAiChedaResponses = {
+    /**
+     * The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation
+     */
+    200: AiCheda;
+};
+
+export type VidyutAiChedaResponse = VidyutAiChedaResponses[keyof VidyutAiChedaResponses];
+
+export type VidyutAiJoinData = {
+    body: JoinRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/ai/join';
+};
+
+export type VidyutAiJoinErrors = {
+    /**
+     * Bad words
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Rate limit exceeded
+     */
+    429: ErrorBody;
+    /**
+     * The AI (or the auth service) failed
+     */
+    502: ErrorBody;
+    /**
+     * AI not configured
+     */
+    503: ErrorBody;
+};
+
+export type VidyutAiJoinError = VidyutAiJoinErrors[keyof VidyutAiJoinErrors];
+
+export type VidyutAiJoinResponses = {
+    /**
+     * The usual written form among the variants of `/sandhi/join`; null with < 2
+     */
+    200: null | AiPick;
+};
+
+export type VidyutAiJoinResponse = VidyutAiJoinResponses[keyof VidyutAiJoinResponses];
+
+export type VidyutAiMeterData = {
+    body: TextRequest;
+    path?: never;
+    query?: never;
+    url: '/api/vidyut/ai/meter';
+};
+
+export type VidyutAiMeterErrors = {
+    /**
+     * Bad verse
+     */
+    400: ErrorBody;
+    /**
+     * Not signed in
+     */
+    401: ErrorBody;
+    /**
+     * Rate limit exceeded
+     */
+    429: ErrorBody;
+    /**
+     * The AI (or the auth service) failed
+     */
+    502: ErrorBody;
+    /**
+     * AI not configured
+     */
+    503: ErrorBody;
+};
+
+export type VidyutAiMeterError = VidyutAiMeterErrors[keyof VidyutAiMeterErrors];
+
+export type VidyutAiMeterResponses = {
+    /**
+     * The meter meant, among `best` + `others` of `/chandas` (`index` counts each name once); null with < 2
+     */
+    200: null | AiPick;
+};
+
+export type VidyutAiMeterResponse = VidyutAiMeterResponses[keyof VidyutAiMeterResponses];
+
 export type VidyutChandasData = {
     body: TextRequest;
     path?: never;
@@ -1285,138 +1448,6 @@ export type VidyutDhatuResponses = {
 };
 
 export type VidyutDhatuResponse = VidyutDhatuResponses[keyof VidyutDhatuResponses];
-
-export type VidyutJevAnalysesData = {
-    body: AnalysesRequest;
-    path?: never;
-    query?: never;
-    url: '/api/vidyut/jev/analyses';
-};
-
-export type VidyutJevAnalysesErrors = {
-    /**
-     * Bad text
-     */
-    400: ErrorBody;
-    /**
-     * Jev failed
-     */
-    502: ErrorBody;
-    /**
-     * Jev not configured
-     */
-    503: ErrorBody;
-};
-
-export type VidyutJevAnalysesError = VidyutJevAnalysesErrors[keyof VidyutJevAnalysesErrors];
-
-export type VidyutJevAnalysesResponses = {
-    /**
-     * Jev's pick of each word's analysis in the context of the sentence (up to 24 ambiguous words)
-     */
-    200: Array<WordPick>;
-};
-
-export type VidyutJevAnalysesResponse = VidyutJevAnalysesResponses[keyof VidyutJevAnalysesResponses];
-
-export type VidyutJevJoinData = {
-    body: JoinRequest;
-    path?: never;
-    query?: never;
-    url: '/api/vidyut/jev/join';
-};
-
-export type VidyutJevJoinErrors = {
-    /**
-     * Bad words
-     */
-    400: ErrorBody;
-    /**
-     * Jev failed
-     */
-    502: ErrorBody;
-    /**
-     * Jev not configured
-     */
-    503: ErrorBody;
-};
-
-export type VidyutJevJoinError = VidyutJevJoinErrors[keyof VidyutJevJoinErrors];
-
-export type VidyutJevJoinResponses = {
-    /**
-     * Jev's pick among the joined variants; null with < 2
-     */
-    200: null | JevPick;
-};
-
-export type VidyutJevJoinResponse = VidyutJevJoinResponses[keyof VidyutJevJoinResponses];
-
-export type VidyutJevMeterData = {
-    body: TextRequest;
-    path?: never;
-    query?: never;
-    url: '/api/vidyut/jev/meter';
-};
-
-export type VidyutJevMeterErrors = {
-    /**
-     * Bad verse
-     */
-    400: ErrorBody;
-    /**
-     * Jev failed
-     */
-    502: ErrorBody;
-    /**
-     * Jev not configured
-     */
-    503: ErrorBody;
-};
-
-export type VidyutJevMeterError = VidyutJevMeterErrors[keyof VidyutJevMeterErrors];
-
-export type VidyutJevMeterResponses = {
-    /**
-     * Jev's pick among the matching meters (options = meter names); null with < 2
-     */
-    200: null | JevPick;
-};
-
-export type VidyutJevMeterResponse = VidyutJevMeterResponses[keyof VidyutJevMeterResponses];
-
-export type VidyutJevSplitData = {
-    body: TextRequest;
-    path?: never;
-    query?: never;
-    url: '/api/vidyut/jev/split';
-};
-
-export type VidyutJevSplitErrors = {
-    /**
-     * Bad text
-     */
-    400: ErrorBody;
-    /**
-     * Jev failed
-     */
-    502: ErrorBody;
-    /**
-     * Jev not configured
-     */
-    503: ErrorBody;
-};
-
-export type VidyutJevSplitError = VidyutJevSplitErrors[keyof VidyutJevSplitErrors];
-
-export type VidyutJevSplitResponses = {
-    /**
-     * Jev's pick among each chunk's best readings
-     */
-    200: Array<ChunkPick>;
-};
-
-export type VidyutJevSplitResponse = VidyutJevSplitResponses[keyof VidyutJevSplitResponses];
 
 export type VidyutKrdantaData = {
     body: KrdantaRequest;

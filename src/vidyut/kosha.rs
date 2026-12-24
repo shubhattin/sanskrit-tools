@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use vidyut_cheda::{Chedaka, Model};
 use vidyut_kosha::Kosha;
 use vidyut_kosha::entries::{PadaEntry, PratipadikaEntry};
-use vidyut_prakriya::args::{BaseKrt, Krdanta, Krt, Linga};
+use vidyut_prakriya::args::{BaseKrt, Krdanta, Krt, Linga, Pratipadika};
 
 const PADAS: &[u8] = include_bytes!("data/kosha/padas.fst.zst");
 const REGISTRY: &[u8] = include_bytes!("data/kosha/registry.msgpack.zst");
@@ -41,7 +41,7 @@ static CHEDAKA: LazyLock<Chedaka> = LazyLock::new(|| {
     (padas.join().unwrap(), registry, model.join().unwrap())
   });
   let kosha = Kosha::from_bytes(padas, &registry).expect("embedded kosha loads");
-  Chedaka::from_parts(super::sandhi::splitter().clone(), kosha, model)
+  Chedaka::from_parts(super::sandhi::cheda_splitter().clone(), kosha, model)
 });
 
 /// Loads the data now (blocking; call from `spawn_blocking` in async code).
@@ -77,7 +77,7 @@ pub struct PadaInfo {
   pub lakara: Option<LakaraId>,
   pub prayoga: Option<PrayogaId>,
   /// One-line summary (`उद्भवन (उद्भू + ल्युट्) napumsaka prathama eka`): a stable key for the
-  /// analysis (Jev's option label) and the agent's view of it.
+  /// analysis (what the AI reading picks by) and the agent's view of it.
   pub key: String,
   /// The word to derive (`/derive`) or open in the generators; none for plain indeclinables and
   /// roots outside the Dhātupāṭha.
@@ -273,6 +273,29 @@ pub fn contains(slp1: &str) -> bool {
   kosha_keys(slp1).iter().any(|key| k.contains_key(key))
 }
 
+/// The present participle (śatṛ) whose stem this is (SLP1, -at), as a prātipadika to decline:
+/// गच्छत् → गम् + शतृ. Found by its genitive (गच्छतः); a plain root is preferred to a derived one.
+pub(crate) fn satr_stem(slp1: &str) -> Option<Pratipadika> {
+  if !slp1.ends_with("at") {
+    return None;
+  }
+  kosha()
+    .get_all(&format!("{slp1}as"))
+    .iter()
+    .filter_map(|e| match e {
+      PadaEntry::Subanta(s) => match s.pratipadika_entry() {
+        PratipadikaEntry::Krdanta(k) if k.krt() == Krt::Base(BaseKrt::Satf) => {
+          Some(Krdanta::from(k))
+        }
+        _ => None,
+      },
+      _ => None,
+    })
+    .filter(|k| krdanta_stem(k).as_deref() == Some(slp1))
+    .min_by_key(|k| (k.dhatu().sanadi().len(), k.dhatu().prefixes().len()))
+    .map(Pratipadika::from)
+}
+
 const MAX_ANALYSES: usize = 6;
 
 /// Analyses of a form (SLP1 letters), most useful first (vocatives last), without duplicates.
@@ -384,5 +407,21 @@ mod tests {
         .iter()
         .all(|w| w.pada.as_ref().is_some_and(|p| p.kind == PadaKind::Avyaya))
     );
+    // Causative futures present in the kosha stay whole in cheda, while O + V (वागर्थाविव)
+    // still splits.
+    for whole in ["gamayizyati", "darSayizyati", "BAvayizyati", "kArayizyati"] {
+      let seg: Vec<String> = segment(whole)
+        .unwrap()
+        .into_iter()
+        .map(|w| w.text)
+        .collect();
+      assert_eq!(seg, vec![whole], "cheda split causative {whole}");
+    }
+    let vag: Vec<String> = segment("vAgarTAviva")
+      .unwrap()
+      .into_iter()
+      .map(|w| w.text)
+      .collect();
+    assert_eq!(vag, vec!["vAk", "arTO", "iva"]);
   }
 }

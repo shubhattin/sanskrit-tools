@@ -643,6 +643,260 @@
         }
       }
     },
+    "/api/vidyut/ai/cheda": {
+      "post": {
+        "tags": [
+          "vidyut"
+        ],
+        "operationId": "vidyut.aiCheda",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiCheda"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The AI (or the auth service) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AI not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vidyut/ai/join": {
+      "post": {
+        "tags": [
+          "vidyut"
+        ],
+        "operationId": "vidyut.aiJoin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The usual written form among the variants of `/sandhi/join`; null with < 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AiPick"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad words",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The AI (or the auth service) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AI not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vidyut/ai/meter": {
+      "post": {
+        "tags": [
+          "vidyut"
+        ],
+        "operationId": "vidyut.aiMeter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The meter meant, among `best` + `others` of `/chandas` (`index` counts each name once); null with < 2",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AiPick"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad verse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The AI (or the auth service) failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AI not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/vidyut/chandas": {
       "post": {
         "tags": [
@@ -853,266 +1107,6 @@
           },
           "404": {
             "description": "Unknown code",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/vidyut/jev/analyses": {
-      "post": {
-        "tags": [
-          "vidyut"
-        ],
-        "operationId": "vidyut.jevAnalyses",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AnalysesRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Jev's pick of each word's analysis in the context of the sentence (up to 24 ambiguous words)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/WordPick"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad text",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Jev failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Jev not configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/vidyut/jev/join": {
-      "post": {
-        "tags": [
-          "vidyut"
-        ],
-        "operationId": "vidyut.jevJoin",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JoinRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Jev's pick among the joined variants; null with < 2",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/components/schemas/JevPick"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad words",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Jev failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Jev not configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/vidyut/jev/meter": {
-      "post": {
-        "tags": [
-          "vidyut"
-        ],
-        "operationId": "vidyut.jevMeter",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TextRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Jev's pick among the matching meters (options = meter names); null with < 2",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "$ref": "#/components/schemas/JevPick"
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad verse",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Jev failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Jev not configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/vidyut/jev/split": {
-      "post": {
-        "tags": [
-          "vidyut"
-        ],
-        "operationId": "vidyut.jevSplit",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TextRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Jev's pick among each chunk's best readings",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ChunkPick"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad text",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Jev failed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Jev not configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -1622,6 +1616,133 @@
   },
   "components": {
     "schemas": {
+      "AiCheda": {
+        "type": "object",
+        "required": [
+          "chunks",
+          "anvaya",
+          "translation"
+        ],
+        "properties": {
+          "anvaya": {
+            "type": "string",
+            "description": "Prose word order (अन्वयः) in Devanagari."
+          },
+          "chunks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiChunk"
+            },
+            "description": "One per chunk of the text, in order."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional brief grammatical/interpretive note."
+          },
+          "translation": {
+            "type": "string",
+            "description": "Clear, faithful English translation."
+          }
+        }
+      },
+      "AiChunk": {
+        "type": "object",
+        "required": [
+          "chunk",
+          "words"
+        ],
+        "properties": {
+          "chunk": {
+            "type": "string",
+            "description": "Original written chunk (Devanagari)."
+          },
+          "override_words": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Corrected Devanagari words when none of the candidate readings is right; null otherwise."
+          },
+          "reading_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Chosen 0-based index into `ChunkSplit.readings`; null when using `override_words`.",
+            "minimum": 0
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiWord"
+            },
+            "description": "Contextual analysis & gloss for each word of the chosen reading (or `override_words`)."
+          }
+        }
+      },
+      "AiPick": {
+        "type": "object",
+        "required": [
+          "choice",
+          "index",
+          "reason"
+        ],
+        "properties": {
+          "choice": {
+            "type": "string",
+            "description": "Chosen option label (meter name or joined phrase)."
+          },
+          "index": {
+            "type": "integer",
+            "description": "0-based index into the candidates list.",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "description": "Concise 1-sentence grammatical or metrical reason."
+          }
+        }
+      },
+      "AiWord": {
+        "type": "object",
+        "required": [
+          "word",
+          "lemma",
+          "grammar",
+          "gloss"
+        ],
+        "properties": {
+          "analysis_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact `PadaInfo.key` from candidate analyses if one matches; null otherwise."
+          },
+          "gloss": {
+            "type": "string",
+            "description": "Brief contextual English gloss (2–6 words)."
+          },
+          "grammar": {
+            "type": "string",
+            "description": "Concise grammatical tag (e.g. \"m. loc. sg.\", \"pres. 3pl.\", \"ind.\")."
+          },
+          "lemma": {
+            "type": "string",
+            "description": "Base stem or dhātu in Devanagari (always filled)."
+          },
+          "word": {
+            "type": "string",
+            "description": "Word as it appears in this chunk's reading (Devanagari)."
+          }
+        }
+      },
       "Akshara": {
         "type": "object",
         "required": [
@@ -1633,26 +1754,6 @@
             "items": {
               "$ref": "#/components/schemas/Varna"
             }
-          }
-        }
-      },
-      "AnalysesRequest": {
-        "type": "object",
-        "required": [
-          "text",
-          "words"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "description": "The whole text (context)."
-          },
-          "words": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The words of the chosen reading, in order (Devanagari, as `Part.text`)."
           }
         }
       },
@@ -1698,28 +1799,6 @@
             "items": {
               "$ref": "#/components/schemas/BrowseItem"
             }
-          }
-        }
-      },
-      "ChunkPick": {
-        "type": "object",
-        "required": [
-          "chunk"
-        ],
-        "properties": {
-          "chunk": {
-            "type": "string"
-          },
-          "pick": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/JevPick",
-                "description": "Jev's choice among the chunk's `readings` (options = their labels); none with < 2 readings."
-              }
-            ]
           }
         }
       },
@@ -2206,44 +2285,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`heritage_decl` | `heritage_kridanta` | `heritage_conj` | `jnu_tinanta`"
-          }
-        }
-      },
-      "JevPick": {
-        "type": "object",
-        "description": "Jev's answer to one question: the chosen option (index into the options given) and how sure.",
-        "required": [
-          "options",
-          "choice",
-          "probabilities"
-        ],
-        "properties": {
-          "choice": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "confidence": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double"
-          },
-          "options": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The options as they were put to Jev."
-          },
-          "probabilities": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "description": "Probability per option (same order)."
+            "description": "`heritage_decl` | `heritage_kridanta` | `heritage_conj`"
           }
         }
       },
@@ -2404,7 +2446,8 @@
         "enum": [
           "sa",
           "en",
-          "hi"
+          "hi",
+          "kn"
         ]
       },
       "LingaId": {
@@ -2486,7 +2529,7 @@
               "string",
               "null"
             ],
-            "description": "e.g. \"vipulā\" for a śloka whose odd pāda leaves the common (pathyā) pattern."
+            "description": "For a śloka whose odd pāda leaves the common (pathyā) pattern: which vipulā it is\n(`na-vipulā`, `bha-vipulā`, `ma-vipulā`, `ra-vipulā`; several joined with `, `)."
           }
         }
       },
@@ -2559,7 +2602,7 @@
           },
           "key": {
             "type": "string",
-            "description": "One-line summary (`उद्भवन (उद्भू + ल्युट्) napumsaka prathama eka`): a stable key for the\nanalysis (Jev's option label) and the agent's view of it."
+            "description": "One-line summary (`उद्भवन (उद्भू + ल्युट्) napumsaka prathama eka`): a stable key for the\nanalysis (what the AI reading picks by) and the agent's view of it."
           },
           "kind": {
             "$ref": "#/components/schemas/PadaKind"
@@ -2814,7 +2857,7 @@
           },
           "label": {
             "type": "string",
-            "description": "`तथा✓ + एव✓` (✓ = known): how the reading is shown to Jev, and its option label."
+            "description": "`तथा✓ + एव✓` (✓ = known): the reading in one line."
           },
           "parts": {
             "type": "array",
@@ -3609,28 +3652,6 @@
           "word": {
             "$ref": "#/components/schemas/Part",
             "description": "The word, as a part (known / dictionary / analyses)."
-          }
-        }
-      },
-      "WordPick": {
-        "type": "object",
-        "required": [
-          "word"
-        ],
-        "properties": {
-          "pick": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/JevPick",
-                "description": "Jev's choice among the word's analyses (options = `PadaInfo.key`); none with < 2."
-              }
-            ]
-          },
-          "word": {
-            "type": "string"
           }
         }
       },

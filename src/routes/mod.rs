@@ -23,6 +23,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 
+/// The public routes. The signed-in-only vidyut AI routes are apart
+/// ([`vidyut::ai_openapi_router`]), so [`crate::app::router`] can put its auth layer on them.
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .merge(browse::openapi_router())

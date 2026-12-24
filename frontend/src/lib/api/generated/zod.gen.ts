@@ -2,9 +2,32 @@
 
 import * as z from 'zod';
 
-export const zAnalysesRequest = z.object({
-    text: z.string(),
-    words: z.array(z.string())
+export const zAiPick = z.object({
+    choice: z.string(),
+    index: z.int().gte(0),
+    reason: z.string()
+});
+
+export const zAiWord = z.object({
+    analysis_key: z.string().nullish(),
+    gloss: z.string(),
+    grammar: z.string(),
+    lemma: z.string(),
+    word: z.string()
+});
+
+export const zAiChunk = z.object({
+    chunk: z.string(),
+    override_words: z.array(z.string()).nullish(),
+    reading_index: z.int().gte(0).nullish(),
+    words: z.array(zAiWord)
+});
+
+export const zAiCheda = z.object({
+    anvaya: z.string(),
+    chunks: z.array(zAiChunk),
+    note: z.string().nullish(),
+    translation: z.string()
 });
 
 export const zBrowseItem = z.object({
@@ -72,21 +95,6 @@ export const zFormAnalysis = z.object({
     source: z.string()
 });
 
-/**
- * Jev's answer to one question: the chosen option (index into the options given) and how sure.
- */
-export const zJevPick = z.object({
-    choice: z.int().gte(0),
-    confidence: z.number().nullish(),
-    options: z.array(z.string()),
-    probabilities: z.array(z.number())
-});
-
-export const zChunkPick = z.object({
-    chunk: z.string(),
-    pick: zJevPick.nullish()
-});
-
 export const zJoinRequest = z.object({
     words: z.array(z.string())
 });
@@ -119,7 +127,8 @@ export const zLakaraTable = z.object({
 export const zLang = z.enum([
     'sa',
     'en',
-    'hi'
+    'hi',
+    'kn'
 ]);
 
 export const zDictionary = z.object({
@@ -533,11 +542,6 @@ export const zSubantaRequest = z.object({
     stem: zStemArgs
 });
 
-export const zWordPick = z.object({
-    pick: zJevPick.nullish(),
-    word: z.string()
-});
-
 /**
  * A word (or stem / root / phrase) to derive step by step.
  */
@@ -733,6 +737,27 @@ export const zSutrasGetPath = z.object({
  */
 export const zSutrasGetResponse = zSutraDetail;
 
+export const zVidyutAiChedaBody = zTextRequest;
+
+/**
+ * The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation
+ */
+export const zVidyutAiChedaResponse = zAiCheda;
+
+export const zVidyutAiJoinBody = zJoinRequest;
+
+/**
+ * The usual written form among the variants of `/sandhi/join`; null with < 2
+ */
+export const zVidyutAiJoinResponse = zAiPick.nullable();
+
+export const zVidyutAiMeterBody = zTextRequest;
+
+/**
+ * The meter meant, among `best` + `others` of `/chandas` (`index` counts each name once); null with < 2
+ */
+export const zVidyutAiMeterResponse = zAiPick.nullable();
+
 export const zVidyutChandasBody = zTextRequest;
 
 /**
@@ -774,34 +799,6 @@ export const zVidyutDhatuPath = z.object({
  * One root
  */
 export const zVidyutDhatuResponse = zRootDetail;
-
-export const zVidyutJevAnalysesBody = zAnalysesRequest;
-
-/**
- * Jev's pick of each word's analysis in the context of the sentence (up to 24 ambiguous words)
- */
-export const zVidyutJevAnalysesResponse = z.array(zWordPick);
-
-export const zVidyutJevJoinBody = zJoinRequest;
-
-/**
- * Jev's pick among the joined variants; null with < 2
- */
-export const zVidyutJevJoinResponse = zJevPick.nullable();
-
-export const zVidyutJevMeterBody = zTextRequest;
-
-/**
- * Jev's pick among the matching meters (options = meter names); null with < 2
- */
-export const zVidyutJevMeterResponse = zJevPick.nullable();
-
-export const zVidyutJevSplitBody = zTextRequest;
-
-/**
- * Jev's pick among each chunk's best readings
- */
-export const zVidyutJevSplitResponse = z.array(zChunkPick);
 
 export const zVidyutKrdantaBody = zKrdantaRequest;
 

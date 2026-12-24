@@ -1,4 +1,5 @@
-//! Better Auth-backed caller identity (agent API only; dictionary reads are public).
+//! Better Auth-backed caller identity (agent and vidyut AI endpoints; everything else
+//! is public).
 //!
 //! Same pattern as `tsc-links` (`src/auth.rs` there): forward the browser's
 //! `Cookie` header to `${BETTER_AUTH_URL}/api/auth/get-session` (the tsc-users
@@ -6,9 +7,11 @@
 //! the app is served on a subdomain of the auth cookie domain
 //! (`crossSubdomainCookies`), or on `localhost` in dev.
 //!
-//! [`require_admin`] is a route layer: it rejects unauthenticated (401) and
-//! non-admin (403) callers, blocks cross-site writes, and inserts [`AuthUser`]
-//! into request extensions so handlers just take `auth: AuthUser`.
+//! Two route layers, which both reject signed-out callers (401), block
+//! cross-site writes, and insert [`AuthUser`] into request extensions so
+//! handlers just take `auth: AuthUser`:
+//! - [`require_user`]: anyone signed in (`/api/vidyut/ai/*`).
+//! - [`require_admin`]: only admins, others get 403 (`/api/agent/*`).
 
 use crate::routes::ApiError;
 use crate::state::AppState;
@@ -35,7 +38,7 @@ struct SessionResponse {
   user: SessionUser,
 }
 
-/// Authenticated admin (one allocation per request, cheap `Arc` clone).
+/// Authenticated user (one allocation per request, cheap `Arc` clone).
 #[derive(Clone, Debug)]
 pub struct AuthUserInner {
   /// Better Auth user id.
@@ -43,7 +46,7 @@ pub struct AuthUserInner {
   pub email: Option<String>,
 }
 
-/// Extractor for the authenticated admin, inserted by [`require_admin`].
+/// Extractor for the authenticated user, inserted by [`require_user`] / [`require_admin`].
 #[derive(Clone, Debug)]
 pub struct AuthUser(pub Arc<AuthUserInner>);
 
@@ -62,7 +65,7 @@ where
   type Rejection = Response;
 
   async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-    // Absence means the route is not wrapped in `require_admin` (mis-wired).
+    // Absence means the route is not wrapped in an auth layer (mis-wired).
     parts
       .extensions
       .get::<AuthUser>()
@@ -106,38 +109,37 @@ async fn get_session_from_cookie(
   Ok(body.map(|s| s.user))
 }
 
-/// Route layer: admin-only access via the Better Auth session cookie.
-pub async fn require_admin(
-  State(state): State<AppState>,
-  mut req: Request,
-  next: Next,
-) -> Response {
-  if is_cross_site_write(req.method(), req.headers()) {
-    return ApiError(StatusCode::FORBIDDEN, "cross-site request refused".into()).into_response();
+/// The signed-in user behind a request, or the response that refuses it.
+async fn authenticate(
+  state: &AppState,
+  method: &Method,
+  headers: &HeaderMap,
+) -> Result<SessionUser, ApiError> {
+  if is_cross_site_write(method, headers) {
+    return Err(ApiError(
+      StatusCode::FORBIDDEN,
+      "cross-site request refused".into(),
+    ));
   }
-  let Some(cookie) = req
-    .headers()
+  let not_authenticated = || ApiError(StatusCode::UNAUTHORIZED, "not authenticated".into());
+  let cookie = headers
     .get(header::COOKIE)
     .and_then(|v| v.to_str().ok())
     .filter(|v| !v.is_empty())
-  else {
-    return ApiError(StatusCode::UNAUTHORIZED, "not authenticated".into()).into_response();
-  };
-
-  let user = match get_session_from_cookie(&state, cookie).await {
-    Ok(Some(user)) => user,
-    Ok(None) => {
-      return ApiError(StatusCode::UNAUTHORIZED, "not authenticated".into()).into_response();
-    }
+    .ok_or_else(not_authenticated)?;
+  match get_session_from_cookie(state, cookie).await {
+    Ok(user) => user.ok_or_else(not_authenticated),
     Err(e) => {
       eprintln!("better auth get-session failed: {e}");
-      return ApiError(StatusCode::BAD_GATEWAY, "auth service unavailable".into()).into_response();
+      Err(ApiError(
+        StatusCode::BAD_GATEWAY,
+        "auth service unavailable".into(),
+      ))
     }
-  };
-  if !has_admin_role(user.role.as_deref()) {
-    return ApiError(StatusCode::FORBIDDEN, "admin access required".into()).into_response();
   }
+}
 
+async fn run_as(user: SessionUser, mut req: Request, next: Next) -> Response {
   req
     .extensions_mut()
     .insert(AuthUser(Arc::new(AuthUserInner {
@@ -145,6 +147,23 @@ pub async fn require_admin(
       email: user.email,
     })));
   next.run(req).await
+}
+
+/// Route layer: any signed-in user, by the Better Auth session cookie.
+pub async fn require_user(State(state): State<AppState>, req: Request, next: Next) -> Response {
+  match authenticate(&state, req.method(), req.headers()).await {
+    Ok(user) => run_as(user, req, next).await,
+    Err(e) => e.into_response(),
+  }
+}
+
+/// Route layer: admin-only access via the Better Auth session cookie.
+pub async fn require_admin(State(state): State<AppState>, req: Request, next: Next) -> Response {
+  match authenticate(&state, req.method(), req.headers()).await {
+    Ok(user) if has_admin_role(user.role.as_deref()) => run_as(user, req, next).await,
+    Ok(_) => ApiError(StatusCode::FORBIDDEN, "admin access required".into()).into_response(),
+    Err(e) => e.into_response(),
+  }
 }
 
 #[cfg(test)]
@@ -171,5 +190,17 @@ mod tests {
     assert!(!is_cross_site_write(&Method::GET, &headers));
     headers.insert("sec-fetch-site", "same-site".parse().unwrap());
     assert!(is_cross_site_write(&Method::PATCH, &headers));
+  }
+
+  #[test]
+  fn session_bodies() {
+    // Signed out: JSON `null`. A user without the admin plugin's role is still a user.
+    let parse = |s: &str| serde_json::from_str::<Option<SessionResponse>>(s).unwrap();
+    assert!(parse("null").is_none());
+    let user = parse(r#"{"session":{},"user":{"id":"u1","email":"a@example.com"}}"#)
+      .unwrap()
+      .user;
+    assert_eq!(user.id, "u1");
+    assert!(!has_admin_role(user.role.as_deref()));
   }
 }
