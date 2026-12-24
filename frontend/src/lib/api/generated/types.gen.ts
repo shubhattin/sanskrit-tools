@@ -256,7 +256,7 @@ export type FormAnalysis = {
      */
     root?: string | null;
     /**
-     * `heritage_decl` | `heritage_kridanta` | `heritage_conj`
+     * `ashtadhyayi_shabda` | `heritage_decl` | `heritage_kridanta` | `heritage_conj`
      */
     source: string;
 };
@@ -595,6 +595,12 @@ export type SearchResponse = {
     mode: string;
     query: string;
     slp1: Array<string>;
+    /**
+     * The query's readings by vidyut's kosha (all forms its grammar generates),
+     * likeliest first, at most 24. Empty in English mode, with `forms=0` and for
+     * several words.
+     */
+    vidyut_forms: Array<PadaInfo>;
 };
 
 export type Split = {

@@ -34,13 +34,14 @@ utoipa-axum = "0.2"
 # Ambuda's vidyut (https://github.com/ambuda-org/vidyut) through our fork https://github.com/shubhattin/vidyut
 # (adds Kosha/Model::from_bytes + Chedaka::from_parts, fixes cheda's avyaya scoring). All crates
 # pinned to ONE git rev: vidyut-sandhi/cheda are not on crates.io, and the crates' shared types only
-# line up from one source. Data lives in src/vidyut/data (kosha + cheda: py-0.4.0 release; the tables: this rev).
-vidyut-lipi = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
-vidyut-prakriya = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
-vidyut-chandas = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
-vidyut-sandhi = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
-vidyut-kosha = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
-vidyut-cheda = { git = "https://github.com/shubhattin/vidyut.git", rev = "6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba" }
+# line up from one source. Data lives in src/vidyut/data (the kosha is built at this rev by
+# scripts/vidyut-data.sh, cheda's model is from the py-0.4.0 release, the tables are copies of this rev's).
+vidyut-lipi = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
+vidyut-prakriya = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
+vidyut-chandas = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
+vidyut-sandhi = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
+vidyut-kosha = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
+vidyut-cheda = { git = "https://github.com/shubhattin/vidyut.git", rev = "da6547113f2054cbab44d3c2dec054598925ebfb" }
 # Pure-Rust zstd decoder for the embedded kosha / cheda data.
 ruzstd = "0.9"
 lipilekhika = "1.2.0"

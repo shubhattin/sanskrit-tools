@@ -1,5 +1,7 @@
 # Source data (`dict_data/`)
 
+Which source the app uses for what: `docs/sources.md`.
+
 Everything the importer reads for dictionaries is in `dict_data/v2/`, downloaded by pinned,
 sha256-verified scripts (all three run at the start of `scripts/seed.sh`):
 
@@ -12,12 +14,11 @@ sha256-verified scripts (all three run at the start of `scripts/seed.sh`):
 
 `bun run data:backup` (`scripts/backup-data.sh`) archives the 44 non-Heritage files in `dict_data/v2/` to
 `db/dict_data_v2.tar.gz` (reproducible archive; restore with `tar -xzf db/dict_data_v2.tar.gz -C dict_data`).
-A full `scripts/seed.sh` from scratch also needs the legacy Sanskrit Heritage inflection files in
-`dict_data/Grammar/` (the older StarDict bundle below) until Phase 5 replaces them.
+A full `scripts/seed.sh` from scratch also needs the Sanskrit Heritage inflection files in
+`dict_data/Grammar/`, which are not in that archive.
 
-The rest of `dict_data/` is the older Arsha Drishti bundle of StarDict dictionaries. Only the Sanskrit
-Heritage inflection tables are still read from it (`paradigms.rs`, through `stardict.rs`); it can go once
-those have moved too.
+The rest of `dict_data/` is the older Arsha Drishti bundle of StarDict dictionaries. Only its Sanskrit
+Heritage inflection tables (`dict_data/Grammar/`) are read (`paradigms.rs`, through `stardict.rs`).
 
 ## Formats
 - **Cologne v02** (`cologne.rs`): records `<L>num<pc>page<k1>key<k2>headword[<h>hom][<e>level]` / body / `<LEND>`;
@@ -27,7 +28,9 @@ those have moved too.
   `{{Lbody=N}}` (the body of record N). `k1` is SLP1 in every Sanskrit work, BHSD included.
 - **ashtadhyayi.com** (`ashtadhyayi.rs`): JSON `{"data": [...]}` tables, or `{"11001": "text"}` keyed by compact
   sūtra number. Inside, `##` separates records and `$` fields (`वृद्धिः$S$1$1$` = word, subanta/tiṅanta, case,
-  number, elided case).
+  number, elided case). `shabda/data2.txt`: `forms` holds 24 cells joined by `;` (प्रथमा … सप्तमी, सम्बोधनम् last;
+  एक-, द्वि-, बहुवचनम् in each), alternatives within a cell joined by `-` (`रामाद्-रामात्`), an empty cell where the word
+  has no such form.
 - **Babylon** (`sources.rs`): `#` header, records split by blank lines; first line `headword|alias|…`, then one line
   of HTML. Contiguous records of one headword form one entry; aliases are search keys.
 - **IndoWordNet** (`indowordnet.rs`): 11 tab-separated columns with CSV quoting; the Sanskrit columns carry a second
@@ -78,12 +81,32 @@ tag set and nesting, and that no source markup is left.
 | bloomfield | indic-dict/bloomfield-vedic-sa.babylon | 88,835 | |
 | purana-index | cologne/pui.txt | 11,884 | IAST text, numbered homonyms as senses, footnotes in small type |
 
-Inflection tables: `paradigms` + `paradigm_forms` from Heritage Declension A1–A5 (`heritage_decl`), B
-(`heritage_kridanta`, stem@root), Grammar (`heritage_conj`): 375,970 tables, 6,222,354 form→table rows;
-noun/kṛdanta tables store only forms + one of 5 shared layouts.
+## Imported inflection tables (`paradigms` + `paradigm_forms`)
+| source | files | tables | form→table rows |
+|---|---|---|---|
+| `ashtadhyayi_shabda` | `v2/ashtadhyayi/shabda/data2.txt` | 9,007 (8,287 stems) | 146,301 |
+| `heritage_decl` | Heritage Declension A1–A5 | 292,167 (230,179 stems) | 4,535,685 |
+| `heritage_kridanta` | Heritage Declension B, `stem@root` | 80,866 | 1,223,667 |
+| `heritage_conj` | Heritage Grammar | 2,937 | 463,002 |
+| total | | 384,977 | 6,368,655 |
+
+Noun and kṛdanta tables store only their forms + one of 9 shared layouts (5 Heritage, 4 `ashtadhyayi_shabda`).
+In `ashtadhyayi_shabda` the row order is that of the source, सम्बोधनम् last; Heritage has it second.
+
+`ashtadhyayi_shabda` (`ashtadhyayi::parse_shabdas`):
+- Imported together with the `dhatupatha` work, whose source hash covers its file too: skipped when unchanged, rebuilt with
+  `--force` or a new `IMPORTER_VERSION`. The Heritage tables are rebuilt only when empty or with `--refs` / `--forms`.
+- Genders: 4,791 पुमान्, 2,108 स्त्रीः, 2,106 नपुंसकम् (named as in Heritage) and 2 त्रिषु (अस्मद्, युष्मद्).
+- 42 stem + gender pairs have two or three tables (सर्वनाम or not, नदी or not, …). Only their `label` has
+  the meaning too: `पुमान् · अधस्तात्`, `पुमान् · अधरोष्ठमात्रम्`.
+- Meanings, derivation, notes, SK / LSK numbers and the rules a word depends on go in the table's `note`, stored as a JSON line
+  after the cells in `paradigms.forms` (`paradigms::split_layout`). Every word has a Sanskrit meaning; 342 have Hindi, 430
+  English, 161 a derivation, 150 notes.
+- Vocatives are stored without their हे. The `_` of अतिथीनां_सपर्या is a space.
+- Eleven brackets are missing in the notes and 17 citations give a wrong sūtra number (नेयङुवङ्स्थानावस्त्री as 1.3.4): repaired, the number
+  from the quoted text. References to other declensions by the site's own numbers (`<{SH4.1}>`) are dropped.
 
 ## Not imported
-- `ashtadhyayi/shabda/data2.txt` (declensions): downloaded only.
 - Of the old bundle: everything but Heritage. Its MW, Apte (1890), Vācaspatyam, Kalpadruma, Śabdasāgara, BHSD,
   Purāṇa Index etc. are older conversions of the files above; its Dhātupāṭha and sūtra commentaries (older numbering,
   many lost glyphs) were replaced by ashtadhyayi.com. Heritage `san-eng` (same tables as `san-san`), `mw-heritage` and
@@ -130,5 +153,5 @@ noun/kṛdanta tables store only forms + one of 5 shared layouts.
   (`Hypernymy`), marked "(broader term)". Quotes around examples are irregular and rewritten.
 
 ## Size
-Senses of all works: ~400 MB of HTML before Postgres compression. Inflection tables: paradigm_forms 798 MB,
-paradigms 410 MB (after `vacuum full`).
+Senses of all works: ~400 MB of HTML before Postgres compression. Heritage inflection tables: paradigm_forms 798 MB,
+paradigms 410 MB (after `vacuum full`); `ashtadhyayi_shabda` adds about 2% to the forms.

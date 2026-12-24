@@ -649,4 +649,56 @@ mod tests {
         .any(|a| a.lemma == "उद्भवन")
     );
   }
+
+  /// `e` / `ai` → अय् / आय् never joins two words in cheda (causative futures are not गमे + इष्यति),
+  /// but `au` → आव् does (वागर्थाविव).
+  #[test]
+  fn cheda_keeps_causative_futures_whole() {
+    let none = |_: &str| false;
+    let cheda = |text: &str| {
+      let c = &chunks(text).unwrap()[0];
+      with_cheda(readings(&lattice(c), &none, 5), c, &none, 5)
+        .into_iter()
+        .find(|r| r.cheda)
+        .unwrap()
+        .label
+    };
+    for whole in [
+      "गमयिष्यति",
+      "दर्शयिष्यति",
+      "मोक्षयिष्यति",
+      "मोक्षयिष्यामि",
+      "कारयिष्यति",
+    ] {
+      assert_eq!(cheda(whole), format!("{whole}✓"));
+    }
+    assert_eq!(cheda("वागर्थाविव"), "वाक्✓ + अर्थौ✓ + इव✓");
+    // The splitter for the sandhi page still knows both.
+    assert!(pairs("वागर्थाविव").contains(&"वागर्थौ+इव".to_string()));
+  }
+
+  #[test]
+  fn kosha_has_the_forms_of_our_fork() {
+    for word in [
+      "दधिभ्याम्",
+      "दध्नाम्",
+      "सुमहान्",
+      "सुमहान्तौ",
+      "आशीः",
+      "आशीर्भिः",
+      "राजश्रीः",
+      "राजश्रियौ",
+      "सुधियौ",
+      "स्वयम्भुवौ",
+    ] {
+      let k = word_key(&to_slp1(word).unwrap());
+      assert!(kosha::contains(&k), "{word}");
+      assert!(!kosha::analyses(&k).is_empty(), "{word}");
+    }
+    for bogus in ["दधभ्याम्", "भवतुः", "राजश्र्यौ", "स्वयम्भ्वौ"]
+    {
+      let k = word_key(&to_slp1(bogus).unwrap());
+      assert!(!kosha::contains(&k), "{bogus}");
+    }
+  }
 }

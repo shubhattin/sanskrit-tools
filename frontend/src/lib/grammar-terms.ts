@@ -1550,6 +1550,26 @@ const TERMS: TermDef[] = [
     aliases: ['रूपसिद्धिः']
   },
   {
+    key: 'trishu',
+    sa: 'त्रिषु',
+    iast: 'triṣu',
+    en: 'All three genders (same forms)',
+    hi: 'तीनों लिङ्गों में समान रूप',
+    category: GENDER,
+    note: 'Pronouns such as अस्मद् (I/we) and युष्मद् (you) decline identically in masculine, feminine, and neuter.',
+    aliases: ['त्रिलिङ्गम्']
+  },
+  {
+    key: 'kvip',
+    sa: 'क्विप्',
+    iast: 'kvip',
+    en: 'Zero primary suffix (root-noun)',
+    hi: 'शून्य कृत् प्रत्यय (धातु-प्रातिपदिक)',
+    category: KRT,
+    note: 'Completely elided (6.1.67 वेरपृक्तस्य), turning a verbal root directly into a noun stem (e.g. भू, धी, दिश्).',
+    aliases: ['क्व्प्']
+  },
+  {
     key: 'chandas',
     sa: 'छन्दः',
     iast: 'chandaḥ',

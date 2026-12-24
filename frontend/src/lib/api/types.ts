@@ -31,7 +31,12 @@ export type {
 export type SearchMode = 'sa' | 'en';
 export type MatchKind = 'exact' | 'form' | 'prefix' | 'fuzzy' | 'fulltext';
 
-export type ParadigmSource = 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj';
+/** `ashtadhyayi_shabda`: ashtadhyayi.com's curated declensions; `heritage_*`: Sanskrit Heritage. */
+export type ParadigmSource =
+  | 'ashtadhyayi_shabda'
+  | 'heritage_decl'
+  | 'heritage_kridanta'
+  | 'heritage_conj';
 
 // Backend serializes `data` as an object or null; the schema leaves it
 // `unknown`, so narrow it back for `Object.entries` / `DataList` consumers.
@@ -60,6 +65,23 @@ export type ParadigmSummary = Omit<GenParadigmSummary, 'source'> & {
   source: ParadigmSource;
 };
 
+/** What ashtadhyayi.com says about a declined word. A field is absent when it has nothing. */
+export interface ParadigmNote {
+  /** Meanings, plain text. */
+  artha?: string;
+  artha_hi?: string;
+  artha_en?: string;
+  /** HTML with the tags of `senses`. */
+  vyutpatti?: string;
+  notes?: string;
+  info?: string;
+  /** Siddhāntakaumudī / Laghukaumudī numbers. */
+  sk?: number[];
+  lsk?: number[];
+  /** Sūtras and saṃjñās the forms depend on (`न भूसुधियोः`, `घि`). */
+  rules?: string[];
+}
+
 export type ParadigmTable =
   | {
       group: string | null;
@@ -67,6 +89,8 @@ export type ParadigmTable =
       label: string | null;
       cols: string[];
       rows: { label: string; cells: string[][] }[];
+      /** `ashtadhyayi_shabda` only. */
+      note?: ParadigmNote;
     }
   | {
       group: string | null;
@@ -88,6 +112,7 @@ export type SearchResponse = Omit<GenSearchResponse, 'mode' | 'groups' | 'forms'
 };
 
 export const PARADIGM_SOURCE_LABELS: Record<ParadigmSource, string> = {
+  ashtadhyayi_shabda: 'Aṣṭādhyāyī',
   heritage_decl: 'Declension',
   heritage_kridanta: 'Kṛdanta',
   heritage_conj: 'Conjugation'

@@ -310,6 +310,8 @@ struct SearchOutput {
   searched: Value,
   results: Vec<Value>,
   forms: Vec<Value>,
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  vidyut_forms: Vec<Value>,
   did_you_mean: Value,
 }
 
@@ -394,6 +396,18 @@ async fn search_dictionaries(ctx: ToolCtx, input: SearchInput) -> Result<SearchO
       })
     })
     .collect();
+  let vidyut_forms = resp["vidyut_forms"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .take(8)
+    .map(|f| {
+      json!({
+        "kind": f["kind"], "lemma": f["lemma"], "dhatu": f["dhatu"], "krt": f["krt"],
+        "key": f["key"],
+      })
+    })
+    .collect();
   Ok(SearchOutput {
     query: str_of(&resp["query"]),
     mode: mode.to_string(),
@@ -401,6 +415,7 @@ async fn search_dictionaries(ctx: ToolCtx, input: SearchInput) -> Result<SearchO
     searched: searched.map_or(json!("all"), |d| json!(d)),
     results,
     forms,
+    vidyut_forms,
     did_you_mean: resp["did_you_mean"].clone(),
   })
 }

@@ -1,9 +1,10 @@
 //! vidyut's kosha (every form its grammar generates, with its analysis) and cheda (a statistical
 //! segmenter over it).
 //!
-//! The data (Ambuda's py-0.4.0 release, ~81 MB) is embedded as zstd copies (~23 MB, see
-//! `scripts/vidyut-data.sh`) and decompressed on first use: a few hundred ms and ~250 MB of
-//! memory, paid once per process and only by requests that need it.
+//! The kosha is built from our vidyut fork at the rev pinned in `Cargo.toml` (by
+//! `scripts/vidyut-data.sh`); cheda's `model.msgpack` comes from Ambuda's py-0.4.0 release. Both
+//! are embedded as zstd copies and decompressed on first use: a few hundred ms and ~250 MB of
+//! memory, paid once per process by the first request that needs them (any Sanskrit search does).
 
 use super::prakriya::{
   LakaraId, LingaId, PrayogaId, PurushaId, StemArgs, VacanaId, VibhaktiId, WordSpec, dhatu_args,
@@ -253,7 +254,7 @@ fn unlikely(i: &PadaInfo) -> bool {
   let long_neuter = i.linga == Some(LingaId::Napumsaka)
     && i.krt.is_none()
     && ['ा', 'ी', 'ू'].iter().any(|c| i.lemma.ends_with(*c));
-  i.rare || long_neuter || i.krt.as_deref() == Some("क्विप्")
+  i.rare || long_neuter || matches!(i.krt.as_deref(), Some("क्विप्" | "क्व्प्"))
 }
 
 /// SLP1 key as the kosha stores it: a final visarga is written `s` (or `r`), as before a pause
@@ -323,6 +324,64 @@ pub fn analyses(slp1: &str) -> Vec<PadaInfo> {
   out
 }
 
+/// Most spellings [`spellings`] tries for one word; a word with more is not guessed.
+const MAX_SPELLINGS: usize = 4096;
+
+/// The kosha's forms that a word typed without diacritics can stand for (`adrakSam` →
+/// `adrAkzam`), fewest changes first: a short vowel may be long, a dental retroflex, ś ṣ, `ri` ṛ;
+/// a nasal takes the class of the stop after it.
+pub fn spellings(slp1: &str) -> Vec<String> {
+  let cs: Vec<char> = slp1.chars().collect();
+  let mut words: Vec<(u32, String)> = vec![(0, String::new())];
+  let mut i = 0;
+  while i < cs.len() {
+    let next = cs.get(i + 1);
+    let mut used = 1;
+    let options: &[&str] = match cs[i] {
+      'a' => &["a", "A"],
+      'i' => &["i", "I"],
+      'u' => &["u", "U"],
+      'S' => &["S", "z"],
+      't' => &["t", "w"],
+      'T' => &["T", "W"],
+      'd' => &["d", "q"],
+      'D' => &["D", "Q"],
+      'r' if next == Some(&'i') => {
+        used = 2;
+        &["ri", "rI", "f"]
+      }
+      'n' => match next {
+        Some('k' | 'K' | 'g' | 'G') => &["N"],
+        Some('c' | 'C' | 'j' | 'J') => &["Y"],
+        Some('w' | 'W' | 'q' | 'Q') => &["R"],
+        None => &["n"],
+        _ => &["n", "R"],
+      },
+      _ => &[],
+    };
+    if words.len() * options.len() > MAX_SPELLINGS {
+      return vec![];
+    }
+    if options.is_empty() {
+      words.iter_mut().for_each(|(_, w)| w.push(cs[i]));
+    } else {
+      words = words
+        .iter()
+        .flat_map(|(n, w)| {
+          options
+            .iter()
+            .enumerate()
+            .map(move |(k, o)| (n + u32::from(k > 0), format!("{w}{o}")))
+        })
+        .collect();
+    }
+    i += used;
+  }
+  words.retain(|(_, w)| contains(w));
+  words.sort_by_key(|(n, _)| *n);
+  words.into_iter().map(|(_, w)| w).collect()
+}
+
 /// A word of cheda's segmentation (SLP1) and the analysis it chose.
 pub struct ChedaWord {
   pub text: String,
@@ -349,6 +408,28 @@ pub fn segment(chunk: &str) -> Option<Vec<ChedaWord>> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn spelling_guesses() {
+    for (typed, form) in [
+      ("adrakSam", "adrAkzam"),
+      ("eDancakre", "eDAYcakre"),
+      ("daDiByam", "daDiByAm"),
+      ("kriSnasya", "kfzRasya"),
+      ("tizTanti", "tizWanti"),
+      ("gacCati", "gacCati"),
+    ] {
+      let got = spellings(typed);
+      assert!(got.iter().any(|w| w == form), "{typed}: {got:?}");
+    }
+    // Fewest changes first.
+    assert_eq!(spellings("gacCati")[0], "gacCati");
+    // Too ambiguous to guess: bounded.
+    let t = std::time::Instant::now();
+    assert!(spellings(&"ta".repeat(100)).is_empty());
+    let long = spellings("yuDiSTirasyati");
+    eprintln!("{long:?} in {:?}", t.elapsed());
+  }
 
   #[test]
   fn kosha_and_cheda() {

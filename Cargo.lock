@@ -4071,7 +4071,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vidyut-akshara"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "rustc-hash",
 ]
@@ -4079,7 +4079,7 @@ dependencies = [
 [[package]]
 name = "vidyut-chandas"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "console_error_panic_hook",
  "serde",
@@ -4092,7 +4092,7 @@ dependencies = [
 [[package]]
 name = "vidyut-cheda"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "clap",
  "compact_str 0.8.2",
@@ -4111,7 +4111,7 @@ dependencies = [
 [[package]]
 name = "vidyut-kosha"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "clap",
  "env_logger",
@@ -4127,7 +4127,7 @@ dependencies = [
 [[package]]
 name = "vidyut-lipi"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "clap",
  "console_error_panic_hook",
@@ -4140,7 +4140,7 @@ dependencies = [
 [[package]]
 name = "vidyut-prakriya"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
@@ -4157,7 +4157,7 @@ dependencies = [
 [[package]]
 name = "vidyut-sandhi"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=da6547113f2054cbab44d3c2dec054598925ebfb#da6547113f2054cbab44d3c2dec054598925ebfb"
 dependencies = [
  "clap",
  "compact_str 0.7.1",

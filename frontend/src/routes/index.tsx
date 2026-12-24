@@ -10,18 +10,11 @@ import {
   SearchXIcon,
   SparklesIcon,
   SproutIcon,
-  TableIcon,
   type LucideIcon
 } from 'lucide-react';
 import { searchString } from '@/lib/search-params';
 import { dictionariesQuery, searchQuery } from '@/lib/api/client';
-import type {
-  Dictionary,
-  DictionaryHits,
-  FormAnalysis,
-  SearchMode,
-  SearchResponse
-} from '@/lib/api/types';
+import type { Dictionary, DictionaryHits, SearchMode, SearchResponse } from '@/lib/api/types';
 import {
   isEveryPrimary,
   resolveSelectedSlugs,
@@ -32,10 +25,9 @@ import {
 } from '@/lib/search-prefs';
 import { SearchBar } from '@/components/dict/search-bar';
 import { DictionaryGroupCard } from '@/components/dict/entry';
-import { FormParadigmDialog, ParadigmSourceBadge } from '@/components/dict/paradigm';
 import { selectionLabel } from '@/components/dict/filter';
 import { KIND_ACCENT } from '@/components/dict/kind';
-import { GrammarTerm, TermInfoIcon } from '@/components/grammar/term-info';
+import { TermInfoIcon } from '@/components/grammar/term-info';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -45,6 +37,7 @@ import {
   EmptyMedia,
   EmptyTitle
 } from '@/components/ui/empty';
+import { DerivationProvider } from '@/components/vidyut/derivation';
 import { GrammarCard } from '@/components/vidyut/grammar-card';
 import { cn } from '@/lib/utils';
 
@@ -470,10 +463,10 @@ function Results({
 
         {groups.length > 1 ? <MobileSectionStrip groups={groups} active={active} /> : null}
 
-        {data.forms.length > 0 ? (
-          <FormsCard forms={data.forms as FormAnalysis[]} />
-        ) : mode === 'sa' ? (
-          <GrammarCard q={q} onPick={onPick} />
+        {mode === 'sa' && prefs.forms ? (
+          <DerivationProvider>
+            <GrammarCard q={q} tables={data.forms} vidyut={data.vidyut_forms} onPick={onPick} />
+          </DerivationProvider>
         ) : null}
 
         {nothingFound ? (
@@ -484,8 +477,9 @@ function Results({
               </EmptyMedia>
               <EmptyTitle>No entries found</EmptyTitle>
               <EmptyDescription>
-                Try another spelling (Devanagari, IAST or SLP1), widen the dictionaries, or switch
-                to English mode.
+                {data.vidyut_forms.length > 0
+                  ? 'The grammar knows this form, but the dictionaries searched have no entry for it or for what it comes from.'
+                  : 'Try another spelling (Devanagari, IAST or SLP1), widen the dictionaries, or switch to English mode.'}
               </EmptyDescription>
             </EmptyHeader>
             {data.did_you_mean.length > 0 ? (
@@ -619,88 +613,5 @@ function MobileSectionStrip({
         })}
       </div>
     </nav>
-  );
-}
-
-function FormsCard({ forms }: { forms: FormAnalysis[] }) {
-  const [openForm, setOpenForm] = useState<FormAnalysis | null>(null);
-  const navigate = useNavigate();
-  const goLemma = (lemma: string) => void navigate({ to: '/', search: { q: lemma } });
-  return (
-    <section className="animate-surface rounded-2xl border bg-card px-4 py-3.5 shadow-(--elevation-1) sm:px-6">
-      <h2 className="mb-2 flex items-center gap-2 text-sm font-medium text-muted-foreground">
-        <SparklesIcon className="size-3.5 text-iris" aria-hidden /> Inflected form
-      </h2>
-      <ul className="flex flex-col divide-y divide-border/60">
-        {forms.map((f, i) => (
-          <li
-            key={`${f.form}-${f.lemma}-${i}`}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1.5 py-2 text-sm first:pt-0 last:pb-0"
-          >
-            <span className="font-devanagari text-lg font-semibold">{f.form}</span>
-            <ArrowRightIcon className="size-4 text-muted-foreground" aria-hidden />
-            <button
-              type="button"
-              className="font-devanagari text-lg font-semibold text-primary underline-offset-4 hover:underline"
-              onClick={() => goLemma(f.lemma)}
-            >
-              {f.lemma}
-            </button>
-            {f.root ? (
-              <span className="text-xs text-muted-foreground">
-                from{' '}
-                <button
-                  type="button"
-                  className="font-devanagari text-sm font-semibold text-primary underline-offset-4 hover:underline"
-                  onClick={() => goLemma(f.root!)}
-                >
-                  {f.root}
-                </button>
-              </span>
-            ) : null}
-            <Analysis text={f.analysis} />
-            <ParadigmSourceBadge source={f.source} />
-            {f.paradigm_ids.length > 0 ? (
-              <Button
-                variant="outline"
-                size="xs"
-                className="ml-auto rounded-full"
-                onClick={() => setOpenForm(f)}
-              >
-                <TableIcon aria-hidden /> Table
-              </Button>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {openForm ? (
-        <FormParadigmDialog
-          key={openForm.paradigm_ids.join(',')}
-          form={openForm}
-          open={openForm !== null}
-          onOpenChange={(v) => {
-            if (!v) setOpenForm(null);
-          }}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-/** `नपुंसकम् · प्रथमा · एकः; …` with every term explained on click. */
-function Analysis({ text }: { text: string }) {
-  return (
-    <span className="flex flex-wrap gap-x-3 gap-y-1 font-devanagari text-sm text-muted-foreground">
-      {text.split('; ').map((reading, i) => (
-        <span key={reading} className={cn(i > 0 && 'border-l pl-3')}>
-          {reading.split(' · ').map((term, j) => (
-            <span key={term}>
-              {j > 0 ? ' · ' : null}
-              <GrammarTerm term={term} />
-            </span>
-          ))}
-        </span>
-      ))}
-    </span>
   );
 }

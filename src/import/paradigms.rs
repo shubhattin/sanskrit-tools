@@ -1,13 +1,17 @@
 //! Inflection tables → `paradigms` + `paradigm_forms`.
 //!
-//! Source: Sanskrit Heritage (Gérard Huet) StarDict HTML, Devanagari (`san-san`) files:
-//! declensions A1–A5 (nominal stems per gender), B (kṛdanta stems `stem@root`)
-//! and conjugations (`grammar-…`, every derivation / lakāra / voice, plus
-//! kṛdanta and avyaya lists).
+//! Sources:
+//! - Sanskrit Heritage (Gérard Huet) StarDict HTML, Devanagari (`san-san`) files:
+//!   declensions A1–A5 (nominal stems per gender), B (kṛdanta stems `stem@root`)
+//!   and conjugations (`grammar-…`, every derivation / lakāra / voice, plus
+//!   kṛdanta and avyaya lists).
+//! - The curated declensions of ashtadhyayi.com, read by
+//!   [`super::ashtadhyayi::parse_shabdas`] and built by [`declension`].
 //!
 //! Display structure (`tables` JSON), cells numbered row-major across tables:
-//! `{"group"?, "title"?, "label"?, "cols": [..], "rows": [{"label", "cells": [[forms]]}]}`
+//! `{"group"?, "title"?, "label"?, "cols": [..], "rows": [{"label", "cells": [[forms]]}], "note"?}`
 //! or `{"group"?, "title"?, "list": [{"label", "text", "forms": [..]}]}` (one cell per item).
+//! `note` is what the source says about the word (`docs/api.md`, `ParadigmNote`).
 
 use super::markup::strip_tags;
 use super::stardict;
@@ -185,6 +189,56 @@ fn parse_heritage(body: &str) -> (Value, Vec<(String, Vec<i16>)>) {
   b.finish()
 }
 
+const VIBHAKTIS: [&str; 8] = [
+  "प्रथमा",
+  "द्वितीया",
+  "तृतीया",
+  "चतुर्थी",
+  "पञ्चमी",
+  "षष्ठी",
+  "सप्तमी",
+  "सम्बोधनम्",
+];
+const VACANAS: [&str; 3] = ["एकवचनम्", "द्विवचनम्", "बहुवचनम्"];
+
+/// Cells of a declension: eight cases (सम्बोधनम् last) × three numbers.
+pub const DECLENSION_CELLS: usize = VIBHAKTIS.len() * VACANAS.len();
+
+/// One declined stem from its cells in row-major order. The table is labelled
+/// with the gender alone; `label` may say more, to tell homonyms apart.
+pub fn declension(
+  lemma: String,
+  label: String,
+  gender: &str,
+  cells: &[Vec<String>],
+  note: Value,
+) -> Paradigm {
+  debug_assert_eq!(cells.len(), DECLENSION_CELLS);
+  let mut b = Builder::default();
+  for forms in cells {
+    let cell = b.cell();
+    for f in forms {
+      b.add_form(f, cell);
+    }
+  }
+  let rows: Vec<Value> = VIBHAKTIS
+    .iter()
+    .zip(cells.chunks(VACANAS.len()))
+    .map(|(label, cells)| json!({ "label": label, "cells": cells }))
+    .collect();
+  b.tables.push(json!({
+    "group": null, "title": null, "label": gender, "cols": VACANAS, "rows": rows, "note": note
+  }));
+  let (tables, forms) = b.finish();
+  Paradigm {
+    lemma,
+    root: None,
+    label: Some(label),
+    tables,
+    forms,
+  }
+}
+
 pub const HERITAGE_FILES: &[(&str, &str)] = &[
   (
     "heritage_decl",
@@ -247,19 +301,27 @@ pub fn parse_heritage_file(dir: &Path, base: &str, conj: bool) -> Result<Vec<Par
 
 /// Split grid-only tables into a shared layout (cells emptied, structure and
 /// labels kept) and the cell contents as text: cells joined by `|`, forms
-/// within a cell by `,`. `None` when the tables contain lists or a form uses
-/// a separator character (then the full JSON is stored).
+/// within a cell by `,`; the `note` of the first table follows as JSON on a
+/// second line. `None` when the tables contain lists or a form uses a separator
+/// character (then the full JSON is stored).
 pub fn split_layout(tables: &Value) -> Option<(Value, String)> {
   let mut layout = tables.clone();
   let mut cells: Vec<String> = Vec::new();
-  for t in layout.as_array_mut()? {
+  let mut note = None;
+  for (i, t) in layout.as_array_mut()?.iter_mut().enumerate() {
     if t.get("list").is_some() {
       return None;
+    }
+    if let Some(n) = t.as_object_mut()?.remove("note") {
+      if i > 0 {
+        return None;
+      }
+      note = Some(n);
     }
     for r in t.get_mut("rows")?.as_array_mut()? {
       for c in r.get_mut("cells")?.as_array_mut()? {
         let forms: Vec<&str> = c.as_array()?.iter().filter_map(|f| f.as_str()).collect();
-        if forms.iter().any(|f| f.contains('|') || f.contains(',')) {
+        if forms.iter().any(|f| f.contains(['|', ',', '\n'])) {
           return None;
         }
         cells.push(forms.join(","));
@@ -267,12 +329,26 @@ pub fn split_layout(tables: &Value) -> Option<(Value, String)> {
       }
     }
   }
-  Some((layout, cells.join("|")))
+  let mut text = cells.join("|");
+  if let Some(n) = note {
+    text.push('\n');
+    text.push_str(&n.to_string());
+  }
+  Some((layout, text))
 }
 
 /// Inverse of [`split_layout`].
 pub fn expand_layout(layout: &Value, forms: &str) -> Value {
   let mut out = layout.clone();
+  let (forms, note) = match forms.split_once('\n') {
+    Some((f, n)) => (f, serde_json::from_str::<Value>(n).ok()),
+    None => (forms, None),
+  };
+  if let Some(n) = note
+    && let Some(t) = out.get_mut(0).and_then(|t| t.as_object_mut())
+  {
+    t.insert("note".into(), n);
+  }
   let mut it = forms.split('|');
   if let Some(ts) = out.as_array_mut() {
     for t in ts {
@@ -386,6 +462,25 @@ mod tests {
     let (layout, forms) = split_layout(&tables).unwrap();
     assert_eq!(forms, "रामः|रामौ,रामाउ||");
     assert_eq!(expand_layout(&layout, &forms), tables);
+  }
+
+  #[test]
+  fn declension_with_note() {
+    let mut cells = vec![vec![]; DECLENSION_CELLS];
+    cells[1] = vec!["द्वौ".to_string()];
+    cells[7] = vec!["द्वाभ्याम्".to_string()];
+    cells[10] = cells[7].clone();
+    let note = json!({ "artha": "a|b, c\nd" });
+    let p = declension("द्वि".into(), "पुमान् · x".into(), "पुमान्", &cells, note);
+    assert_eq!(p.forms[1], ("dvAByAm".to_string(), vec![7, 10]));
+    assert_eq!(
+      describe_cells(&p.tables, &[7, 10]),
+      "पुमान् · तृतीया · द्विवचनम्; पुमान् · चतुर्थी · द्विवचनम्"
+    );
+    let (layout, forms) = split_layout(&p.tables).unwrap();
+    assert!(layout[0].get("note").is_none());
+    assert_eq!(forms.lines().count(), 2);
+    assert_eq!(expand_layout(&layout, &forms), p.tables);
   }
 
   #[test]
