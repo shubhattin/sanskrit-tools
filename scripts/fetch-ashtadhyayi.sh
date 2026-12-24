@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Download the ashtadhyayi.com data files (sūtras, commentaries, Dhātupāṭha,
-# declensions) into dict_data/ashtadhyayi/, pinned to a fixed commit and
+# declensions) into dict_data/v2/ashtadhyayi/, pinned to a fixed commit and
 # sha256-verified so imports are reproducible. Idempotent: verified files are
 # not re-downloaded.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 COMMIT=1ad4bfdf66bf73763e4be689d37382e46288bfe4 # ashtadhyayi-com/data
-DIR=dict_data/ashtadhyayi
+DIR=dict_data/v2/ashtadhyayi
 declare -A SHA256=(
   [dhatu/data.txt]=e8c0e929294c4ab68455b461ee81234e7a0febac1b72e6873ea832354a28b641
   [shabda/data2.txt]=f36b5ce9055dbce1c6f08c006d40ece9a92fd4a1918350190649d7be7b3bf6b7

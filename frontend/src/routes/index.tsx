@@ -1,18 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRightIcon,
   BookOpenTextIcon,
-  CheckIcon,
   LibraryBigIcon,
-  PlusIcon,
+  ScanTextIcon,
   ScrollTextIcon,
   SearchXIcon,
   SparklesIcon,
   SproutIcon,
   TableIcon,
-  ZapIcon
+  type LucideIcon
 } from 'lucide-react';
 import { searchString } from '@/lib/search-params';
 import { dictionariesQuery, searchQuery } from '@/lib/api/client';
@@ -23,23 +22,20 @@ import type {
   SearchMode,
   SearchResponse
 } from '@/lib/api/types';
-import { DICT_KIND_LABELS, DICT_KIND_ORDER } from '@/lib/api/types';
 import {
-  isConcordance,
   isEveryPrimary,
-  isPrimaryDictionary,
   resolveSelectedSlugs,
   selectAllPrimary,
   setSearchPrefs,
-  toggleDict,
   useSearchPrefs,
   type SearchPrefs
 } from '@/lib/search-prefs';
 import { SearchBar } from '@/components/dict/search-bar';
 import { DictionaryGroupCard } from '@/components/dict/entry';
 import { FormParadigmDialog, ParadigmSourceBadge } from '@/components/dict/paradigm';
-import { DirectionTag, groupByKind } from '@/components/dict/filter';
+import { selectionLabel } from '@/components/dict/filter';
 import { KIND_ACCENT } from '@/components/dict/kind';
+import { GrammarTerm, TermInfoIcon } from '@/components/grammar/term-info';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -112,11 +108,11 @@ function SearchPage() {
   );
 
   if (q.length === 0) {
-    return <Landing bar={bar} dictionaries={dictsQuery.data} selected={selected} isAll={isAll} />;
+    return <Landing bar={bar} dictionaries={dictsQuery.data} selected={selected} />;
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-8">
+    <div className="grid gap-5 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-x-10">
       <div className="relative z-[35] lg:col-start-2">{bar}</div>
       {result.isPending ? (
         <ResultsSkeleton />
@@ -141,270 +137,229 @@ function SearchPage() {
 
 /* ───────────────────────────── Landing ───────────────────────────── */
 
+const EXAMPLES: { q: string; mode?: 'en' }[] = [
+  { q: 'अग्नि' },
+  { q: 'धर्म' },
+  { q: 'गच्छति' },
+  { q: 'water', mode: 'en' },
+  { q: 'victory', mode: 'en' }
+];
+
 function Landing({
   bar,
   dictionaries,
-  selected,
-  isAll
+  selected
 }: {
-  bar: React.ReactNode;
+  bar: ReactNode;
   dictionaries: Dictionary[] | undefined;
   selected: string[];
-  isAll: boolean;
 }) {
-  const primary = dictionaries?.filter(isPrimaryDictionary) ?? [];
-  const on = new Set(selected);
-  const primaryOn = primary.filter((d) => on.has(d.slug)).length;
-  const indexesOn = dictionaries?.filter((d) => isConcordance(d) && on.has(d.slug)).length ?? 0;
-  const indexes = indexesOn ? ` and ${indexesOn} concordance${indexesOn > 1 ? 's' : ''}` : '';
   return (
-    <div className="flex flex-col gap-12 sm:gap-16">
-      <section className="flex flex-col items-center gap-6 pt-6 text-center sm:pt-14">
-        <div className="flex animate-in flex-col items-center gap-3 duration-700 fade-in-0 slide-in-from-bottom-3">
-          <h1 className="hero-title font-devanagari text-5xl leading-[1.25] font-bold tracking-tight sm:text-7xl">
-            शब्दकोशः
-          </h1>
-          <p className="max-w-xl text-sm leading-relaxed text-pretty text-muted-foreground sm:text-base">
-            Sanskrit dictionaries in Sanskrit, English, Hindi and Kannada, with sūtras, dhātus and
-            grammar tools alongside.
-          </p>
-        </div>
-        <div className="relative z-[35] w-full max-w-3xl animate-in text-left delay-150 duration-700 fade-in-0 fill-mode-both slide-in-from-bottom-4">
-          {bar}
-        </div>
+    <div className="flex flex-col gap-12 pb-4 sm:gap-16">
+      {/* Above the cards below: the suggestions hang out of this section. */}
+      <section className="relative isolate z-20 flex flex-col items-center pt-11 text-center sm:pt-16">
+        <VarnamalaArch />
+        <h1
+          lang="sa"
+          className="hero-title deva-display animate-in pt-[0.28em] text-6xl duration-700 fade-in-0 slide-in-from-bottom-2 sm:text-7xl lg:text-8xl"
+        >
+          शब्दकोशः
+        </h1>
+        <p className="mt-1 max-w-xl text-base text-balance text-foreground/80">
+          Sanskrit dictionaries, sūtras, verbal roots and grammar in one place.
+        </p>
+        <LibraryStats dictionaries={dictionaries} />
+        <div className="relative z-[35] mt-7 w-full max-w-3xl text-left">{bar}</div>
+        <ul
+          aria-label="Example searches"
+          className="mt-4 flex flex-wrap items-center justify-center gap-1.5"
+        >
+          {EXAMPLES.map(({ q, mode }) => (
+            <li key={q}>
+              <Link
+                to="/"
+                search={{ q, mode }}
+                preload={false}
+                className="inline-flex h-8 items-center rounded-full px-3 font-devanagari text-sm text-muted-foreground ring-1 ring-border transition-colors ring-inset hover:bg-primary/8 hover:text-primary hover:ring-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {q}
+              </Link>
+            </li>
+          ))}
+        </ul>
       </section>
-
-      <section aria-labelledby="dicts-heading" className="flex flex-col gap-8">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 id="dicts-heading" className="flex items-center gap-2 text-lg font-semibold">
-              <LibraryBigIcon className="size-5 text-primary" aria-hidden /> Library
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {dictionaries
-                ? isAll
-                  ? `Searching every dictionary${indexes}.`
-                  : `Searching ${primaryOn} of ${primary.length} dictionaries${indexes}. Add more below or from “Dictionaries”.`
-                : 'Loading…'}
-            </p>
-          </div>
-        </div>
-        {!dictionaries ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Skeleton key={i} className="h-36 rounded-2xl" />
-            ))}
-          </div>
-        ) : (
-          <DictionaryCatalog dictionaries={dictionaries} selected={selected} />
-        )}
-      </section>
-
-      <Collections />
+      <Workspace dictionaries={dictionaries} selected={selected} />
     </div>
   );
 }
 
-const COLLECTIONS = [
+/** `42 works · 5 languages · 912k entries`, counted from the list. */
+function LibraryStats({ dictionaries }: { dictionaries: Dictionary[] | undefined }) {
+  const languages = new Set(dictionaries?.flatMap((d) => [d.src_lang, d.tgt_lang]));
+  const entries = dictionaries?.reduce((n, d) => n + d.entry_count, 0) ?? 0;
+  return (
+    // Its height is kept while the list loads.
+    <p className="mt-2 min-h-5 text-sm text-muted-foreground tabular-nums">
+      {dictionaries?.length ? (
+        <span className="animate-in duration-500 fade-in-0">
+          {dictionaries.length} works · {languages.size} languages · {Math.floor(entries / 1000)}k
+          entries
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+/** अ to ह. */
+const VARNAMALA = [
+  'अ',
+  'आ',
+  'इ',
+  'ई',
+  'उ',
+  'ऊ',
+  'ऋ',
+  'ॠ',
+  'ऌ',
+  'ए',
+  'ऐ',
+  'ओ',
+  'औ',
+  'अं',
+  'अः',
+  ...'कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह'
+];
+
+/** The varṇamālā as an arch over the title, अ on the left to ह on the right, in a soft light. */
+function VarnamalaArch() {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute -inset-x-3 -top-5 -z-10 h-[32rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)] sm:-inset-x-6 sm:-top-8"
+    >
+      <div className="absolute -top-24 left-1/2 size-[42rem] -translate-x-[62%] bg-[radial-gradient(closest-side,oklch(from_var(--primary)_l_c_h/0.13),transparent)]" />
+      <div className="absolute -top-16 left-1/2 size-[34rem] -translate-x-[22%] bg-[radial-gradient(closest-side,oklch(from_var(--saffron)_l_c_h/0.13),transparent)]" />
+      <svg
+        viewBox="-400 -400 800 400"
+        className="absolute top-2 left-1/2 h-[25rem] w-[50rem] -translate-x-1/2 [mask-image:linear-gradient(to_bottom,black_20%,transparent_88%)] fill-primary font-devanagari opacity-45"
+      >
+        <g className="fill-none stroke-primary/40" strokeWidth="1">
+          <circle r="396" />
+          <circle r="358" />
+        </g>
+        {VARNAMALA.map((letter, i) => (
+          <text
+            key={letter}
+            transform={`rotate(${-90 + ((i + 0.5) * 180) / VARNAMALA.length}) translate(0 -369)`}
+            textAnchor="middle"
+            fontSize="17"
+          >
+            {letter}
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+const WORKSPACE: {
+  to: '/dict' | '/sutra' | '/dhatu' | '/vidyut';
+  title: string;
+  deva: string;
+  text: string;
+  icon: LucideIcon;
+  tile: string;
+}[] = [
+  {
+    to: '/dict',
+    title: 'Kośas',
+    deva: 'कोशाः',
+    text: 'Browse every dictionary in book order and choose the ones to search.',
+    icon: LibraryBigIcon,
+    tile: 'bg-primary/10 text-primary ring-primary/20'
+  },
   {
     to: '/sutra',
-    title: 'Aṣṭādhyāyī Sūtras & Commentaries',
+    title: 'Aṣṭādhyāyī',
     deva: 'अष्टाध्यायी',
-    text: 'Every sūtra with its commentaries and chant, the Śivasūtras and the pratyāhāras.',
+    text: '3,983 sūtras with traditional commentaries, chant, Śivasūtras and pratyāhāras.',
     icon: ScrollTextIcon,
-    tile: 'bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300'
+    tile: 'bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300'
   },
   {
     to: '/dhatu',
-    title: 'Dhātupāṭha & Dhātu Works',
+    title: 'Dhātupāṭha',
     deva: 'धातुपाठः',
-    text: 'Every root by gaṇa, with what the dhātu works say about it.',
+    text: '2,259 verbal roots with their conjugations, kṛdantas and the dhātu works.',
     icon: SproutIcon,
-    tile: 'bg-amber-500/12 text-amber-700 ring-amber-500/25 dark:text-amber-300'
+    tile: 'bg-saffron/12 text-saffron ring-saffron/25'
   },
   {
     to: '/vidyut',
     title: 'Grammar & Reading Tools',
     deva: 'व्याकरणम्',
-    text: 'Read a verse word by word, conjugate, decline, scan meters, join and split sandhi.',
-    icon: ZapIcon,
-    tile: 'bg-orange-500/12 text-orange-700 ring-orange-500/25 dark:text-orange-300'
+    text: 'Read a verse word by word, join and split sandhi, find a meter, derive any form.',
+    icon: ScanTextIcon,
+    tile: 'bg-iris/10 text-iris ring-iris/20'
   }
-] as const;
+];
 
-/** The works and tools that are not dictionaries: each has its own page. */
-function Collections() {
-  return (
-    <section aria-labelledby="collections-heading" className="flex flex-col gap-3">
-      <h2 id="collections-heading" className="text-lg font-semibold">
-        Grammar
-      </h2>
-      <ul className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {COLLECTIONS.map((c) => (
-          <li key={c.to}>
-            <Link
-              to={c.to}
-              search={{}}
-              className="group flex h-full items-start gap-3 rounded-2xl border bg-card/80 p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <span
-                className={cn('grid size-9 shrink-0 place-items-center rounded-xl ring-1', c.tile)}
-              >
-                <c.icon className="size-4.5" aria-hidden />
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-sm leading-snug font-semibold group-hover:text-primary">
-                  {c.title}
-                </span>
-                <span className="font-devanagari text-xs text-muted-foreground">{c.deva}</span>
-                <span className="mt-1 text-xs leading-relaxed text-muted-foreground">{c.text}</span>
-              </span>
-              <ArrowRightIcon
-                className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                aria-hidden
-              />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function DictionaryCatalog({
+function Workspace({
   dictionaries,
   selected
 }: {
-  dictionaries: Dictionary[];
+  dictionaries: Dictionary[] | undefined;
   selected: string[];
 }) {
-  const byKind = groupByKind(dictionaries.filter(isPrimaryDictionary));
-  const selectedSet = new Set(selected);
-  // Global numbering in catalogue order (kind, then sort order).
-  const ordinal = new Map(
-    DICT_KIND_ORDER.flatMap((k) => byKind.get(k) ?? []).map((d, i) => [d.slug, i + 1])
-  );
   return (
-    <div className="flex flex-col gap-10">
-      {DICT_KIND_ORDER.filter((k) => byKind.has(k)).map((kind) => {
-        const group = byKind.get(kind)!;
-        return (
-          <div key={kind} className="flex flex-col gap-3">
-            <h3 className="flex items-center gap-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
-              <span className={cn('size-2 rounded-full', KIND_ACCENT[kind].dot)} aria-hidden />
-              {DICT_KIND_LABELS[kind]}
-              <span className="font-normal tabular-nums">· {group.length}</span>
-            </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {group.map((d) => {
-                return (
-                  <DictionaryCard
-                    key={d.slug}
-                    d={d}
-                    index={ordinal.get(d.slug) ?? 0}
-                    on={selectedSet.has(d.slug)}
-                    last={selectedSet.has(d.slug) && selected.length === 1}
-                    onToggle={() => toggleDict(d.slug, selected, dictionaries)}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function DictionaryCard({
-  d,
-  index,
-  on,
-  last,
-  onToggle
-}: {
-  d: Dictionary;
-  index: number;
-  on: boolean;
-  last: boolean;
-  onToggle: () => void;
-}) {
-  const accent = KIND_ACCENT[d.kind];
-  return (
-    <article
-      className={cn(
-        'group relative flex flex-col overflow-hidden rounded-2xl border bg-card/80 p-4 transition-all duration-300',
-        'hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5',
-        on && 'border-primary/40 bg-primary/[0.03]'
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn(
-          'absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r opacity-0 transition-opacity group-hover:opacity-100',
-          accent.stripe,
-          on && 'opacity-100'
-        )}
-      />
-      <div className="flex items-start gap-2">
-        <span className="pt-0.5 text-[11px] text-muted-foreground/70 tabular-nums">
-          {String(index).padStart(2, '0')}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={cn(
-                'rounded-md px-1.5 py-0.5 font-devanagari text-xs font-bold ring-1',
-                accent.badge
-              )}
-            >
-              {d.short_name}
-            </span>
-            <DirectionTag dictionary={d} />
-            <span className="text-[11px] text-muted-foreground tabular-nums">
-              {d.entry_count.toLocaleString('en-IN')}
-            </span>
-          </div>
-          <Link
-            to="/dict/$slug"
-            params={{ slug: d.slug }}
-            search={{}}
-            className="text-sm leading-snug font-semibold after:absolute after:inset-0 hover:text-primary"
-          >
-            {d.name}
-          </Link>
-          {d.description ? (
-            <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-              {d.description}
-            </p>
-          ) : null}
-        </div>
-      </div>
-      <div className="relative z-10 mt-auto flex items-center justify-between pt-3">
-        <button
-          type="button"
-          onClick={onToggle}
-          disabled={last}
-          title={last ? 'At least one dictionary stays selected' : undefined}
-          className={cn(
-            'inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-60',
-            on
-              ? 'bg-primary text-primary-foreground shadow-sm shadow-primary/30 hover:bg-primary/90'
-              : 'border border-dashed text-muted-foreground hover:border-primary/50 hover:text-primary'
-          )}
+    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+      {WORKSPACE.map((c) => (
+        <li
+          key={c.to}
+          className="card-interactive group relative isolate flex gap-4 rounded-2xl border bg-card/85 p-4 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring sm:flex-col sm:p-5"
         >
-          {on ? (
-            <CheckIcon className="size-3.5" aria-hidden />
-          ) : (
-            <PlusIcon className="size-3.5" aria-hidden />
-          )}
-          {on ? 'In search' : 'Add to search'}
-        </button>
-        <span className="pointer-events-none flex items-center gap-1 text-xs text-muted-foreground opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100">
-          Browse <ArrowRightIcon className="size-3.5" aria-hidden />
-        </span>
-      </div>
-    </article>
+          <span
+            className={cn(
+              'grid size-11 shrink-0 place-items-center rounded-xl ring-1 transition-transform duration-300 ring-inset group-hover:scale-105',
+              c.tile
+            )}
+          >
+            <c.icon className="size-5" aria-hidden />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h2 className="flex items-center gap-1 text-base leading-snug font-semibold">
+              {/* The link covers the card; the ⓘ below stays above it. */}
+              <Link to={c.to} search={{}} className="outline-none after:absolute after:inset-0">
+                {c.title}
+              </Link>
+              <ArrowRightIcon
+                className="size-4 -translate-x-1 text-primary opacity-0 transition-[opacity,translate] group-hover:translate-x-0 group-hover:opacity-100"
+                aria-hidden
+              />
+            </h2>
+            <div className="flex min-h-6 items-center gap-0.5 text-sm text-muted-foreground">
+              <span lang="sa" className="font-devanagari">
+                {c.deva}
+              </span>
+              <TermInfoIcon term={c.deva} side="bottom" className="relative z-10" />
+            </div>
+            <p className="mt-1.5 text-sm leading-relaxed text-pretty text-muted-foreground">
+              {c.text}
+            </p>
+            {c.to === '/dict' ? (
+              <p className="mt-2 flex min-h-5 items-center gap-1.5 text-xs font-medium text-primary sm:mt-auto sm:pt-3">
+                {dictionaries ? (
+                  <>
+                    <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+                    <span>Searching {selectionLabel(selected, dictionaries)}</span>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -415,7 +370,7 @@ function ResultsSkeleton() {
     <>
       <div className="hidden flex-col gap-2 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:flex">
         {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-9 rounded-lg" />
+          <Skeleton key={i} className="h-7 rounded-lg" />
         ))}
       </div>
       <div className="flex flex-col gap-4 lg:col-start-2" aria-label="Loading results">
@@ -473,15 +428,12 @@ function Results({
         className="hidden lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:block"
       >
         {groups.length > 0 ? (
-          <nav className="sticky top-20 flex flex-col gap-0.5">
-            <p className="px-2 pb-2 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase">
-              Results
-            </p>
-            {groups.map((g, i) => (
+          <nav className="sticky top-20 flex max-h-[calc(100dvh-6rem)] flex-col overflow-y-auto">
+            <p className="pb-2 pl-3.5 text-xs font-medium text-muted-foreground">Found in</p>
+            {groups.map((g) => (
               <SectionLink
                 key={g.dictionary.slug}
                 g={g}
-                index={i}
                 active={active === `dict-${g.dictionary.slug}`}
               />
             ))}
@@ -510,7 +462,7 @@ function Results({
             </span>
           )}
           {data.slp1.length > 0 ? (
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">
+            <span className="font-mono text-xs opacity-75" title="In SLP1 transliteration">
               {data.slp1.join(' · ')}
             </span>
           ) : null}
@@ -570,20 +522,14 @@ function Results({
             </div>
           </Empty>
         ) : (
-          <div className="flex flex-col gap-5">
-            {groups.map((g, i) => (
-              <div
+          <div className="animate-surface flex flex-col gap-5">
+            {groups.map((g) => (
+              <DictionaryGroupCard
                 key={g.dictionary.slug}
-                className="animate-in duration-500 fade-in-0 fill-mode-both slide-in-from-bottom-2"
-                style={{ animationDelay: `${Math.min(i, 6) * 60}ms` }}
-              >
-                <DictionaryGroupCard
-                  dictionary={g.dictionary}
-                  entries={g.entries}
-                  total={g.total}
-                  index={groups.length > 1 ? i + 1 : undefined}
-                />
-              </div>
+                dictionary={g.dictionary}
+                entries={g.entries}
+                total={g.total}
+              />
             ))}
           </div>
         )}
@@ -617,32 +563,21 @@ function useActiveSection(ids: string[]): string | null {
   return active;
 }
 
-function SectionLink({ g, index, active }: { g: DictionaryHits; index: number; active: boolean }) {
-  const accent = KIND_ACCENT[g.dictionary.kind];
+function SectionLink({ g, active }: { g: DictionaryHits; active: boolean }) {
   return (
     <a
       href={`#dict-${g.dictionary.slug}`}
+      aria-current={active ? 'location' : undefined}
       className={cn(
-        'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors',
+        'flex items-center gap-2 border-l-2 py-1.5 pr-1 pl-3 text-sm transition-colors focus-visible:bg-primary/8 focus-visible:outline-none',
         active
-          ? 'bg-primary/10 text-foreground'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          ? 'border-primary font-medium text-foreground'
+          : 'border-border text-muted-foreground hover:border-primary/40 hover:text-foreground'
       )}
       title={g.dictionary.name}
     >
-      <span className="w-4 text-right text-[11px] tabular-nums opacity-70">{index + 1}</span>
-      <span className={cn('size-1.5 shrink-0 rounded-full', accent.dot)} aria-hidden />
-      <span className="min-w-0 flex-1 truncate font-devanagari font-medium">
-        {g.dictionary.short_name}
-      </span>
-      <span
-        className={cn(
-          'rounded-full px-1.5 text-[11px] tabular-nums',
-          active ? 'bg-primary text-primary-foreground' : 'bg-muted'
-        )}
-      >
-        {g.total}
-      </span>
+      <span className="min-w-0 flex-1 truncate leading-relaxed">{g.dictionary.short_name}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{g.total}</span>
     </a>
   );
 }
@@ -660,7 +595,7 @@ function MobileSectionStrip({
       className="sticky top-14 z-30 -mx-3 border-b border-border/60 bg-background/80 px-3 py-2 backdrop-blur-xl lg:hidden"
     >
       <div className="flex [scrollbar-width:none] gap-1.5 overflow-x-auto">
-        {groups.map((g, i) => {
+        {groups.map((g) => {
           const on = active === `dict-${g.dictionary.slug}`;
           return (
             <a
@@ -673,7 +608,10 @@ function MobileSectionStrip({
                   : 'bg-card text-muted-foreground'
               )}
             >
-              <span className="text-[10px] tabular-nums opacity-60">{i + 1}</span>
+              <span
+                className={cn('size-1.5 rounded-full', KIND_ACCENT[g.dictionary.kind].dot)}
+                aria-hidden
+              />
               <span className="font-devanagari font-medium">{g.dictionary.short_name}</span>
               <span className="tabular-nums opacity-70">{g.total}</span>
             </a>
@@ -689,9 +627,9 @@ function FormsCard({ forms }: { forms: FormAnalysis[] }) {
   const navigate = useNavigate();
   const goLemma = (lemma: string) => void navigate({ to: '/', search: { q: lemma } });
   return (
-    <section className="relative animate-in overflow-hidden rounded-2xl border border-sky-500/25 bg-gradient-to-br from-sky-500/[0.07] via-card to-card p-4 duration-500 fade-in-0">
-      <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold tracking-widest text-sky-700 uppercase dark:text-sky-300">
-        <SparklesIcon className="size-3.5" aria-hidden /> Inflected form → lemma
+    <section className="animate-surface rounded-2xl border bg-card px-4 py-3.5 shadow-(--elevation-1) sm:px-6">
+      <h2 className="mb-2 flex items-center gap-2 text-sm font-medium text-muted-foreground">
+        <SparklesIcon className="size-3.5 text-iris" aria-hidden /> Inflected form
       </h2>
       <ul className="flex flex-col divide-y divide-border/60">
         {forms.map((f, i) => (
@@ -720,16 +658,7 @@ function FormsCard({ forms }: { forms: FormAnalysis[] }) {
                 </button>
               </span>
             ) : null}
-            <span className="flex flex-wrap gap-1">
-              {f.analysis.split('; ').map((a) => (
-                <span
-                  key={a}
-                  className="rounded-full bg-muted px-2 py-0.5 font-devanagari text-xs text-muted-foreground"
-                >
-                  {a}
-                </span>
-              ))}
-            </span>
+            <Analysis text={f.analysis} />
             <ParadigmSourceBadge source={f.source} />
             {f.paradigm_ids.length > 0 ? (
               <Button
@@ -755,5 +684,23 @@ function FormsCard({ forms }: { forms: FormAnalysis[] }) {
         />
       ) : null}
     </section>
+  );
+}
+
+/** `नपुंसकम् · प्रथमा · एकः; …` with every term explained on click. */
+function Analysis({ text }: { text: string }) {
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-1 font-devanagari text-sm text-muted-foreground">
+      {text.split('; ').map((reading, i) => (
+        <span key={reading} className={cn(i > 0 && 'border-l pl-3')}>
+          {reading.split(' · ').map((term, j) => (
+            <span key={term}>
+              {j > 0 ? ' · ' : null}
+              <GrammarTerm term={term} />
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }

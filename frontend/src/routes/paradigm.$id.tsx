@@ -4,10 +4,9 @@ import { ArrowLeftIcon } from 'lucide-react';
 import { paradigmQuery } from '@/lib/api/client';
 import { searchInt } from '@/lib/search-params';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { ParadigmSourceBadge, ParadigmView } from '@/components/dict/paradigm';
+import { ParadigmFacts, ParadigmView } from '@/components/dict/paradigm';
 
 export const Route = createFileRoute('/paradigm/$id')({
   validateSearch: (search: Record<string, unknown>): { cell?: number } => ({
@@ -76,30 +75,15 @@ function ParadigmPage() {
         <span aria-hidden> / </span>
         <span>Inflection table</span>
       </nav>
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="font-devanagari text-3xl font-bold sm:text-4xl">{p.lemma}</h1>
-        {p.root ? (
-          <span className="text-sm text-muted-foreground">
-            from{' '}
-            <Link
-              to="/"
-              search={{ q: p.root }}
-              className="font-devanagari text-primary underline underline-offset-2"
-            >
-              {p.root}
-            </Link>
-          </span>
-        ) : null}
-        {p.label ? (
-          <span className="font-devanagari text-lg text-muted-foreground">{p.label}</span>
-        ) : null}
-        <ParadigmSourceBadge source={p.source} />
+      <header className="hero-card flex flex-col gap-2 rounded-2xl p-5 sm:p-6">
+        <h1 className="deva-display text-4xl sm:text-5xl">{p.lemma}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <ParadigmFacts paradigm={p} />
+        </div>
       </header>
-      <Card>
-        <CardContent className="p-3 sm:p-4">
-          <ParadigmView paradigm={p} highlight={highlight} />
-        </CardContent>
-      </Card>
+      <section aria-label="Forms" className="surface-raised rounded-2xl p-3 sm:p-6">
+        <ParadigmView paradigm={p} highlight={highlight} />
+      </section>
       <div>
         <Link to="/" search={{}}>
           <Button variant="outline" size="sm">

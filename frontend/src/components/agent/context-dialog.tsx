@@ -203,7 +203,7 @@ export function ContextDialog({
   const contextQuery = useQuery({ ...agentContextQuery(dicts), enabled: open });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-5xl">
+      <DialogContent className="flex h-[min(85dvh,46rem)] w-[min(64rem,calc(100vw-2rem))] max-w-none flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Context</DialogTitle>
           <DialogDescription>Exactly what the model receives on every turn.</DialogDescription>

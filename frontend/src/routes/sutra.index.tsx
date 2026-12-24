@@ -8,8 +8,6 @@ import type { Sutra } from '@/lib/api/types';
 import { matchKey, useTextCandidates } from '@/lib/sutra-match';
 import { asciiDigits } from '@/lib/translit';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -19,7 +17,8 @@ import {
   EmptyMedia,
   EmptyTitle
 } from '@/components/ui/empty';
-import { SutraText } from '@/components/dict/entry';
+import { FilterPill } from '@/components/dict/filter';
+import { GrammarTerm } from '@/components/grammar/term-info';
 import { SutraFilterInput } from '@/components/sutra/filter-input';
 import { Pratyaharas } from '@/components/sutra/pratyaharas';
 import { Shivasutras } from '@/components/sutra/shivasutras';
@@ -91,36 +90,110 @@ function filterSutras(all: Sutra[], parsed: ParsedQuery, keys: string[]): Sutra[
   return rows;
 }
 
+/** What each tab is about: its Devanagari name, explained on click beside the tabs. */
+const TABS = [
+  { value: 'sutras', label: 'Sūtras', term: 'अष्टाध्यायी' },
+  { value: 'shivasutra', label: 'Śivasūtras', term: 'शिवसूत्राणि' },
+  { value: 'pratyahara', label: 'Pratyāhāras', term: 'प्रत्याहारः' }
+] as const;
+
 function SutraPage() {
   const { tab } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
+  const current = TABS.find((t) => t.value === tab) ?? TABS[0];
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-bold sm:text-3xl">Aṣṭādhyāyī Sūtras</h1>
+    <div className="flex flex-col gap-5">
+      <header>
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Aṣṭādhyāyī</h1>
+        <p className="mt-1 text-sm text-muted-foreground sm:text-base">
+          Pāṇini’s grammar of Sanskrit: every sūtra with its commentaries and chant.
+        </p>
+      </header>
       <Tabs
-        value={tab ?? 'sutras'}
+        value={current.value}
         onValueChange={(t) =>
           void navigate({
             search: (prev) => ({ ...prev, tab: t === 'sutras' ? undefined : (t as Tab) })
           })
         }
-        className="gap-4"
+        className="gap-5"
       >
-        <TabsList>
-          <TabsTrigger value="sutras">Sūtras</TabsTrigger>
-          <TabsTrigger value="shivasutra">Śivasūtras</TabsTrigger>
-          <TabsTrigger value="pratyahara">Pratyāhāras</TabsTrigger>
-        </TabsList>
-        <TabsContent value="sutras">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <TabsList className="rounded-xl group-data-horizontal/tabs:h-9">
+            {TABS.map((t) => (
+              <TabsTrigger key={t.value} value={t.value} className="px-3">
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {/* Beside the tabs, never in one: a tab is a button already. */}
+          <GrammarTerm
+            key={current.term}
+            term={current.term}
+            side="bottom"
+            showIcon
+            className="animate-surface font-devanagari text-base font-medium text-muted-foreground"
+          />
+        </div>
+        <TabsContent value="sutras" className="animate-surface">
           <SutraList />
         </TabsContent>
-        <TabsContent value="shivasutra">
+        <TabsContent value="shivasutra" className="animate-surface">
           <Shivasutras />
         </TabsContent>
-        <TabsContent value="pratyahara">
+        <TabsContent value="pratyahara" className="animate-surface">
           <Pratyaharas />
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+/** Adhyāya and pāda as pills: they write the number part of the filter (`6`, `6.1`). */
+function BookFilter({ text, onChange }: { text: string; onChange: (next: string) => void }) {
+  const { number, text: words } = parseQuery(text);
+  const pick = (part: string) => onChange([part, words].filter(Boolean).join(' '));
+  const adhyaya = number?.adhyaya;
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <div role="group" aria-label="Adhyāya" className="flex flex-wrap items-center gap-1">
+        <GrammarTerm
+          term="अध्यायः"
+          label="Adhyāya"
+          className="mr-1.5 text-xs text-muted-foreground"
+        />
+        {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+          <FilterPill
+            key={n}
+            on={adhyaya === n}
+            aria-label={`Adhyāya ${n}`}
+            className="min-w-7 justify-center px-2 tabular-nums"
+            onClick={() => pick(adhyaya === n ? '' : String(n))}
+          >
+            {n}
+          </FilterPill>
+        ))}
+      </div>
+      {adhyaya ? (
+        <div
+          role="group"
+          aria-label="Pāda"
+          className="animate-surface flex flex-wrap items-center gap-1"
+        >
+          <GrammarTerm term="पादः" label="Pāda" className="mr-1.5 text-xs text-muted-foreground" />
+          {[1, 2, 3, 4].map((n) => (
+            <FilterPill
+              key={n}
+              on={number.pada === n}
+              aria-label={`Pāda ${n}`}
+              className="min-w-7 justify-center px-2 tabular-nums"
+              onClick={() => pick(number.pada === n ? `${adhyaya}` : `${adhyaya}.${n}`)}
+            >
+              {n}
+            </FilterPill>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -169,6 +242,7 @@ function SutraList() {
         typingPlaceholder="vRddhi, १.१, 1.1.3…"
         pending={pending}
       />
+      <BookFilter text={text} onChange={setText} />
 
       {all.isPending ? (
         <div
@@ -214,15 +288,15 @@ function SutraList() {
           <ol className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
             {results.slice(0, shown).map((s) => (
               <li key={s.id}>
-                <Link to="/sutra/$id" params={{ id: s.id }} className="block h-full">
-                  <Card className="h-full py-0 transition-all hover:-translate-y-px hover:border-primary/50 hover:shadow-md">
-                    <CardContent className="flex items-baseline gap-3 p-3 sm:p-4">
-                      <Badge variant="secondary" className="shrink-0 tabular-nums">
-                        {s.id}
-                      </Badge>
-                      <SutraText text={s.text} className="text-lg" />
-                    </CardContent>
-                  </Card>
+                <Link
+                  to="/sutra/$id"
+                  params={{ id: s.id }}
+                  className="card-interactive flex h-full items-baseline gap-3 rounded-xl border bg-card px-4 py-3"
+                >
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {s.id}
+                  </span>
+                  <span className="min-w-0 font-devanagari text-lg wrap-anywhere">{s.text}</span>
                 </Link>
               </li>
             ))}

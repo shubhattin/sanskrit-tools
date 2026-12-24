@@ -2,13 +2,13 @@
 //! order; the DB layer assigns `seq` by position.
 
 use super::ashtadhyayi;
-use super::markup::{self, AshtaOpts, Opts, escape, text_to_html, xref};
-use super::stardict;
-use crate::translit::{deva_key, has_devanagari, iast_key, nfc};
+use super::markup::{self, AshtaOpts, escape, sanitize_html, xref};
+use super::{cologne, indowordnet};
+use crate::translit::{deva_key, has_devanagari, nfc};
 use anyhow::{Context, Result};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,11 +83,10 @@ pub struct Source {
   pub parse: fn(&Path) -> Result<Vec<Rec>>,
 }
 
-const SC: &str = "StarDict edition by the sanskrit-coders stardict-sanskrit project, distributed by Arsha Drishti.";
 const ASHTA: &str =
   "Text: ashtadhyayi.com (open data at github.com/ashtadhyayi-com/data), used with credit.";
 const INDIC_DICT: &str = "Babylon edition by the indic-dict stardict-sanskrit project.";
-const CDSL: &str = "Digitization: Cologne Digital Sanskrit Dictionaries (CC BY-SA). StarDict edition by the sanskrit-coders stardict-sanskrit project.";
+const CDSL: &str = "Digitization: Cologne Digital Sanskrit Dictionaries (csl-orig, CC BY-SA).";
 
 pub fn all() -> Vec<Source> {
   vec![
@@ -98,37 +97,24 @@ pub fn all() -> Vec<Source> {
       kind: Kind::Lexicon,
       src_lang: "sa",
       tgt_lang: "en",
-      description: "Sir Monier Monier-Williams, A Sanskrit-English Dictionary (1899). One entry per headword; senses in book order.",
+      description: "Sir Monier Monier-Williams, A Sanskrit-English Dictionary (1899), with the Supplement. One entry per headword; senses in book order.",
       attribution: CDSL,
       sort_order: 10,
-      files: &["MW/mw-sa/mw-sa.tsv"],
-      parse: |d| {
-        lexicon_tsv(
-          d,
-          "MW/mw-sa/mw-sa.tsv",
-          Opts {
-            mw_as: true,
-            ..Default::default()
-          },
-          true,
-        )
-      },
+      files: &[cologne::MW.file],
+      parse: |d| cologne::parse(d, &cologne::MW),
     },
     Source {
       slug: "apte",
-      name: "Apte Practical Sanskrit-English Dictionary",
+      name: "Apte Practical Sanskrit-English Dictionary (1957)",
       short_name: "Apte",
       kind: Kind::Lexicon,
       src_lang: "sa",
       tgt_lang: "en",
-      description: "V. S. Apte, The Practical Sanskrit-English Dictionary (1890). Nominal headwords are often given declined (ज्ञानम्); stem forms are indexed too.",
+      description: "V. S. Apte, The Practical Sanskrit-English Dictionary, revised and enlarged by P. K. Gode and C. G. Karve (1957–1959). Nominal headwords are often given declined (ज्ञानम्); stem forms are indexed too.",
       attribution: CDSL,
       sort_order: 20,
-      files: &[
-        "Apte/apte-sa/apte-sa.tsv",
-        "Apte/apte-prAtipadikam-sa/apte-prAtipadikam-sa.tsv",
-      ],
-      parse: parse_apte,
+      files: &[cologne::APTE.file],
+      parse: |d| cologne::parse(d, &cologne::APTE),
     },
     Source {
       slug: "apte-hi",
@@ -140,8 +126,8 @@ pub fn all() -> Vec<Source> {
       description: "V. S. Apte's Sanskrit dictionary in Hindi (Saṃskṛta-Hindī Kośa), with derivations. Nominal headwords are given declined; stem forms are indexed too.",
       attribution: INDIC_DICT,
       sort_order: 24,
-      files: &["indic-dict/apte-hi.babylon"],
-      parse: |d| lexicon_babylon(d, "indic-dict/apte-hi.babylon", apte_hi_senses),
+      files: &["v2/indic-dict/apte-hi.babylon"],
+      parse: |d| lexicon_babylon(d, "v2/indic-dict/apte-hi.babylon", apte_hi_senses),
     },
     Source {
       slug: "shabdartha-kaustubha",
@@ -153,14 +139,40 @@ pub fn all() -> Vec<Source> {
       description: "Chakravarti Srinivasa Gopalacharya, Śabdārthakaustubha: Sanskrit-Kannada dictionary with derivations, usage examples and citations.",
       attribution: INDIC_DICT,
       sort_order: 26,
-      files: &["indic-dict/shabdArtha_kaustubha.babylon"],
+      files: &["v2/indic-dict/shabdArtha_kaustubha.babylon"],
       parse: |d| {
         lexicon_babylon(
           d,
-          "indic-dict/shabdArtha_kaustubha.babylon",
+          "v2/indic-dict/shabdArtha_kaustubha.babylon",
           kaustubha_senses,
         )
       },
+    },
+    Source {
+      slug: "samskritam-tamizham",
+      name: "Saṃskṛta-Tamiḻ Dictionary (Visalakshi Ramani)",
+      short_name: "தமிழ்",
+      kind: Kind::Lexicon,
+      src_lang: "sa",
+      tgt_lang: "ta",
+      description: "Visalakshi Ramani, Sanskrit-Tamil dictionary, with the Tamil transcription of each headword.",
+      attribution: INDIC_DICT,
+      sort_order: 27,
+      files: &["v2/indic-dict/samskritam-tamizham_dictionary.babylon"],
+      parse: parse_tamil,
+    },
+    Source {
+      slug: "macdonell",
+      name: "Macdonell Practical Sanskrit Dictionary",
+      short_name: "Macdonell",
+      kind: Kind::Lexicon,
+      src_lang: "sa",
+      tgt_lang: "en",
+      description: "Arthur Anthony Macdonell, A Practical Sanskrit Dictionary (1929), with transliteration, accentuation and etymological analysis.",
+      attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `md`).",
+      sort_order: 28,
+      files: &[cologne::MACDONELL.file],
+      parse: |d| cologne::parse(d, &cologne::MACDONELL),
     },
     Source {
       slug: "shabda-sagara",
@@ -172,18 +184,8 @@ pub fn all() -> Vec<Source> {
       description: "Wilson / Yates, Śabda-Sāgara (1900).",
       attribution: CDSL,
       sort_order: 30,
-      files: &["Other/shabda-sAgara/shabda-sAgara.tsv"],
-      parse: |d| {
-        lexicon_tsv(
-          d,
-          "Other/shabda-sAgara/shabda-sAgara.tsv",
-          Opts {
-            cologne: true,
-            ..Default::default()
-          },
-          true,
-        )
-      },
+      files: &[cologne::SHABDA_SAGARA.file],
+      parse: |d| cologne::parse(d, &cologne::SHABDA_SAGARA),
     },
     Source {
       slug: "bhsd",
@@ -192,14 +194,11 @@ pub fn all() -> Vec<Source> {
       kind: Kind::Lexicon,
       src_lang: "sa",
       tgt_lang: "en",
-      description: "Franklin Edgerton, Buddhist Hybrid Sanskrit Grammar and Dictionary, Vol. II (1953). Headwords in IAST.",
-      attribution: "Cologne 2013 edition (CC BY-NC-SA 3.0); TEI and StarDict by Simon Wiles.",
+      description: "Franklin Edgerton, Buddhist Hybrid Sanskrit Grammar and Dictionary, Vol. II (1953).",
+      attribution: "Digitization: Cologne Digital Sanskrit Dictionaries (csl-orig, CC BY-NC-SA 3.0).",
       sort_order: 40,
-      files: &[
-        "Other/stardict-bhsd/bhsd.idx",
-        "Other/stardict-bhsd/bhsd.dict.dz",
-      ],
-      parse: parse_bhsd,
+      files: &[cologne::BHSD.file],
+      parse: |d| cologne::parse(d, &cologne::BHSD),
     },
     Source {
       slug: "vacaspatyam",
@@ -211,18 +210,8 @@ pub fn all() -> Vec<Source> {
       description: "Tārānātha Tarkavācaspati, Vācaspatyam — Sanskrit-Sanskrit encyclopaedic dictionary.",
       attribution: CDSL,
       sort_order: 50,
-      files: &["Sanskrit-Sanskrit/vAchAspatyam-sa/vachaspatyam-sa.tsv"],
-      parse: |d| {
-        lexicon_tsv(
-          d,
-          "Sanskrit-Sanskrit/vAchAspatyam-sa/vachaspatyam-sa.tsv",
-          Opts {
-            cologne: true,
-            ..Default::default()
-          },
-          false,
-        )
-      },
+      files: &[cologne::VACASPATYAM.file],
+      parse: |d| cologne::parse(d, &cologne::VACASPATYAM),
     },
     Source {
       slug: "kalpadruma",
@@ -234,18 +223,34 @@ pub fn all() -> Vec<Source> {
       description: "Rādhākāntadeva, Śabdakalpadruma — Sanskrit-Sanskrit encyclopaedic dictionary.",
       attribution: CDSL,
       sort_order: 60,
-      files: &["Sanskrit-Sanskrit/kalpadruma-sa/kalpadruma-sa.tsv"],
-      parse: |d| {
-        lexicon_tsv(
-          d,
-          "Sanskrit-Sanskrit/kalpadruma-sa/kalpadruma-sa.tsv",
-          Opts {
-            cologne: true,
-            ..Default::default()
-          },
-          false,
-        )
-      },
+      files: &[cologne::KALPADRUMA.file],
+      parse: |d| cologne::parse(d, &cologne::KALPADRUMA),
+    },
+    Source {
+      slug: "nyayakosha",
+      name: "Nyāyakośaḥ (Jhalkīkar)",
+      short_name: "न्यायकोशः",
+      kind: Kind::Lexicon,
+      src_lang: "sa",
+      tgt_lang: "sa",
+      description: "Bhīmācārya Jhalkīkar, Nyāyakośa: dictionary of the technical terms of Nyāya and the other darśanas.",
+      attribution: INDIC_DICT,
+      sort_order: 64,
+      files: &["v2/indic-dict/jhaLkI-bhIma-nyAya-koshaH.babylon"],
+      parse: parse_nyayakosha,
+    },
+    Source {
+      slug: "upasargarthachandrika",
+      name: "Upasargārthacandrikā",
+      short_name: "उपसर्गचन्द्रिका",
+      kind: Kind::Lexicon,
+      src_lang: "sa",
+      tgt_lang: "sa",
+      description: "Cārudeva Śāstrī, Upasargārthacandrikā: roots with each upasarga, their meanings shown by quotations from the literature.",
+      attribution: INDIC_DICT,
+      sort_order: 66,
+      files: &["v2/indic-dict/upasargArthachandrikA.babylon"],
+      parse: |d| lexicon_babylon(d, "v2/indic-dict/upasargArthachandrikA.babylon", article),
     },
     Source {
       slug: "amarakosha",
@@ -255,10 +260,36 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Amarakośa with synonym sets, verse references and semantic relations.",
-      attribution: "Data from Smt. Amba Kulkarni / University of Hyderabad (SCL); StarDict by sanskrit-coders.",
+      attribution: "Data from Smt. Amba Kulkarni / University of Hyderabad (SCL); Babylon edition by the indic-dict stardict-sanskrit project.",
       sort_order: 70,
-      files: &["Sanskrit-Sanskrit/amara-onto/amara-onto.tsv"],
+      files: &["v2/indic-dict/amara-onto.babylon"],
       parse: parse_amara,
+    },
+    Source {
+      slug: "abhidhanachintamani",
+      name: "Abhidhānacintāmaṇi (Hemacandra)",
+      short_name: "अभिधानचिन्तामणिः",
+      kind: Kind::Thesaurus,
+      src_lang: "sa",
+      tgt_lang: "sa",
+      description: "Hemacandra, Abhidhānacintāmaṇi: one entry per synonym set, with genders and the verse that lists it.",
+      attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `abch`; GPL v3).",
+      sort_order: 72,
+      files: &["v2/cologne/abch.txt"],
+      parse: cologne::parse_abhidhanachintamani,
+    },
+    Source {
+      slug: "abhidhanaratnamala",
+      name: "Abhidhānaratnamālā (Halāyudha)",
+      short_name: "अभिधानरत्नमाला",
+      kind: Kind::Thesaurus,
+      src_lang: "sa",
+      tgt_lang: "sa",
+      description: "Halāyudha, Abhidhānaratnamālā: every word with the verse that teaches it and the words listed beside it.",
+      attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `armh`).",
+      sort_order: 74,
+      files: &["v2/cologne/armh.txt"],
+      parse: cologne::parse_abhidhanaratnamala,
     },
     Source {
       slug: "akhyatachandrika",
@@ -268,10 +299,23 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Synonymous verbs grouped by meaning, with chapter references.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 75,
-      files: &["Sanskrit-Sanskrit/AkhyAtachandrikA/AkhyAtachandrikA_dict.tsv"],
+      files: &["v2/indic-dict/AkhyAtachandrikA.babylon"],
       parse: parse_akhyata,
+    },
+    Source {
+      slug: "indowordnet",
+      name: "IndoWordNet (Sanskrit–Hindi–English)",
+      short_name: "WordNet",
+      kind: Kind::Thesaurus,
+      src_lang: "sa",
+      tgt_lang: "en",
+      description: "Sanskrit synonym sets linked to Hindi and to the English WordNet, with definitions and examples in the three languages.",
+      attribution: "IndoWordNet (CFILT, IIT Bombay), linked to the Princeton WordNet.",
+      sort_order: 78,
+      files: &[indowordnet::FILE],
+      parse: indowordnet::parse,
     },
     Source {
       slug: "ranade-vedic-rituals",
@@ -281,9 +325,9 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "hi",
       description: "Glossary of Śrauta / Vedic ritual terminology with Hindi explanations and references.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 80,
-      files: &["rAnADe-vedic-rituals__2024-01-01_14-24-34Z__0MB.tar/rAnADe-vedic-rituals.idx"],
+      files: &["v2/indic-dict/rAnADe-vedic-rituals.babylon"],
       parse: parse_ranade,
     },
     Source {
@@ -294,9 +338,9 @@ pub fn all() -> Vec<Source> {
       src_lang: "en",
       tgt_lang: "sa",
       description: "Āṅglasaṃskṛta-saṅgaṇaka-śabdakośa: English computing terms with Sanskrit equivalents. Search in English mode.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 90,
-      files: &["Other/computer-shrIkAnta/computer-shrIkAnta.tsv"],
+      files: &["v2/indic-dict/computer-shrIkAnta.babylon"],
       parse: parse_computer,
     },
     Source {
@@ -309,8 +353,8 @@ pub fn all() -> Vec<Source> {
       description: "V. S. Apte, The Student's English-Sanskrit Dictionary (1884). Search in English mode.",
       attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `ae`).",
       sort_order: 91,
-      files: &["cologne/ae.txt"],
-      parse: |d| cologne_en(d, "cologne/ae.txt"),
+      files: &["v2/cologne/ae.txt"],
+      parse: |d| cologne::parse_english(d, "v2/cologne/ae.txt"),
     },
     Source {
       slug: "mw-en",
@@ -322,8 +366,8 @@ pub fn all() -> Vec<Source> {
       description: "Monier Williams, A Dictionary, English and Sanskrit (1851). Search in English mode.",
       attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `mwe`).",
       sort_order: 92,
-      files: &["cologne/mwe.txt"],
-      parse: |d| cologne_en(d, "cologne/mwe.txt"),
+      files: &["v2/cologne/mwe.txt"],
+      parse: |d| cologne::parse_english(d, "v2/cologne/mwe.txt"),
     },
     Source {
       slug: "borooah-en",
@@ -335,8 +379,8 @@ pub fn all() -> Vec<Source> {
       description: "Anundoram Borooah, A Practical English-Sanskrit Dictionary (1877). Search in English mode.",
       attribution: "Cologne Digital Sanskrit Dictionaries (csl-orig `bor`).",
       sort_order: 93,
-      files: &["cologne/bor.txt"],
-      parse: |d| cologne_en(d, "cologne/bor.txt"),
+      files: &["v2/cologne/bor.txt"],
+      parse: |d| cologne::parse_english(d, "v2/cologne/bor.txt"),
     },
     Source {
       slug: "dhatupatha",
@@ -359,15 +403,10 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Sāyaṇa-Mādhava's commentary on the Dhātupāṭha.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 110,
-      files: &["Sanskrit-Sanskrit/mAdhavIya-dhAtu-vRtti/mAdhavIya-dhAtu-vRtti.tsv"],
-      parse: |d| {
-        dhatu_work_tsv(
-          d,
-          "Sanskrit-Sanskrit/mAdhavIya-dhAtu-vRtti/mAdhavIya-dhAtu-vRtti.tsv",
-        )
-      },
+      files: &["v2/indic-dict/mAdhavIya-dhAtu-vRtti.babylon"],
+      parse: |d| dhatu_work(d, "v2/indic-dict/mAdhavIya-dhAtu-vRtti.babylon"),
     },
     Source {
       slug: "kshiratarangini",
@@ -377,10 +416,10 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Kṣīrasvāmin's commentary on the Dhātupāṭha.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 120,
-      files: &["Other/kShIratarangiNI/kShIratarangiNI.tsv"],
-      parse: |d| dhatu_work_tsv(d, "Other/kShIratarangiNI/kShIratarangiNI.tsv"),
+      files: &["v2/indic-dict/kShIratarangiNI.babylon"],
+      parse: |d| dhatu_work(d, "v2/indic-dict/kShIratarangiNI.babylon"),
     },
     Source {
       slug: "dhatupradipa",
@@ -390,10 +429,10 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Maitreya-rakṣita's Dhātupradīpa.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 130,
-      files: &["Grammar/dhAtupradIpa/dhAtupradIpa.tsv"],
-      parse: |d| dhatu_work_tsv(d, "Grammar/dhAtupradIpa/dhAtupradIpa.tsv"),
+      files: &["v2/indic-dict/dhAtupradIpa.babylon"],
+      parse: |d| dhatu_work(d, "v2/indic-dict/dhAtupradIpa.babylon"),
     },
     Source {
       slug: "krdanta-rupa-mala",
@@ -403,10 +442,10 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "S. Ramasubba Sastri, Kṛdantarūpamālā: kṛt derivatives of each root.",
-      attribution: "Cologne (Jim Funderburk) digitization; StarDict by sanskrit-coders.",
+      attribution: CDSL,
       sort_order: 140,
-      files: &["Other/kRdanta-rUpa-mAlA/kRdanta-rUpa-mAlA.tsv"],
-      parse: |d| dhatu_work_tsv(d, "Other/kRdanta-rUpa-mAlA/kRdanta-rUpa-mAlA.tsv"),
+      files: &[cologne::KRDANTA.file],
+      parse: |d| cologne::parse(d, &cologne::KRDANTA),
     },
     Source {
       slug: "ganapatha",
@@ -416,9 +455,9 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Pāṇinian gaṇas: each word-list with its governing sūtra. Searching a member word shows the gaṇas it belongs to.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 190,
-      files: &["Panini/gaNapAThaH/mUlam/gaNapATha.csv", ashtadhyayi::SUTRAS],
+      files: &[GANAPATHA, ashtadhyayi::SUTRAS],
       parse: parse_ganapatha,
     },
     Source {
@@ -432,7 +471,7 @@ pub fn all() -> Vec<Source> {
       attribution: ASHTA,
       sort_order: 192,
       files: &[
-        "ashtadhyayi/sutraani/sutrartha_english.txt",
+        "v2/ashtadhyayi/sutraani/sutrartha_english.txt",
         ashtadhyayi::SUTRAS,
       ],
       parse: ashtadhyayi::parse_sutrartha,
@@ -447,11 +486,14 @@ pub fn all() -> Vec<Source> {
       description: "Śrīśa Chandra Vasu, The Aṣṭādhyāyī of Pāṇini (1891–1898): English translation and explanation of every sūtra, largely after the Kāśikā.",
       attribution: ASHTA,
       sort_order: 195,
-      files: &["ashtadhyayi/sutraani/vasu_english.txt", ashtadhyayi::SUTRAS],
+      files: &[
+        "v2/ashtadhyayi/sutraani/vasu_english.txt",
+        ashtadhyayi::SUTRAS,
+      ],
       parse: |d| {
         ashtadhyayi::commentary(
           d,
-          "ashtadhyayi/sutraani/vasu_english.txt",
+          "v2/ashtadhyayi/sutraani/vasu_english.txt",
           AshtaOpts {
             english: true,
             ..Default::default()
@@ -470,7 +512,7 @@ pub fn all() -> Vec<Source> {
       attribution: ASHTA,
       sort_order: 198,
       files: &[
-        "ashtadhyayi/sutraani/sutra_prayogas.txt",
+        "v2/ashtadhyayi/sutraani/sutra_prayogas.txt",
         ashtadhyayi::SUTRAS,
       ],
       parse: ashtadhyayi::parse_prayogas,
@@ -485,9 +527,13 @@ pub fn all() -> Vec<Source> {
       description: "Vāmana & Jayāditya's Kāśikā on the Aṣṭādhyāyī.",
       attribution: ASHTA,
       sort_order: 200,
-      files: &["ashtadhyayi/sutraani/kashika.txt", ashtadhyayi::SUTRAS],
+      files: &["v2/ashtadhyayi/sutraani/kashika.txt", ashtadhyayi::SUTRAS],
       parse: |d| {
-        ashtadhyayi::commentary(d, "ashtadhyayi/sutraani/kashika.txt", AshtaOpts::default())
+        ashtadhyayi::commentary(
+          d,
+          "v2/ashtadhyayi/sutraani/kashika.txt",
+          AshtaOpts::default(),
+        )
       },
     },
     Source {
@@ -500,7 +546,7 @@ pub fn all() -> Vec<Source> {
       description: "Kātyāyana's vārttikas supplementing Pāṇini's sūtras.",
       attribution: ASHTA,
       sort_order: 202,
-      files: &["ashtadhyayi/sutraani/vartika.txt", ashtadhyayi::SUTRAS],
+      files: &["v2/ashtadhyayi/sutraani/vartika.txt", ashtadhyayi::SUTRAS],
       parse: ashtadhyayi::parse_vartikas,
     },
     Source {
@@ -513,11 +559,11 @@ pub fn all() -> Vec<Source> {
       description: "Patañjali's Mahābhāṣya with Kātyāyana's vārttikas, by sūtra.",
       attribution: ASHTA,
       sort_order: 205,
-      files: &["ashtadhyayi/sutraani/bhashya.txt", ashtadhyayi::SUTRAS],
+      files: &["v2/ashtadhyayi/sutraani/bhashya.txt", ashtadhyayi::SUTRAS],
       parse: |d| {
         ashtadhyayi::commentary(
           d,
-          "ashtadhyayi/sutraani/bhashya.txt",
+          "v2/ashtadhyayi/sutraani/bhashya.txt",
           AshtaOpts {
             section_labels: true,
             ..Default::default()
@@ -535,8 +581,10 @@ pub fn all() -> Vec<Source> {
       description: "Jinendrabuddhi's Nyāsa on the Kāśikā.",
       attribution: ASHTA,
       sort_order: 210,
-      files: &["ashtadhyayi/sutraani/nyaas.txt", ashtadhyayi::SUTRAS],
-      parse: |d| ashtadhyayi::commentary(d, "ashtadhyayi/sutraani/nyaas.txt", AshtaOpts::default()),
+      files: &["v2/ashtadhyayi/sutraani/nyaas.txt", ashtadhyayi::SUTRAS],
+      parse: |d| {
+        ashtadhyayi::commentary(d, "v2/ashtadhyayi/sutraani/nyaas.txt", AshtaOpts::default())
+      },
     },
     Source {
       slug: "laghu-kaumudi",
@@ -548,11 +596,14 @@ pub fn all() -> Vec<Source> {
       description: "Varadarāja's Laghusiddhāntakaumudī.",
       attribution: ASHTA,
       sort_order: 220,
-      files: &["ashtadhyayi/sutraani/laghukaumudi.txt", ashtadhyayi::SUTRAS],
+      files: &[
+        "v2/ashtadhyayi/sutraani/laghukaumudi.txt",
+        ashtadhyayi::SUTRAS,
+      ],
       parse: |d| {
         ashtadhyayi::commentary(
           d,
-          "ashtadhyayi/sutraani/laghukaumudi.txt",
+          "v2/ashtadhyayi/sutraani/laghukaumudi.txt",
           AshtaOpts::default(),
         )
       },
@@ -567,11 +618,14 @@ pub fn all() -> Vec<Source> {
       description: "Vāsudeva Dīkṣita's Bālamanoramā on the Siddhāntakaumudī.",
       attribution: ASHTA,
       sort_order: 230,
-      files: &["ashtadhyayi/sutraani/balamanorama.txt", ashtadhyayi::SUTRAS],
+      files: &[
+        "v2/ashtadhyayi/sutraani/balamanorama.txt",
+        ashtadhyayi::SUTRAS,
+      ],
       parse: |d| {
         ashtadhyayi::commentary(
           d,
-          "ashtadhyayi/sutraani/balamanorama.txt",
+          "v2/ashtadhyayi/sutraani/balamanorama.txt",
           AshtaOpts {
             accent_quotes: true,
             ..Default::default()
@@ -590,13 +644,13 @@ pub fn all() -> Vec<Source> {
       attribution: ASHTA,
       sort_order: 240,
       files: &[
-        "ashtadhyayi/sutraani/tattvabodhini.txt",
+        "v2/ashtadhyayi/sutraani/tattvabodhini.txt",
         ashtadhyayi::SUTRAS,
       ],
       parse: |d| {
         ashtadhyayi::commentary(
           d,
-          "ashtadhyayi/sutraani/tattvabodhini.txt",
+          "v2/ashtadhyayi/sutraani/tattvabodhini.txt",
           AshtaOpts {
             accent_quotes: true,
             ..Default::default()
@@ -612,9 +666,9 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "sa",
       description: "Every Ṛgveda pāda with location, accented saṃhitā text and padapāṭha.",
-      attribution: "TITUS Ṛgveda text; StarDict by sanskrit-coders.",
+      attribution: "TITUS Ṛgveda text; Babylon edition by the indic-dict stardict-sanskrit project.",
       sort_order: 300,
-      files: &["Other/rv-padapATha-dev/rv-padapATha-dev.tsv"],
+      files: &["v2/indic-dict/rv-padapATha-dev.babylon"],
       parse: parse_rv_padapatha,
     },
     Source {
@@ -624,17 +678,11 @@ pub fn all() -> Vec<Source> {
       kind: Kind::Concordance,
       src_lang: "sa",
       tgt_lang: "sa",
-      description: "Accented Ṛgveda words with all their locations (maṇḍala sūkta_(global) ṛk pāda).",
-      attribution: "TITUS Ṛgveda text; StarDict by sanskrit-coders.",
+      description: "Accented Ṛgveda words with their locations, glosses (Raṅganātha, Sāyaṇa, Wilson, Jamison–Brereton) and accent derivations.",
+      attribution: "TITUS Ṛgveda text; Babylon edition by the indic-dict stardict-sanskrit project.",
       sort_order: 310,
-      files: &["Other/rv-padasvara-dev/rv-padasvara-dev.tsv"],
-      parse: |d| {
-        plain_tsv(
-          d,
-          "Other/rv-padasvara-dev/rv-padasvara-dev.tsv",
-          Opts::default(),
-        )
-      },
+      files: &["v2/indic-dict/rv-padasvara-dev.babylon"],
+      parse: |d| lexicon_babylon(d, "v2/indic-dict/rv-padasvara-dev.babylon", article),
     },
     Source {
       slug: "bloomfield",
@@ -644,16 +692,10 @@ pub fn all() -> Vec<Source> {
       src_lang: "sa",
       tgt_lang: "en",
       description: "Maurice Bloomfield, A Vedic Concordance (1906): every mantra pāda with its occurrences.",
-      attribution: SC,
+      attribution: INDIC_DICT,
       sort_order: 320,
-      files: &["Other/bloomfield-vedic-sa/bloomfield-vedic-sa.tsv"],
-      parse: |d| {
-        plain_tsv(
-          d,
-          "Other/bloomfield-vedic-sa/bloomfield-vedic-sa.tsv",
-          Opts::default(),
-        )
-      },
+      files: &["v2/indic-dict/bloomfield-vedic-sa.babylon"],
+      parse: parse_bloomfield,
     },
     Source {
       slug: "purana-index",
@@ -665,32 +707,13 @@ pub fn all() -> Vec<Source> {
       description: "V. R. Ramachandra Dikshitar, The Purāṇa Index: proper names with Purāṇa references.",
       attribution: CDSL,
       sort_order: 330,
-      files: &["Other/purANa-index-dev/purANa-index-dev.tsv"],
-      parse: parse_purana,
+      files: &[cologne::PURANA_INDEX.file],
+      parse: |d| cologne::parse(d, &cologne::PURANA_INDEX),
     },
   ]
 }
 
 // ---------------------------------------------------------------- helpers
-
-pub fn read_tsv(dir: &Path, rel: &str) -> Result<Vec<(String, String)>> {
-  let p: PathBuf = dir.join(rel);
-  let text = std::fs::read_to_string(&p).with_context(|| format!("reading {p:?}"))?;
-  Ok(
-    text
-      .split('\n')
-      .filter(|l| !l.trim().is_empty())
-      .filter_map(|l| {
-        let (h, b) = l.split_once('\t')?;
-        let h = h.trim_start_matches('\u{feff}').trim();
-        if h.is_empty() {
-          return None;
-        }
-        Some((crate::translit::nfc(h), crate::translit::nfc(b)))
-      })
-      .collect(),
-  )
-}
 
 /// Contiguous runs of the same headword → one record each.
 fn group<T>(rows: Vec<(String, T)>) -> Vec<(String, Vec<T>)> {
@@ -702,195 +725,6 @@ fn group<T>(rows: Vec<(String, T)>) -> Vec<(String, Vec<T>)> {
     }
   }
   out
-}
-
-fn lexicon_tsv(dir: &Path, rel: &str, o: Opts, english: bool) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, rel)?;
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| {
-        let senses: Vec<String> = bodies
-          .iter()
-          .map(|b| text_to_html(&strip_lead_headword(&markup::unescape_tsv(b)), o))
-          .filter(|s| !s.is_empty())
-          .collect();
-        let gloss_en = english.then(|| markup::english_gloss(&senses));
-        Rec {
-          headword: h,
-          senses,
-          gloss_en,
-          ..Default::default()
-        }
-      })
-      .collect(),
-  )
-}
-
-/// Śabdasāgara / Vācaspatyam bodies start with `hw¦` or `{@hw@}¦`; the
-/// headword is shown separately, so drop that prefix.
-fn strip_lead_headword(b: &str) -> String {
-  let t = b.trim_start();
-  if let Some((pre, rest)) = t.split_once('¦')
-    && pre.chars().count() <= 60
-    && !pre.contains('\n')
-  {
-    return rest.trim_start().to_string();
-  }
-  t.to_string()
-}
-
-fn plain_tsv(dir: &Path, rel: &str, o: Opts) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, rel)?;
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| Rec {
-        headword: h,
-        senses: bodies
-          .iter()
-          .map(|b| text_to_html(&markup::unescape_tsv(b), o))
-          .collect(),
-        ..Default::default()
-      })
-      .collect(),
-  )
-}
-
-// ---------------------------------------------------------------- lexicons
-
-fn parse_apte(dir: &Path) -> Result<Vec<Rec>> {
-  let sa = read_tsv(dir, "Apte/apte-sa/apte-sa.tsv")?;
-  let prati = read_tsv(dir, "Apte/apte-prAtipadikam-sa/apte-prAtipadikam-sa.tsv")?;
-  // The prātipadika file is line-aligned with apte-sa: same body, prefixed by
-  // the original headword; its key is the stem. Verify alignment per line.
-  let aligned = sa.len() == prati.len();
-  let mut rows: Vec<(String, (String, Option<String>))> = Vec::with_capacity(sa.len());
-  for (i, (h, b)) in sa.into_iter().enumerate() {
-    let stem = if aligned {
-      let (ph, pb) = &prati[i];
-      (pb.trim_end().ends_with(b.trim_end()) && ph != &h).then(|| ph.clone())
-    } else {
-      None
-    };
-    rows.push((h, (b, stem)));
-  }
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, items)| {
-        let mut keys = Vec::new();
-        for (_, stem) in &items {
-          if let Some(s) = stem {
-            keys.push((deva_key(s), KeyKind::Pratipadika));
-          }
-        }
-        let senses: Vec<String> = items
-          .iter()
-          .map(|(b, _)| text_to_html(&markup::unescape_tsv(b), Opts::default()))
-          .filter(|s| !s.is_empty())
-          .collect();
-        let gloss_en = Some(markup::english_gloss(&senses));
-        Rec {
-          headword: h,
-          senses,
-          gloss_en,
-          keys,
-          ..Default::default()
-        }
-      })
-      .collect(),
-  )
-}
-
-fn parse_bhsd(dir: &Path) -> Result<Vec<Rec>> {
-  let sd = stardict::load(&dir.join("Other/stardict-bhsd/bhsd"))?;
-  // Book order: BHSD payloads carry the Cologne record number `[N]`.
-  static NUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<small>\[(\d+)\]").unwrap());
-  let mut rows: Vec<(u32, String, String)> = sd
-    .entries
-    .into_iter()
-    .map(|(w, p)| {
-      let n = NUM
-        .captures(&p)
-        .and_then(|c| c[1].parse().ok())
-        .unwrap_or(u32::MAX);
-      (n, crate::translit::nfc(&w), p)
-    })
-    .collect();
-  rows.sort_by_key(|r| r.0);
-  Ok(
-    rows
-      .into_iter()
-      .map(|(_, w, p)| {
-        let senses = vec![markup::sanitize_html(&p)];
-        let gloss_en = Some(markup::english_gloss(&senses));
-        let key = iast_key(&w);
-        Rec {
-          headword: w,
-          senses,
-          gloss_en,
-          keys: vec![(key, KeyKind::Headword)],
-          no_headword_key: true,
-          ..Default::default()
-        }
-      })
-      .collect(),
-  )
-}
-
-fn parse_ranade(dir: &Path) -> Result<Vec<Rec>> {
-  let sd = stardict::load(
-    &dir.join("rAnADe-vedic-rituals__2024-01-01_14-24-34Z__0MB.tar/rAnADe-vedic-rituals"),
-  )?;
-  let rows: Vec<(String, String)> = sd
-    .entries
-    .into_iter()
-    .map(|(w, p)| {
-      let w = crate::translit::nfc(&w);
-      // Payload repeats the headword before the first <br>.
-      let body = match p.split_once("<br>") {
-        Some((first, rest)) if first.trim() == w => rest.to_string(),
-        _ => p,
-      };
-      let body = markup::sanitize_html(&body);
-      static MD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
-      (w, MD.replace_all(&body, "<b>$1</b>").into_owned())
-    })
-    .collect();
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, senses)| Rec {
-        headword: h,
-        senses,
-        ..Default::default()
-      })
-      .collect(),
-  )
-}
-
-fn parse_computer(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, "Other/computer-shrIkAnta/computer-shrIkAnta.tsv")?;
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| {
-        let senses: Vec<String> = bodies
-          .iter()
-          .map(|b| text_to_html(&markup::unescape_tsv(b), Opts::default()))
-          .collect();
-        let gloss_en = Some(format!("{h}\n{}", markup::english_gloss(&senses)));
-        Rec {
-          headword: h,
-          senses,
-          gloss_en,
-          no_headword_key: true,
-          ..Default::default()
-        }
-      })
-      .collect(),
-  )
 }
 
 // ---------------------------------------------------------------- Babylon
@@ -926,6 +760,16 @@ fn parse_babylon(text: &str) -> Vec<Babylon> {
   out
 }
 
+fn read_indic_dict(dir: &Path, rel: &str) -> Result<String> {
+  let p = dir.join(rel);
+  std::fs::read_to_string(&p)
+    .with_context(|| format!("reading {p:?} (run scripts/fetch-indic-dict.sh)"))
+}
+
+fn read_babylon(dir: &Path, rel: &str) -> Result<Vec<Babylon>> {
+  Ok(parse_babylon(&read_indic_dict(dir, rel)?))
+}
+
 /// Headwords as printed: CSV quotes, commas and the `*` of bound forms
 /// (`*कृत्`) trimmed, `:` typed for visarga restored, `अगस्तिः,अगस्त्यः` split.
 fn babylon_headwords(raw: &[String]) -> Vec<String> {
@@ -948,14 +792,12 @@ type BabylonSenses = fn(&mut Vec<String>, &str) -> Vec<(String, String)>;
 /// Contiguous records of one headword → one entry. A sense is `(head, text)`;
 /// the head (grammar, derivation) is printed only where it changes.
 fn lexicon_babylon(dir: &Path, rel: &str, senses: BabylonSenses) -> Result<Vec<Rec>> {
-  let p = dir.join(rel);
-  let text = std::fs::read_to_string(&p).with_context(|| format!("reading {p:?}"))?;
-  Ok(babylon_recs(&text, senses))
+  Ok(babylon_recs(read_babylon(dir, rel)?, senses))
 }
 
-fn babylon_recs(text: &str, senses: BabylonSenses) -> Vec<Rec> {
+fn babylon_recs(records: Vec<Babylon>, senses: BabylonSenses) -> Vec<Rec> {
   let mut rows = Vec::new();
-  for r in parse_babylon(text) {
+  for r in records {
     let mut names = babylon_headwords(&r.headwords);
     if names.is_empty() {
       continue;
@@ -976,7 +818,7 @@ fn babylon_recs(text: &str, senses: BabylonSenses) -> Vec<Rec> {
             true => "",
             false => head.as_str(),
           };
-          let html = markup::sanitize_html(format!("{shown} {text}").trim());
+          let html = sanitize_html(format!("{shown} {text}").trim());
           if !html.is_empty() {
             out.push(html);
           }
@@ -1123,6 +965,105 @@ fn kaustubha_senses(names: &mut Vec<String>, body: &str) -> Vec<(String, String)
   out
 }
 
+/// An article in HTML as it is: the headword repeated on the first line is
+/// dropped (it is shown separately), `**bold**`, `[^१]` notes, `{a|b}` form
+/// lists and table cells are made HTML.
+fn article(names: &mut Vec<String>, body: &str) -> Vec<(String, String)> {
+  static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
+  static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\^([^\]]+)\]").unwrap());
+  static FORMS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^{}<>]*)\}").unwrap());
+  static TAMIL_CLASS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([\u{0B80}-\u{0BFF}])([234])").unwrap());
+  let body = match body.split_once("<br>") {
+    Some((first, rest)) if babylon_headwords(&[first.to_string()]).first() == names.first() => {
+      rest.trim_start_matches("<br>")
+    }
+    _ => body,
+  };
+  let body = body.replace("</td>", " ").replace("</tr>", "<br>");
+  let body = BOLD.replace_all(&body, "<b>$1</b>").replace("**", "");
+  let body = NOTE.replace_all(&body, "<sup>$1</sup>");
+  // Consonant classes of the Tamil transcription: `ச’ரத்3`.
+  let body = TAMIL_CLASS.replace_all(&body, "$1<sup>$2</sup>");
+  let body = FORMS.replace_all(&body, |c: &regex::Captures| {
+    format!("<b>{}</b>", c[1].replace('|', " / "))
+  });
+  vec![(String::new(), body.into_owned())]
+}
+
+/// Eight headwords are followed by the page number of the print.
+fn parse_ranade(dir: &Path) -> Result<Vec<Rec>> {
+  let mut records = read_babylon(dir, "v2/indic-dict/rAnADe-vedic-rituals.babylon")?;
+  for h in records.iter_mut().flat_map(|r| &mut r.headwords) {
+    let end = h
+      .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ')
+      .len();
+    h.truncate(end);
+  }
+  Ok(babylon_recs(records, article))
+}
+
+/// Three articles of the Nyāyakośa are run into the one before them, as
+/// `<विसर्गः. text`: they get their own record.
+fn parse_nyayakosha(dir: &Path) -> Result<Vec<Rec>> {
+  let text = read_indic_dict(dir, "v2/indic-dict/jhaLkI-bhIma-nyAya-koshaH.babylon")?;
+  Ok(nyaya_recs(&text))
+}
+
+fn nyaya_recs(text: &str) -> Vec<Rec> {
+  static RUN_IN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n<([^\s<>.]+)\. ").unwrap());
+  // `निगद :`
+  static VISARGA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m) :$").unwrap());
+  let text = RUN_IN.replace_all(text, "\n\n$1\n");
+  babylon_recs(parse_babylon(&VISARGA.replace_all(&text, "ः")), article)
+}
+
+/// The Tamil dictionary's Devanagari was converted from its Tamil
+/// transcription: digits (consonant class) and entry numbers are left in it,
+/// `औ` became `ॆळ`, and `ष` is split off (`मे षः`).
+fn parse_tamil(dir: &Path) -> Result<Vec<Rec>> {
+  let records = read_babylon(dir, "v2/indic-dict/samskritam-tamizham_dictionary.babylon")?;
+  Ok(tamil_recs(records))
+}
+
+fn tamil_recs(mut records: Vec<Babylon>) -> Vec<Rec> {
+  static NOISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9.!’;]+").unwrap());
+  static SPLIT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([\u{0900}-\u{097F}])\s+ष").unwrap());
+  for r in &mut records {
+    // Only the first name is Devanagari; the others are Tamil and Latin.
+    r.headwords.truncate(1);
+    if let Some(h) = r.headwords.first_mut() {
+      let clean = NOISE.replace_all(h, "").replace("ॆळ", "ौ");
+      *h = SPLIT.replace_all(&clean, "${1}ष").into_owned();
+    }
+  }
+  babylon_recs(records, article)
+}
+
+fn parse_computer(dir: &Path) -> Result<Vec<Rec>> {
+  let rows = read_babylon(dir, "v2/indic-dict/computer-shrIkAnta.babylon")?
+    .into_iter()
+    .filter_map(|r| Some((r.headwords.into_iter().next()?, r.body)))
+    .collect();
+  Ok(
+    group(rows)
+      .into_iter()
+      .map(|(h, bodies)| {
+        let senses: Vec<String> = bodies.iter().map(|b| sanitize_html(b)).collect();
+        let gloss_en = Some(format!("{h}\n{}", markup::english_gloss(&senses)));
+        Rec {
+          headword: h,
+          senses,
+          gloss_en,
+          no_headword_key: true,
+          ..Default::default()
+        }
+      })
+      .collect(),
+  )
+}
+
 // ---------------------------------------------------------------- thesauri
 
 fn links_list(list: &str, sep: char) -> String {
@@ -1130,105 +1071,146 @@ fn links_list(list: &str, sep: char) -> String {
     .split(sep)
     .map(str::trim)
     .filter(|s| !s.is_empty())
-    .map(|w| {
-      let label = w.replace('_', " ");
-      xref(&label, &deva_key(&label))
-    })
+    .map(|w| xref(&w.replace('_', " "), ""))
     .collect::<Vec<_>>()
     .join(", ")
 }
 
+/// `headword gender। <br> meaning <br> समानार्थक:a,b <br> 1।1।6।1।1 <br> verse
+/// <br> relation : c,d …`
 fn parse_amara(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, "Sanskrit-Sanskrit/amara-onto/amara-onto.tsv")?;
+  let records = read_babylon(dir, "v2/indic-dict/amara-onto.babylon")?;
+  Ok(amara_recs(records))
+}
+
+fn amara_recs(records: Vec<Babylon>) -> Vec<Rec> {
   static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+।\d+।\d+।\d+।\d+$").unwrap());
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| {
-        let mut senses = Vec::new();
-        let mut synsets = Vec::new();
-        let mut refs = Vec::new();
-        for b in bodies {
-          let body = markup::unescape_tsv(&b);
-          let mut parts = Vec::new();
-          for line in body.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
-            if let Some(list) = line.strip_prefix("समानार्थक:") {
-              synsets.push(
-                list
-                  .split(',')
-                  .map(|s| s.trim().to_string())
-                  .collect::<Vec<_>>(),
-              );
-              parts.push(format!("<b>समानार्थकाः</b> {}", links_list(list, ',')));
-            } else if REF.is_match(line) {
-              refs.push(line.to_string());
-              parts.push(format!(r#"<span class="ref">{}</span>"#, escape(line)));
-            } else if let Some((label, list)) =
-              line.split_once(" : ").or_else(|| line.split_once(": "))
-            {
-              let label = label.trim();
-              if label.chars().count() <= 24
-                && !list.trim().is_empty()
-                && list.contains(|c: char| has_devanagari(&c.to_string()))
-              {
-                parts.push(format!(
-                  "<b>{}</b> {}",
-                  escape(label),
-                  links_list(list, ',')
-                ));
-              } else {
-                parts.push(escape(line));
-              }
+  let rows = records
+    .into_iter()
+    .filter_map(|r| Some((r.headwords.first()?.replace('_', " "), r.body)))
+    .collect();
+  group(rows)
+    .into_iter()
+    .map(|(h, bodies)| {
+      let mut senses = Vec::new();
+      let mut synsets = Vec::new();
+      let mut refs = Vec::new();
+      for body in bodies {
+        let mut parts = Vec::new();
+        for line in body.split("<br>").map(str::trim).filter(|l| !l.is_empty()) {
+          if let Some(list) = line.strip_prefix("समानार्थक:") {
+            synsets.push(
+              list
+                .split(',')
+                .map(|s| s.trim().replace('_', " "))
+                .collect::<Vec<_>>(),
+            );
+            parts.push(format!("<b>समानार्थकाः</b> {}", links_list(list, ',')));
+          } else if REF.is_match(line) {
+            refs.push(line.to_string());
+            parts.push(format!(r#"<span class="ref">{}</span>"#, escape(line)));
+          } else if let Some((label, list)) =
+            line.split_once(" : ").or_else(|| line.split_once(": "))
+          {
+            let label = label.trim();
+            if label.chars().count() <= 24 && !list.trim().is_empty() && has_devanagari(list) {
+              parts.push(format!(
+                "<b>{}</b> {}",
+                escape(label),
+                links_list(list, ',')
+              ));
             } else {
               parts.push(escape(line));
             }
+          } else {
+            parts.push(escape(&line.replace('_', " ")));
           }
-          senses.push(parts.join("<br>"));
         }
-        let data = json!({ "synonyms": synsets, "refs": refs });
-        Rec {
-          headword: h,
-          senses,
-          data: Some(data),
-          ..Default::default()
-        }
-      })
-      .collect(),
-  )
+        senses.push(parts.join("<br>"));
+      }
+      Rec {
+        headword: h,
+        senses,
+        data: Some(json!({ "synonyms": synsets, "refs": refs })),
+        ..Default::default()
+      }
+    })
+    .collect()
 }
 
+/// `meaning|verb|verb` / `meaning<br>1.1.1<br>verb verb`: one entry per
+/// meaning, found by each of its verbs. `[a]` are notes of the digitization,
+/// `(छ)` marks Vedic verbs.
 fn parse_akhyata(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_tsv(
+  Ok(akhyata_recs(read_babylon(
     dir,
-    "Sanskrit-Sanskrit/AkhyAtachandrikA/AkhyAtachandrikA_dict.tsv",
-  )?;
-  static RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?P<artha>.*?)\s+(?P<ref>\d+\.\d+\.\d+)\s+(?P<syn>.*)$").unwrap()
-  });
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| {
-        let senses = bodies
-          .iter()
-          .map(|b| match RE.captures(b.trim()) {
-            Some(c) => format!(
-              r#"<b>{}</b> <span class="ref">{}</span><br>{}"#,
-              escape(&c["artha"]),
-              escape(&c["ref"]),
-              escape(c["syn"].trim())
-            ),
-            None => text_to_html(b, Opts::default()),
-          })
-          .collect();
-        Rec {
-          headword: h,
-          senses,
-          ..Default::default()
+    "v2/indic-dict/AkhyAtachandrikA.babylon",
+  )?))
+}
+
+fn akhyata_recs(records: Vec<Babylon>) -> Vec<Rec> {
+  static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\[[^\]]*\]").unwrap());
+  static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\([^)]*\)?").unwrap());
+  // Gati/cvi/locative preverbs that the source splits off from करोति/कुरुते.
+  const PREVERBS: &[&str] = &[
+    "अधः",
+    "तिरः",
+    "उररी",
+    "ऊरी",
+    "ऊररी",
+    "अङ्गी",
+    "मनसि",
+    "उरसि",
+    "चित्ते",
+  ];
+  records
+    .into_iter()
+    .filter_map(|r| {
+      let names: Vec<String> = r
+        .headwords
+        .iter()
+        .map(|h| NOTE.replace_all(h, "").trim().to_string())
+        .filter(|h| has_devanagari(h))
+        .collect();
+      let (artha, raw_verbs) = names.split_first()?;
+      let mut verbs: Vec<String> = Vec::with_capacity(raw_verbs.len());
+      let mut it = raw_verbs.iter().peekable();
+      while let Some(v) = it.next() {
+        if PREVERBS.contains(&v.as_str())
+          && let Some(next) = it.next()
+        {
+          verbs.push(format!("{v} {next}"));
+        } else {
+          verbs.push(v.clone());
         }
+      }
+      let num = r.body.split("<br>").nth(1).unwrap_or("");
+      let num = NOTE.replace_all(num, "").trim().to_string();
+      let bare = |v: &str| MARK.replace_all(v, "").trim().to_string();
+      let mut title = format!("<b>{}</b>", escape(artha));
+      if !num.is_empty() {
+        title.push_str(&format!(r#" <span class="ref">{}</span>"#, escape(&num)));
+      }
+      let list = verbs
+        .iter()
+        .map(|v| markup::link(v, &bare(v)))
+        .collect::<Vec<_>>()
+        .join(", ");
+      Some(Rec {
+        headword: artha.clone(),
+        senses: vec![format!("{title}<br>{list}")],
+        data: Some(json!({
+          "ref": num,
+          "synonyms": [verbs.iter().map(|v| bare(v)).collect::<Vec<_>>()],
+        })),
+        keys: verbs
+          .iter()
+          .map(|v| (deva_key(&bare(v)), KeyKind::Syn))
+          .collect(),
+        ..Default::default()
       })
-      .collect(),
-  )
+    })
+    .collect()
 }
 
 // ---------------------------------------------------------------- dhātu works
@@ -1242,25 +1224,18 @@ fn deva_digits(s: &str) -> String {
     .collect()
 }
 
-fn dhatu_work_tsv(dir: &Path, rel: &str) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, rel)?;
+/// Commentaries on the Dhātupāṭha, headed by the root as they cite it.
+fn dhatu_work(dir: &Path, rel: &str) -> Result<Vec<Rec>> {
+  let rows = read_babylon(dir, rel)?
+    .into_iter()
+    .filter_map(|r| Some((r.headwords.into_iter().next()?, r.body)))
+    .collect();
   Ok(
     group(rows)
       .into_iter()
       .map(|(h, bodies)| Rec {
         dhatu_root_key: Some(deva_key(&h)),
-        senses: bodies
-          .iter()
-          .map(|b| {
-            text_to_html(
-              &markup::unescape_tsv(b),
-              Opts {
-                cologne: true,
-                ..Default::default()
-              },
-            )
-          })
-          .collect(),
+        senses: bodies.iter().map(|b| sanitize_html(b)).collect(),
         headword: h,
         ..Default::default()
       })
@@ -1270,74 +1245,85 @@ fn dhatu_work_tsv(dir: &Path, rel: &str) -> Result<Vec<Rec>> {
 
 // ---------------------------------------------------------------- concordances
 
+/// `1 1 1 a<br>saṃhitā<br>padapāṭha`, headed by the unaccented pāda.
 fn parse_rv_padapatha(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, "Other/rv-padapATha-dev/rv-padapATha-dev.tsv")?;
+  let records = read_babylon(dir, "v2/indic-dict/rv-padapATha-dev.babylon")?;
+  Ok(padapatha_recs(records))
+}
+
+fn padapatha_recs(records: Vec<Babylon>) -> Vec<Rec> {
   static LOC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\d+)\s+(\d+)(?:_\((\d+)\))?\s+(\d+)\s+([a-z])$").unwrap());
-  Ok(
-    group(rows)
-      .into_iter()
-      .map(|(h, bodies)| {
-        let mut locs = Vec::new();
-        let senses = bodies
-          .iter()
-          .map(|b| {
-            let body = markup::unescape_tsv(b);
-            let mut lines = body.trim().splitn(2, '\n');
-            let first = lines.next().unwrap_or("").trim();
-            let rest = lines.next().unwrap_or("");
-            match LOC.captures(first) {
-              Some(c) => {
-                locs.push(json!({ "mandala": c[1].parse::<u32>().ok(), "sukta": c[2].parse::<u32>().ok(), "rk": c[4].parse::<u32>().ok(), "pada": &c[5] }));
-                format!(
-                  r#"<span class="ref">ऋ॰ {}.{}.{}{}</span><br>{}"#,
-                  &c[1], &c[2], &c[4], &c[5],
-                  text_to_html(rest, Opts::default())
-                )
-              }
-              None => text_to_html(&body, Opts::default()),
+  let rows = records
+    .into_iter()
+    .filter_map(|r| Some((r.headwords.into_iter().next()?, r.body)))
+    .collect();
+  group(rows)
+    .into_iter()
+    .map(|(h, bodies)| {
+      let mut locs = Vec::new();
+      let senses = bodies
+        .iter()
+        .map(|body| {
+          let (first, rest) = body.split_once("<br>").unwrap_or((body.as_str(), ""));
+          match LOC.captures(first.trim()) {
+            Some(c) => {
+              locs.push(json!({
+                "mandala": c[1].parse::<u32>().ok(),
+                "sukta": c[2].parse::<u32>().ok(),
+                "rk": c[4].parse::<u32>().ok(),
+                "pada": &c[5],
+              }));
+              format!(
+                r#"<span class="ref">ऋ॰ {}.{}.{}{}</span><br>{}"#,
+                &c[1],
+                &c[2],
+                &c[4],
+                &c[5],
+                sanitize_html(rest)
+              )
             }
-          })
-          .collect();
-        Rec { headword: h, senses, data: Some(json!({ "locations": locs })), ..Default::default() }
-      })
-      .collect(),
-  )
+            None => sanitize_html(body),
+          }
+        })
+        .collect();
+      Rec {
+        headword: h,
+        senses,
+        data: Some(json!({ "locations": locs })),
+        ..Default::default()
+      }
+    })
+    .collect()
 }
 
-fn parse_purana(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_tsv(dir, "Other/purANa-index-dev/purANa-index-dev.tsv")?;
+/// A transliteration pass over the references turned `c` into `ch` and `Ś`
+/// into `;S` (`AV;S.11.6.2ch` = AVŚ.11.6.2c).
+fn parse_bloomfield(dir: &Path) -> Result<Vec<Rec>> {
+  static PADA_C: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d)ch\b").unwrap());
+  let rows = read_babylon(dir, "v2/indic-dict/bloomfield-vedic-sa.babylon")?
+    .into_iter()
+    .filter_map(|r| Some((r.headwords.into_iter().next()?, r.body)))
+    .collect();
   Ok(
     group(rows)
       .into_iter()
-      .map(|(h, bodies)| {
-        let senses: Vec<String> = bodies
+      .map(|(h, bodies)| Rec {
+        headword: h,
+        senses: bodies
           .iter()
           .map(|b| {
-            text_to_html(
-              &markup::unescape_tsv(b),
-              Opts {
-                cologne: true,
-                ..Default::default()
-              },
-            )
-            .replace("&lt;F&gt;", r#"<small>"#)
-            .replace("&lt;/F&gt;", "</small>")
+            let b = b.replace(";S", "Ś").replace(" etch.", " etc.");
+            sanitize_html(&PADA_C.replace_all(&b, "${1}c"))
           })
-          .collect();
-        let gloss_en = Some(markup::english_gloss(&senses));
-        Rec {
-          headword: h,
-          senses,
-          gloss_en,
-          ..Default::default()
-        }
+          .collect(),
+        ..Default::default()
       })
       .collect(),
   )
 }
 
-// ---------------------------------------------------------------- added works
+// ---------------------------------------------------------------- gaṇapāṭha
 
 /// Sūtra of a gaṇa: the one whose text it quotes when that is unambiguous (two
 /// rows have a wrong or missing number), else the printed number.
@@ -1353,11 +1339,12 @@ fn gana_sutra(sutras: &[(String, String)], text: &str, num: &str) -> Option<Stri
   sutras.iter().any(|(k, _)| *k == id).then_some(id)
 }
 
+const GANAPATHA: &str = "v2/indic-dict/gaNapATha.csv";
+
 /// `name`sūtra`१।१।२७`member। member। …`
 fn parse_ganapatha(dir: &Path) -> Result<Vec<Rec>> {
   let sutras = ashtadhyayi::parse_sutras(dir)?;
-  let p = dir.join("Panini/gaNapAThaH/mUlam/gaNapATha.csv");
-  let text = std::fs::read_to_string(&p).with_context(|| format!("reading {p:?}"))?;
+  let text = read_indic_dict(dir, GANAPATHA)?;
   let mut out = Vec::new();
   for line in text.lines().filter(|l| !l.trim().is_empty()) {
     let f: Vec<&str> = line.split('`').map(str::trim).collect();
@@ -1401,43 +1388,6 @@ fn parse_ganapatha(dir: &Path) -> Result<Vec<Rec>> {
   Ok(out)
 }
 
-/// Cologne csl-orig English→Sanskrit file: `<L>…<k2>headword` … `<LEND>`.
-fn cologne_en(dir: &Path, rel: &str) -> Result<Vec<Rec>> {
-  let p = dir.join(rel);
-  let text = std::fs::read_to_string(&p)
-    .with_context(|| format!("reading {p:?} (run scripts/fetch-cologne.sh)"))?;
-  static HEAD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^<L>[^<]*(?:<[a-z0-9]+>[^<]*)*?<k2>([^<\n]*)").unwrap());
-  let mut out = Vec::new();
-  let mut cur: Option<(String, Vec<&str>)> = None;
-  for line in text.lines() {
-    if line.starts_with("<L>") {
-      let hw = HEAD
-        .captures(line)
-        .map(|c| c[1].trim().to_string())
-        .unwrap_or_default();
-      cur = Some((hw, Vec::new()));
-    } else if line.starts_with("<LEND>") {
-      if let Some((hw, body)) = cur.take() {
-        let joined = body.join("\n").replace("-\n-", "").replace('\n', " ");
-        let (html, en) = markup::cologne_to_html(&joined);
-        if !hw.is_empty() && !html.is_empty() {
-          out.push(Rec {
-            gloss_en: Some(format!("{hw}\n{en}")),
-            headword: hw,
-            senses: vec![html],
-            no_headword_key: true,
-            ..Default::default()
-          });
-        }
-      }
-    } else if let Some((_, body)) = cur.as_mut() {
-      body.push(line);
-    }
-  }
-  Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1465,7 +1415,7 @@ mod tests {
     let text = "अंशः|अंश\nअंशः<br>पुं*\tH1\t-\tNP\tअंश्+अच्<br>\"हिस्सा, भाग\"\n\n\
       अंशः|अंश\nअंशः<br>पुं*\tH1\t-\tNP\tअंश्+अच्<br>कंधा\n\n\
       अंश्\nअंश्<br>\"चुरा* उभ* <अंशयति>\"\tH2\tवि-अंश्\tD\t-<br>\"\"\"बांटना\"\"\"";
-    let recs = babylon_recs(text, apte_hi_senses);
+    let recs = babylon_recs(parse_babylon(text), apte_hi_senses);
     assert_eq!(recs.len(), 2);
     assert_eq!(recs[0].headword, "अंशः");
     assert_eq!(recs[0].senses, ["<i>पुं॰</i> [अंश्+अच्] हिस्सा, भाग", "कंधा"]);
@@ -1493,7 +1443,7 @@ mod tests {
       अर्द - गतौ याचने च (भ्वा० प०) अर्दति ।<br><br><b>पदविभागः - </b>धातुः<br>\
       <b>कन्नडार्थः - </b>ಬೇಡು<br><b>विस्तारः - </b>\"क\"< ख<br><br>\n\n\
       अंश\nअंश<br><br><b>पदविभागः - </b>पुल्लिङ्गः<br><b>कन्नडार्थः - </b>ಪಾಲು<br><br>";
-    let recs = babylon_recs(text, kaustubha_senses);
+    let recs = babylon_recs(parse_babylon(text), kaustubha_senses);
     assert_eq!(recs[0].headword, "अर्द");
     assert_eq!(recs[0].keys, [("ardati".into(), KeyKind::Variant)]);
     assert_eq!(
@@ -1506,25 +1456,286 @@ mod tests {
     assert_eq!(recs[1].senses, ["<i>पुल्लिङ्गः</i> ಪಾಲು"]);
   }
 
-  /// Checks against the real files; skipped where `dict_data/` is absent.
+  fn babylon(text: &str) -> Vec<Babylon> {
+    parse_babylon(text)
+  }
+
   #[test]
-  fn indic_dict_files() {
+  fn articles() {
+    let r = babylon_recs(
+      babylon(
+        "अंहस्पतिः|अंहस्पति\nअंहस्पतिः<br><br>क्षयमासः[^१] ।<br><br>[^१] **व्या**\n\n\
+         अज्|प्राज्\n- {अज्|प्राज्}<br>- अज् (अज गतौ)।<br>- 'रथात्' <b>इति</b>",
+      ),
+      article,
+    );
+    assert_eq!(r[0].headword, "अंहस्पतिः");
+    assert_eq!(r[0].keys, [("aMhaspati".into(), KeyKind::Variant)]);
+    assert_eq!(
+      r[0].senses,
+      ["क्षयमासः<sup>१</sup> ।<br><br><sup>१</sup> <b>व्या</b>"]
+    );
+    assert_eq!(r[1].keys, [("prAj".into(), KeyKind::Variant)]);
+    assert_eq!(
+      r[1].senses,
+      ["- <b>अज् / प्राज्</b><br>- अज् (अज गतौ)।<br>- 'रथात्' <b>इति</b>"]
+    );
+  }
+
+  #[test]
+  fn nyayakosha_run_in_articles() {
+    let r = nyaya_recs(
+      "विसंवादः|विसंवाद\nविसंवादः<br><br>विरुद्धवादः ।\n<विसर्गः. १ त्यागः ।\n\nनिगद :\nनिगद :<br>पाठः",
+    );
+    let names: Vec<_> = r.iter().map(|r| r.headword.as_str()).collect();
+    assert_eq!(names, ["विसंवादः", "विसर्गः", "निगदः"]);
+    assert_eq!(r[1].senses, ["१ त्यागः ।"]);
+    assert_eq!(r[2].keys, []);
+  }
+
+  #[test]
+  fn tamil() {
+    let r = tamil_recs(babylon(
+      "शरणम्|சரணம்|sharaNam\n<b>ச’ரணம்</b> : புகலிடம்.\n\n1691. मे षः|மே ஷ:|mE ShaH\n<b>மேஷ:</b> : ஆடு.\n\n\
+       चॆळ’रिः|செளரி:|cheLa’riH\n<b>சௌரி: த4</b> : x",
+    ));
+    assert_eq!(r[0].headword, "शरणम्");
+    assert!(r[0].keys.is_empty());
+    assert_eq!(r[0].senses, ["<b>ச’ரணம்</b> : புகலிடம்."]);
+    assert_eq!(r[1].headword, "मेषः");
+    assert_eq!(r[2].headword, "चौरिः");
+    assert_eq!(r[2].senses, ["<b>சௌரி: த<sup>4</sup></b> : x"]);
+  }
+
+  #[test]
+  fn thesauri() {
+    let r = amara_recs(babylon(
+      "स्वर्ग\nस्वर्ग पुं। <br><br> समानार्थक:स्वर्ग,सुर_लोक <br><br> 1।1।6।1।2 <br><br> अवयव : देवसभा",
+    ));
+    assert_eq!(
+      r[0].senses,
+      [
+        r#"स्वर्ग पुं।<br><b>समानार्थकाः</b> <a data-q="स्वर्ग">स्वर्ग</a>, <a data-q="सुर लोक">सुर लोक</a><br><span class="ref">1।1।6।1।2</span><br><b>अवयव</b> <a data-q="देवसभा">देवसभा</a>"#
+      ]
+    );
+    assert_eq!(r[0].data.as_ref().unwrap()["refs"][0], "1।1।6।1।2");
+    let r = akhyata_recs(babylon(
+      "प्राणवृत्तिषु[a]|प्राणिति|तौति(छ)\nप्राणवृत्तिषु[a]<br>1.1.5क<br>प्राणिति तौति(छ)\n\n\
+       अनादरे|अधः|करोति|तिरः|कुरुते[ab]\nअनादरे<br>1.2.3<br>अधः करोति तिरः कुरुते",
+    ));
+    assert_eq!(r[0].headword, "प्राणवृत्तिषु");
+    assert_eq!(
+      r[0].keys,
+      [
+        ("prARiti".into(), KeyKind::Syn),
+        ("tOti".into(), KeyKind::Syn)
+      ]
+    );
+    assert_eq!(
+      r[0].senses,
+      [
+        r#"<b>प्राणवृत्तिषु</b> <span class="ref">1.1.5क</span><br><a data-q="प्राणिति">प्राणिति</a>, <a data-q="तौति">तौति(छ)</a>"#
+      ]
+    );
+    assert_eq!(
+      r[1].keys,
+      [
+        ("aDaHkaroti".into(), KeyKind::Syn),
+        ("tiraHkurute".into(), KeyKind::Syn)
+      ]
+    );
+    assert_eq!(
+      r[1].senses,
+      [
+        r#"<b>अनादरे</b> <span class="ref">1.2.3</span><br><a data-q="अधः करोति">अधः करोति</a>, <a data-q="तिरः कुरुते">तिरः कुरुते</a>"#
+      ]
+    );
+    let t = tamil_recs(babylon("1551. परिचारक;|பரிசாளன்\nx"));
+    assert_eq!(t[0].headword, "परिचारक");
+  }
+
+  #[test]
+  fn padapatha() {
+    let r = padapatha_recs(babylon("अग्निमीळे\n1 1 1 a<br>अ॒ग्निमी॑ळे<br>अ॒ग्निम् ई॒ळे"));
+    assert_eq!(
+      r[0].senses,
+      [r#"<span class="ref">ऋ॰ 1.1.1a</span><br>अ॒ग्निमी॑ळे<br>अ॒ग्निम् ई॒ळे"#]
+    );
+    assert_eq!(r[0].data.as_ref().unwrap()["locations"][0]["sukta"], 1);
+  }
+
+  /// The HTML contract of `docs/api.md`: known tags only, well-formed, no
+  /// source markup left.
+  fn check_html(src: &Source, html: &str) {
+    let slug = src.slug;
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
+    static ALLOWED: LazyLock<Regex> = LazyLock::new(|| {
+      Regex::new(
+        r#"^<(?:br|/?(?:b|i|small|sup|sub)|/span|/a|span class="(?:page|ref|sa)"|span class="lost" title="[^"]*"|a data-q="[^"]+"(?: rel="[^"]*")?|a href="https?://[^"]+"(?: [a-z]+="[^"]*")*)>$"#,
+      )
+      .unwrap()
+    });
+    static LEFT: LazyLock<Regex> = LazyLock::new(|| {
+      Regex::new(
+        r"[<>¦🞄∙€━▪ⒶⒷⒸⒹⒺⓃ〔〕\u{FFFD}]|[{][#@%{]|[#@%}][}]|\[Page|Lbody|&lt;/?[A-Za-z]+ ?/?&gt;",
+      )
+      .unwrap()
+    });
+    let mut open: Vec<&str> = Vec::new();
+    for t in TAG.find_iter(html).map(|m| m.as_str()) {
+      assert!(ALLOWED.is_match(t), "{slug}: {t} in {html}");
+      let name = t.trim_matches(['<', '>', '/']);
+      let name = name.split(' ').next().unwrap();
+      if t.starts_with("</") {
+        assert_eq!(open.pop(), Some(name), "{slug}: {html}");
+      } else if name != "br" {
+        open.push(name);
+      }
+    }
+    assert!(open.is_empty(), "{slug}: unclosed {open:?} in {html}");
+    let text = TAG.replace_all(html, " ");
+    assert!(!text.contains(['<', '>', '\u{FFFD}']), "{slug}: {text}");
+    // Stray braces and quoted HTML tags are text in the other sources.
+    let cologne = src.files[0].starts_with("v2/cologne/");
+    assert!(
+      !cologne || LEFT.find(&text).is_none(),
+      "{slug}: {:?} left in {text}",
+      LEFT.find(&text)
+    );
+    // Bare SLP1 bodies must come out entirely in Devanagari.
+    if matches!(slug, "vacaspatyam" | "kalpadruma") {
+      let text = text.replace("&quot;", "").replace("[p.", "");
+      let latin = text.split_once("saṃntuH").is_none()
+        && text.split_whitespace().any(|w| {
+          // Page references: `0035-b]`
+          !w.starts_with(|c: char| c.is_ascii_digit())
+            && w.contains(|c: char| c.is_ascii_alphabetic())
+        });
+      assert!(!latin, "{slug}: {text}");
+    }
+  }
+
+  /// Every work against the real files (skipped where they are absent): entry
+  /// counts, headwords, keys and the HTML of every sense. `cargo test --lib
+  /// v2_files -- --nocapture` prints the counts.
+  #[test]
+  fn v2_files() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("dict_data");
-    if !dir.join("indic-dict").exists() {
+    if !dir.join("v2/cologne").exists() {
       return;
     }
-    let all = all();
-    let parse = |slug: &str| (all.iter().find(|s| s.slug == slug).unwrap().parse)(&dir).unwrap();
-    for (slug, n) in [("apte-hi", 63808), ("shabdartha-kaustubha", 46938)] {
-      let mut recs = parse(slug);
-      recs.retain(|r| !r.senses.is_empty()); // as the importer does (गु is blank)
-      assert_eq!(recs.len(), n, "{slug}");
-      for r in &recs {
-        assert!(!r.headword.is_empty() && has_devanagari(&r.headword));
-        for s in &r.senses {
-          assert!(!s.contains('\t') && !s.contains("&amp;lt;"), "{s}");
+    // What `load_ctx` builds: roots by lookup key.
+    let mut roots: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    for (i, d) in ashtadhyayi::parse_dhatus(&dir).unwrap().iter().enumerate() {
+      for k in crate::translit::root_variants(&d.root_slp1, &deva_key(&d.upadesha)) {
+        let v = roots.entry(k).or_default();
+        if !v.contains(&i) {
+          v.push(i);
         }
       }
     }
+    let check = |src: &Source| -> (usize, usize) {
+      let mut recs = (src.parse)(&dir).unwrap();
+      recs.retain(|r| !r.senses.is_empty()); // as the importer does
+      let mut linked = 0;
+      for r in &recs {
+        let slug = src.slug;
+        assert!(!r.headword.trim().is_empty(), "{slug}: {:?}", r.senses);
+        if src.src_lang == "sa" {
+          assert!(
+            has_devanagari(&r.headword) || slug == "ganapatha",
+            "{slug}: {}",
+            r.headword
+          );
+        }
+        for (k, _) in &r.keys {
+          assert!(
+            k.chars().all(|c| c.is_ascii_alphabetic()),
+            "{slug}: key {k:?} of {}",
+            r.headword
+          );
+        }
+        // Works without English in part of the entries.
+        let partly = matches!(slug, "bloomfield" | "sutrartha-en");
+        if (src.tgt_lang == "en" || src.src_lang == "en") && !partly {
+          assert!(r.gloss_en.is_some(), "{slug}: {}", r.headword);
+        }
+        for s in &r.senses {
+          assert!(!s.trim().is_empty(), "{slug}: {}", r.headword);
+          check_html(src, s);
+        }
+        linked += r
+          .dhatu_root_key
+          .as_ref()
+          .and_then(|k| roots.get(k))
+          .is_some_and(|v| v.len() == 1) as usize;
+      }
+      (recs.len(), linked)
+    };
+    let all = all();
+    assert_eq!(all.len(), COUNTS.len());
+    let results: Vec<_> = std::thread::scope(|s| {
+      let jobs: Vec<_> = all.iter().map(|src| s.spawn(|| check(src))).collect();
+      jobs.into_iter().map(|j| j.join()).collect()
+    });
+    let mut wrong = Vec::new();
+    for (src, r) in all.iter().zip(results) {
+      let (n, linked) = r.unwrap_or_else(|_| panic!("{}", src.slug));
+      println!(
+        "{:<24} {n:>7} entries {linked:>5} linked to dhātus",
+        src.slug
+      );
+      let expected = COUNTS.iter().find(|c| c.0 == src.slug).map(|c| (c.1, c.2));
+      if expected != Some((n, linked)) {
+        wrong.push((src.slug, n, linked));
+      }
+    }
+    assert!(wrong.is_empty(), "counts changed: {wrong:?}");
   }
+
+  /// slug, entries, entries linked to a Dhātupāṭha root by name
+  const COUNTS: [(&str, usize, usize); 42] = [
+    ("mw", 202928, 0),
+    ("apte", 90176, 0),
+    ("apte-hi", 63808, 0),
+    ("shabdartha-kaustubha", 46938, 0),
+    ("samskritam-tamizham", 4056, 0),
+    ("macdonell", 20117, 0),
+    ("shabda-sagara", 46830, 0),
+    ("bhsd", 17780, 0),
+    ("vacaspatyam", 48931, 0),
+    ("kalpadruma", 40886, 0),
+    ("nyayakosha", 2060, 0),
+    ("upasargarthachandrika", 4301, 0),
+    ("amarakosha", 10701, 0),
+    ("abhidhanachintamani", 4619, 0),
+    ("abhidhanaratnamala", 7904, 0),
+    ("akhyatachandrika", 409, 0),
+    ("indowordnet", 18567, 0),
+    ("ranade-vedic-rituals", 7368, 0),
+    ("computer-shrikanta", 1498, 0),
+    ("apte-en", 11359, 0),
+    ("mw-en", 32378, 0),
+    ("borooah-en", 24609, 0),
+    ("dhatupatha", 2259, 0),
+    ("madhaviya-dhatuvrtti", 1434, 807),
+    ("kshiratarangini", 1454, 818),
+    ("dhatupradipa", 1491, 846),
+    ("krdanta-rupa-mala", 1703, 1217),
+    ("ganapatha", 241, 0),
+    ("sutrartha-en", 3983, 0),
+    ("vasu-en", 3983, 0),
+    ("sutra-prayogas", 1710, 0),
+    ("kashika", 3983, 0),
+    ("varttika", 516, 0),
+    ("mahabhashya", 1702, 0),
+    ("nyasa", 3432, 0),
+    ("laghu-kaumudi", 1254, 0),
+    ("balamanorama", 2914, 0),
+    ("tattvabodhini", 2477, 0),
+    ("rv-padapatha", 39831, 0),
+    ("rv-padasvara", 29683, 0),
+    ("bloomfield", 88835, 0),
+    ("purana-index", 11884, 0),
+  ];
 }

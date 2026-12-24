@@ -1,10 +1,14 @@
-//! Data importer: `dict_data/` (StarDict, TSV, JSON, Babylon) → Postgres.
+//! Data importer: `dict_data/v2/` (Cologne text, JSON, Babylon, TSV) → Postgres.
+//! Only the Heritage inflection tables still come from the older StarDict
+//! bundle in `dict_data/`.
 //!
 //! Each work is replaced atomically in its own transaction (delete + COPY),
 //! and skipped when the sha256 of its source files (plus [`IMPORTER_VERSION`])
 //! is unchanged, unless `--force`.
 
 pub mod ashtadhyayi;
+pub mod cologne;
+pub mod indowordnet;
 pub mod markup;
 pub mod paradigms;
 pub mod sources;
@@ -21,7 +25,7 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Bump when parsing/normalization changes so every work is re-imported.
-pub const IMPORTER_VERSION: &str = "10";
+pub const IMPORTER_VERSION: &str = "12";
 
 // ------------------------------------------------------------ COPY helpers
 

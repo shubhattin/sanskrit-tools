@@ -315,7 +315,7 @@ export type LakaraTable = {
     lakara: LakaraId;
 };
 
-export type Lang = 'sa' | 'en' | 'hi' | 'kn';
+export type Lang = 'sa' | 'en' | 'hi' | 'kn' | 'ta';
 
 export type LingaId = 'pum' | 'stri' | 'napumsaka';
 

@@ -1,12 +1,21 @@
-import type { ReactNode } from 'react';
-import { Link } from '@tanstack/react-router';
+import { useState, type ReactNode } from 'react';
+import { SutraQuickSheet } from '@/components/dict/quick-view';
 import { sutraIdIn } from '@/lib/ashtadhyayi';
 
 const MARKUP = /<b>(.*?)<\/b>|<<(.+?)>>(?:\s*\[\[([\d.]+)\]\])?|\[\[([\d.]+)\]\]/gs;
 
-const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+const linkClass =
+  'inline font-medium text-primary underline decoration-primary/40 decoration-dotted underline-offset-4 transition-colors hover:decoration-primary focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
 
-function SutraRef({ number, children }: { number: string; children?: string }) {
+function SutraRef({
+  number,
+  children,
+  onOpen
+}: {
+  number: string;
+  children?: string;
+  onOpen: (id: string) => void;
+}) {
   const id = sutraIdIn(number);
   const text = (
     <>
@@ -16,15 +25,15 @@ function SutraRef({ number, children }: { number: string; children?: string }) {
     </>
   );
   return id ? (
-    <Link to="/sutra/$id" params={{ id }} className={linkClass}>
+    <button type="button" onClick={() => onOpen(id)} className={linkClass}>
       {text}
-    </Link>
+    </button>
   ) : (
     <span>{text}</span>
   );
 }
 
-function render(text: string): ReactNode[] {
+function render(text: string, onOpen: (id: string) => void): ReactNode[] {
   const out: ReactNode[] = [];
   let at = 0;
   for (const m of text.matchAll(MARKUP)) {
@@ -34,12 +43,12 @@ function render(text: string): ReactNode[] {
     if (bold !== undefined)
       out.push(
         <strong key={key} className="font-semibold text-foreground">
-          {render(bold)}
+          {render(bold, onOpen)}
         </strong>
       );
     else if (cited !== undefined && number)
       out.push(
-        <SutraRef key={key} number={number}>
+        <SutraRef key={key} number={number} onOpen={onOpen}>
           {cited}
         </SutraRef>
       );
@@ -49,7 +58,7 @@ function render(text: string): ReactNode[] {
           {cited}
         </span>
       );
-    else if (bare) out.push(<SutraRef key={key} number={bare} />);
+    else if (bare) out.push(<SutraRef key={key} number={bare} onOpen={onOpen} />);
     at = m.index + all.length;
   }
   if (at < text.length) out.push(text.slice(at));
@@ -57,21 +66,31 @@ function render(text: string): ReactNode[] {
 }
 
 /**
- * ashtadhyayi.com's text markup as elements: `<b>…</b>`, and `<<sūtra>> [[6.1.77]]` as a link to
- * the sūtra. Anything else stays plain text.
+ * ashtadhyayi.com's text markup as elements: `<b>…</b>`, and `<<sūtra>> [[6.1.77]]` opening the
+ * sūtra sheet in place. Anything else stays plain text.
  */
 export function AshtaText({ text }: { text: string }) {
+  const [openSutraId, setOpenSutraId] = useState<string | null>(null);
   const paragraphs = text
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter(Boolean);
   return (
-    <div className="flex flex-col gap-3 font-devanagari text-base leading-relaxed text-foreground/85">
-      {paragraphs.map((p, i) => (
-        <p key={i} className="whitespace-pre-line">
-          {render(p)}
-        </p>
-      ))}
-    </div>
+    <>
+      <div className="flex flex-col gap-3 font-devanagari text-base leading-relaxed text-foreground/85">
+        {paragraphs.map((p, i) => (
+          <p key={i} className="whitespace-pre-line">
+            {render(p, setOpenSutraId)}
+          </p>
+        ))}
+      </div>
+      <SutraQuickSheet
+        sutraId={openSutraId}
+        open={openSutraId !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenSutraId(null);
+        }}
+      />
+    </>
   );
 }

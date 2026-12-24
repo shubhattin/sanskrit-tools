@@ -42,7 +42,7 @@ export const dictKind = pgEnum('dict_kind', [
   'concordance',
 ]);
 
-export const lang = pgEnum('lang', ['sa', 'en', 'hi', 'kn']);
+export const lang = pgEnum('lang', ['sa', 'en', 'hi', 'kn', 'ta']);
 
 export const keyKind = pgEnum('key_kind', [
   /** The display headword itself */
@@ -249,7 +249,7 @@ export const agentChats = pgTable(
     /** Same id `useChat` uses on the client. */
     id: text().primaryKey(),
     title: text().notNull().default(''),
-    /** Model of the latest turn (`gpt-6-luna` | `claude-sonnet-5.5`); can change mid-chat. */
+    /** Model of the latest turn (`gemini-helium` | `gpt-6-luna` | `claude-sonnet-5.5`); can change mid-chat. */
     model: text().notNull(),
     /** Dictionary slugs the agent searches by default (the reader's search preference). */
     dicts: text().array().notNull().default(sql`'{}'::text[]`),

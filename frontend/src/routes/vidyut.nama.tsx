@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { PlusIcon, ShapesIcon, XIcon } from 'lucide-react';
+import { GrammarTerm, TermInfoIcon } from '@/components/grammar/term-info';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -21,6 +22,7 @@ import {
 } from '@/components/ui/empty';
 import { DevaInput, ErrorNote, LoadingBlock, Segmented } from '@/components/vidyut/controls';
 import { FormButton } from '@/components/vidyut/derivation';
+import { DeclineButton, useDeclensionSheet } from '@/components/vidyut/dhatu-forms';
 import { FormSuggestions } from '@/components/vidyut/words';
 import { FormsTable } from '@/components/vidyut/forms-table';
 import { searchString } from '@/lib/search-params';
@@ -40,6 +42,12 @@ import { cn } from '@/lib/utils';
 
 type Tab = 'sup' | 'stri' | 'tad' | 'sam';
 const TABS: Tab[] = ['sup', 'stri', 'tad', 'sam'];
+const TAB_TERM: Record<Tab, string> = {
+  sup: 'सुबन्तम्',
+  stri: 'स्त्रीप्रत्ययः',
+  tad: 'तद्धितः',
+  sam: 'समासः'
+};
 
 interface NamaSearch {
   stem?: string;
@@ -101,15 +109,18 @@ function NamaTool() {
           className="sm:max-w-sm"
           autoFocus={!stem}
         />
-        <Segmented
-          label="Liṅga"
-          value={linga}
-          onChange={(l) => set({ linga: l === 'pum' ? undefined : l })}
-          options={LINGAS.map((l) => ({
-            id: l.id,
-            label: <span className="font-devanagari">{l.label}</span>
-          }))}
-        />
+        <div className="flex items-center gap-0.5">
+          <Segmented
+            label="Liṅga"
+            value={linga}
+            onChange={(l) => set({ linga: l === 'pum' ? undefined : l })}
+            options={LINGAS.map((l) => ({
+              id: l.id,
+              label: <span className="font-devanagari">{l.label}</span>
+            }))}
+          />
+          <TermInfoIcon term={LINGA_LABEL[linga]} side="bottom" />
+        </div>
       </div>
       {search.from && stem ? (
         <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -149,30 +160,33 @@ function NamaTool() {
           value={search.tab ?? 'sup'}
           onValueChange={(v) => set({ tab: v === 'sup' ? undefined : (v as Tab) })}
         >
-          <TabsList className="h-auto flex-wrap">
-            <TabsTrigger value="sup">
-              Declension <span className="font-devanagari text-xs">सुबन्तम्</span>
-            </TabsTrigger>
-            <TabsTrigger value="stri">
-              Feminine <span className="font-devanagari text-xs">स्त्रीप्रत्ययः</span>
-            </TabsTrigger>
-            <TabsTrigger value="tad">
-              Taddhita <span className="font-devanagari text-xs">तद्धितः</span>
-            </TabsTrigger>
-            <TabsTrigger value="sam">
-              Compound <span className="font-devanagari text-xs">समासः</span>
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="sup" className="pt-2">
+          <div className="flex items-center gap-1">
+            <TabsList className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto">
+              <TabsTrigger value="sup" className="h-7 flex-none px-3">
+                Declension <span className="font-devanagari text-xs">सुबन्तम्</span>
+              </TabsTrigger>
+              <TabsTrigger value="stri" className="h-7 flex-none px-3">
+                Feminine <span className="font-devanagari text-xs">स्त्रीप्रत्ययः</span>
+              </TabsTrigger>
+              <TabsTrigger value="tad" className="h-7 flex-none px-3">
+                Taddhita <span className="font-devanagari text-xs">तद्धितः</span>
+              </TabsTrigger>
+              <TabsTrigger value="sam" className="h-7 flex-none px-3">
+                Compound <span className="font-devanagari text-xs">समासः</span>
+              </TabsTrigger>
+            </TabsList>
+            <TermInfoIcon term={TAB_TERM[search.tab ?? 'sup']} />
+          </div>
+          <TabsContent value="sup" className="animate-surface pt-2">
             <Declension stem={stemArgs} linga={linga} />
           </TabsContent>
-          <TabsContent value="stri" className="pt-2">
+          <TabsContent value="stri" className="animate-surface pt-2">
             <Feminine stem={stemArgs} />
           </TabsContent>
-          <TabsContent value="tad" className="pt-2">
+          <TabsContent value="tad" className="animate-surface pt-2">
             <Taddhitas stem={stem} />
           </TabsContent>
-          <TabsContent value="sam" className="pt-2">
+          <TabsContent value="sam" className="animate-surface pt-2">
             <Compound key={stem} first={stem} />
           </TabsContent>
         </Tabs>
@@ -203,9 +217,12 @@ function Declension({ stem, linga }: { stem: StemArgs; linga: LingaId }) {
     <FormsTable
       className="max-w-3xl"
       caption={
-        <span className="font-devanagari text-base">
-          {name}{' '}
-          <span className="text-sm font-normal text-muted-foreground">· {LINGA_LABEL[linga]}</span>
+        <span className="flex items-baseline gap-2 px-0.5 font-devanagari text-xl">
+          {name}
+          <GrammarTerm
+            term={LINGA_LABEL[linga]}
+            className="text-sm font-normal text-muted-foreground"
+          />
         </span>
       }
       rows={VIBHAKTIS.map((v) => v.label)}
@@ -227,6 +244,7 @@ function Declension({ stem, linga }: { stem: StemArgs; linga: LingaId }) {
 
 function Feminine({ stem }: { stem: StemArgs }) {
   const q = useQuery(stryantaQuery(stem));
+  const { decline, sheet } = useDeclensionSheet();
   if (q.isPending) return <LoadingBlock rows={1} label="Deriving feminine stems" />;
   if (q.isError) return <ErrorNote error={q.error} />;
   return (
@@ -245,13 +263,12 @@ function Feminine({ stem }: { stem: StemArgs }) {
                 context="स्त्रीप्रत्ययः"
                 className="text-lg"
               />
-              <Link
-                to="/vidyut/nama"
-                search={{ stem: f, linga: 'stri' }}
-                className="ml-auto text-xs text-primary hover:underline"
-              >
-                Decline →
-              </Link>
+              <DeclineButton
+                className="ml-auto self-center"
+                onClick={() =>
+                  decline({ stem: { kind: 'basic', stem: f }, linga: 'stri', lingas: ['stri'] })
+                }
+              />
             </li>
           ))}
         </ul>
@@ -259,12 +276,14 @@ function Feminine({ stem }: { stem: StemArgs }) {
       <p className="text-xs text-muted-foreground">
         Declining a masculine stem in स्त्रीलिङ्गम् also adds the feminine suffix on the way (अज → अजा).
       </p>
+      {sheet}
     </div>
   );
 }
 
 function Taddhitas({ stem }: { stem: string }) {
   const q = useQuery(taddhitaQuery(stem));
+  const { decline, sheet } = useDeclensionSheet();
   const [all, setAll] = useState(false);
   if (q.isPending) return <LoadingBlock rows={5} label="Deriving taddhitas" />;
   if (q.isError) return <ErrorNote error={q.error} />;
@@ -273,11 +292,14 @@ function Taddhitas({ stem }: { stem: string }) {
   const shown = all ? [...common, ...rest] : common;
   return (
     <div className="flex flex-col gap-2">
-      <ul className="grid grid-cols-1 gap-x-6 rounded-xl border bg-card px-3 md:grid-cols-2">
+      <ul className="grid grid-cols-1 overflow-hidden rounded-xl border bg-card md:grid-cols-2">
         {shown.map((t) => {
           const spec: StemArgs = { kind: 'taddhitanta', stem, taddhita: t.taddhita };
           return (
-            <li key={t.taddhita} className="flex flex-wrap items-baseline gap-x-3 border-b py-2">
+            <li
+              key={t.taddhita}
+              className="-mb-px flex items-center gap-x-3 border-b px-4 py-2 transition-colors hover:bg-primary/5"
+            >
               <span className="w-32 shrink-0">
                 <span className="font-devanagari font-medium">{t.label}</span>
                 {t.gloss ? (
@@ -286,7 +308,7 @@ function Taddhitas({ stem }: { stem: string }) {
                   </span>
                 ) : null}
               </span>
-              <span className="flex flex-1 flex-wrap gap-x-2">
+              <span className="flex min-w-0 flex-1 flex-wrap gap-x-3">
                 {t.forms.map((f) => (
                   <FormButton
                     key={f}
@@ -297,13 +319,9 @@ function Taddhitas({ stem }: { stem: string }) {
                   />
                 ))}
               </span>
-              <Link
-                to="/vidyut/nama"
-                search={{ stem: t.forms[0], from: spec, linga: t.linga }}
-                className="text-xs text-primary hover:underline"
-              >
-                Decline →
-              </Link>
+              <DeclineButton
+                onClick={() => decline({ stem: spec, label: t.forms.join(' / '), linga: t.linga })}
+              />
             </li>
           );
         })}
@@ -313,6 +331,7 @@ function Taddhitas({ stem }: { stem: string }) {
           {all ? 'Common suffixes only' : `All suffixes that apply (${q.data.length})`}
         </Button>
       ) : null}
+      {sheet}
     </div>
   );
 }
@@ -334,20 +353,24 @@ function Compound({ first }: { first: string }) {
     setMembers((ms) => ms.map((m, j) => (j === i ? { ...m, ...patch } : m)));
   const ready = members.every((m) => m.stem.trim());
   const usesCase = kind === 'tatpurusha';
+  const { decline, sheet } = useDeclensionSheet();
 
   return (
     <div className="flex max-w-3xl flex-col gap-3">
-      <Segmented
-        size="sm"
-        label="Samāsa type"
-        value={kind}
-        onChange={setKind}
-        options={SAMASAS.map((s) => ({
-          id: s.id,
-          hint: s.hint,
-          label: <span className="font-devanagari">{s.label}</span>
-        }))}
-      />
+      <div className="flex items-center gap-0.5">
+        <Segmented
+          size="sm"
+          label="Samāsa type"
+          value={kind}
+          onChange={setKind}
+          options={SAMASAS.map((s) => ({
+            id: s.id,
+            hint: s.hint,
+            label: <span className="font-devanagari">{s.label}</span>
+          }))}
+        />
+        <TermInfoIcon term={SAMASAS.find((s) => s.id === kind)!.label} />
+      </div>
       <ol className="flex flex-col gap-2">
         {members.map((m, i) => (
           <li key={i} className="flex items-center gap-2">
@@ -437,24 +460,26 @@ function Compound({ first }: { first: string }) {
                   className="text-xl font-semibold"
                 />
               ))}
-              <Link
-                to="/vidyut/nama"
-                search={{
-                  stem: q.data.stems[0],
-                  from: samasaStem(asked),
-                  linga: q.data.words[0]?.linga
-                }}
-                className="ml-auto text-xs text-primary hover:underline"
-              >
-                Decline →
-              </Link>
+              <DeclineButton
+                className="ml-auto self-center"
+                onClick={() =>
+                  decline({
+                    stem: samasaStem(asked),
+                    label: q.data.stems.join(' / '),
+                    linga: q.data.words[0]?.linga,
+                    lingas: q.data.words.map((w) => w.linga)
+                  })
+                }
+              />
             </div>
             <div className="flex flex-wrap gap-x-5 gap-y-1">
               {q.data.words.map((w) => (
                 <span key={w.linga} className="flex items-baseline gap-1.5">
-                  <span className="font-devanagari text-xs text-muted-foreground">
-                    {LINGAS.find((l) => l.id === w.linga)?.short}
-                  </span>
+                  <GrammarTerm
+                    term={LINGA_LABEL[w.linga]}
+                    label={LINGAS.find((l) => l.id === w.linga)?.short}
+                    className="font-devanagari text-xs text-muted-foreground"
+                  />
                   {w.forms.map((f) => (
                     <FormButton
                       key={f}
@@ -475,6 +500,7 @@ function Compound({ first }: { first: string }) {
           </div>
         )
       ) : null}
+      {sheet}
     </div>
   );
 }

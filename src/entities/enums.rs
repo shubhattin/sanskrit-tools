@@ -36,6 +36,8 @@ pub enum Lang {
   Hi,
   #[sea_orm(string_value = "kn")]
   Kn,
+  #[sea_orm(string_value = "ta")]
+  Ta,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]

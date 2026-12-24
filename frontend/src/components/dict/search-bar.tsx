@@ -116,9 +116,8 @@ export function SearchBar({
           } else submit(text.trim());
         }}
         className={cn(
-          'group/search relative rounded-2xl border bg-card/90 shadow-lg shadow-black/5 backdrop-blur-sm transition-all duration-200',
-          'focus-within:border-primary/50 focus-within:ring-4 focus-within:shadow-primary/10 focus-within:ring-primary/10',
-          'dark:shadow-black/30'
+          'group/search relative rounded-2xl border bg-card shadow-(--elevation-1) transition-[border-color,box-shadow] duration-200',
+          'focus-within:border-primary/55 focus-within:shadow-[0_0_0_4px_oklch(from_var(--primary)_l_c_h/0.1),var(--elevation-2)]'
         )}
       >
         <div className="flex items-center gap-2 px-3 sm:px-4">
@@ -191,12 +190,12 @@ export function SearchBar({
           <button
             type="submit"
             aria-label="Search"
-            className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-primary to-teal-500 text-primary-foreground shadow-md shadow-primary/25 transition-all hover:scale-105 hover:shadow-primary/40 active:scale-95 sm:size-10"
+            className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-[background-color,scale] hover:bg-primary/88 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none active:scale-95 sm:size-10"
           >
             <ArrowRightIcon className="size-4 sm:size-5" aria-hidden />
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-dashed px-2.5 py-2 sm:px-3">
+        <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 sm:px-3 sm:pb-3">
           <div
             role="radiogroup"
             aria-label="Search mode"
@@ -230,15 +229,10 @@ export function SearchBar({
               </button>
             ))}
           </div>
-          <DictionaryPicker
-            dictionaries={dictionaries}
-            selected={selected}
-            prefs={prefs}
-            mode={value.mode}
-          />
+          <DictionaryPicker dictionaries={dictionaries} selected={selected} prefs={prefs} />
           <SearchOptions prefs={prefs} mode={value.mode} />
           <span
-            className="ml-auto hidden items-center gap-1 pr-1 text-[11px] leading-none text-muted-foreground sm:flex"
+            className="ml-auto hidden items-center gap-1 pr-1 text-[11px] leading-none text-muted-foreground opacity-0 transition-opacity group-focus-within/search:opacity-100 md:flex"
             title="↑ / ↓ switch between Sanskrit and English (Alt+X also works). With suggestions open, ↑ / ↓ move through them."
           >
             <Kbd>↑</Kbd>
@@ -248,7 +242,7 @@ export function SearchBar({
         </div>
       </form>
       {showSuggest ? (
-        <div className="absolute inset-x-0 top-full z-50 mt-2 animate-in overflow-hidden rounded-xl border bg-popover shadow-xl duration-150 fade-in-0 slide-in-from-top-1">
+        <div className="absolute inset-x-0 top-full z-50 mt-2 animate-in overflow-hidden rounded-2xl border bg-popover shadow-(--elevation-3) duration-150 fade-in-0 slide-in-from-top-1">
           <Command
             label="Suggestions"
             shouldFilter={false}

@@ -6,7 +6,8 @@ plus web search.
 
 - Backend: `src/agent/` (Rust, [aisdk](https://aisdk.rs) tool loop) + `src/routes/agent.rs`.
 - Models (OpenRouter, default reasoning, no reasoning parameter sent):
-  `gpt-6-luna` → `openai/gpt-6-luna` (default), `claude-sonnet-5.5` → `anthropic/claude-sonnet-5.5`.
+  `gemini-helium` → `google/gemini-helium` (default), `gpt-6-luna` → `openai/gpt-6-luna`,
+  `claude-sonnet-5.5` → `anthropic/claude-sonnet-5.5`.
 - Model calls use OpenRouter's **Responses API** (`/api/v1/responses`).
 - Web search: the `web_search` function tool, through OpenAI's Responses API with its native
   `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs; the same
@@ -33,7 +34,7 @@ plus web search.
 - `message`: only the new user `UIMessage` (`{ id, role: 'user', parts: [{ type: 'text', text }] }`);
   history is loaded from the database. Resending a stored message id (regenerate) replays the
   history up to that message and replaces what followed.
-- `model`: `'gpt-6-luna' | 'claude-sonnet-5.5'`.
+- `model`: `'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5'`.
 - `dicts`: the reader's preferred dictionary slugs (home-page search preference). The agent
   searches these by default; it may search any other dictionary when useful or when asked.
 - A message sent while a reply is still generating stops that reply first.
@@ -43,7 +44,7 @@ plus web search.
   polls the chat until the saved reply lands).
 
 ```ts
-type AgentModelId = 'gpt-6-luna' | 'claude-sonnet-5.5';
+type AgentModelId = 'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5';
 
 interface AgentChatSummary {
   id: string; title: string; model: AgentModelId; streaming: boolean;

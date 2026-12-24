@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Link, useLocation, useRouterState } from '@tanstack/react-router';
+import { Link, useHydrated, useLocation, useRouterState } from '@tanstack/react-router';
 import { useIsFetching } from '@tanstack/react-query';
 import {
   BotIcon,
   LeafIcon,
+  LibraryBigIcon,
   MenuIcon,
   MonitorIcon,
   MoonIcon,
@@ -40,6 +41,13 @@ const NAV = [
     exact: true
   },
   {
+    to: '/dict',
+    label: 'Kośas',
+    hint: 'Browse & choose dictionaries',
+    icon: LibraryBigIcon,
+    exact: false
+  },
+  {
     to: '/sutra',
     label: 'Sūtras',
     hint: 'Aṣṭādhyāyī with commentaries',
@@ -69,6 +77,9 @@ const THEMES: { v: Theme; label: string; icon: typeof SunIcon }[] = [
   { v: 'system', label: 'System', icon: MonitorIcon }
 ];
 
+/** `exact`: only that very path (`/` is a prefix of every other one). The query never matters. */
+const activeOptions = (exact: boolean) => ({ exact, includeSearch: false });
+
 function useIsActive() {
   const { pathname } = useLocation();
   return (to: string, exact: boolean) =>
@@ -80,7 +91,7 @@ export function LogoMark({ className }: { className?: string }) {
     <span
       aria-hidden
       className={cn(
-        'grid size-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-primary via-teal-500 to-sky-500 font-devanagari text-lg leading-none font-bold text-white shadow-md shadow-primary/30',
+        'grid size-8 shrink-0 place-items-center rounded-xl bg-linear-to-br from-emerald-500 via-teal-600 to-indigo-600 font-devanagari text-lg leading-none font-bold text-white shadow-md ring-1 shadow-primary/25 ring-white/20 ring-inset',
         className
       )}
     >
@@ -95,7 +106,7 @@ function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label="Theme" title="Theme" />}
+        render={<Button variant="ghost" size="icon" aria-label="Theme" title="Theme" />}
       >
         <Icon className="size-4" aria-hidden />
       </DropdownMenuTrigger>
@@ -128,7 +139,7 @@ function MobileNav({ showAgent }: { showAgent: boolean }) {
       </Button>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-[82%] max-w-xs gap-0 p-0">
-          <SheetHeader className="flex-row items-center gap-3 border-b bg-gradient-to-br from-primary/10 via-transparent to-sky-500/10 p-4">
+          <SheetHeader className="flex-row items-center gap-3 border-b bg-linear-to-br from-primary/12 via-transparent to-saffron/12 p-4">
             <LogoMark className="size-10 text-xl" />
             <div>
               <SheetTitle className="font-devanagari text-lg font-bold">शब्दकोशः</SheetTitle>
@@ -142,19 +153,22 @@ function MobileNav({ showAgent }: { showAgent: boolean }) {
                 <Link
                   key={to}
                   to={to}
+                  activeOptions={activeOptions(exact)}
                   onClick={() => setOpen(false)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors',
+                    'group flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors',
                     active
-                      ? 'bg-primary/10 text-foreground'
+                      ? 'bg-primary/10 text-foreground ring-1 ring-primary/20 ring-inset'
                       : 'text-muted-foreground hover:bg-muted'
                   )}
                 >
                   <span
                     className={cn(
-                      'grid size-9 place-items-center rounded-lg',
-                      active ? 'bg-primary text-primary-foreground' : 'bg-muted'
+                      'grid size-9 shrink-0 place-items-center rounded-lg transition-colors',
+                      active
+                        ? 'bg-primary text-primary-foreground shadow-sm shadow-primary/30'
+                        : 'bg-muted group-hover:text-primary'
                     )}
                   >
                     <Icon className="size-4" aria-hidden />
@@ -190,7 +204,7 @@ function MobileNav({ showAgent }: { showAgent: boolean }) {
               ))}
             </div>
             <p className="mt-4 text-[11px] leading-relaxed text-muted-foreground">
-              Data: Arsha Drishti StarDict bundle · Cologne CDSL · Sanskrit Heritage · JNU
+              Data: Cologne CDSL · ashtadhyayi.com · indic-dict · IndoWordNet · Sanskrit Heritage
             </p>
           </div>
         </SheetContent>
@@ -213,7 +227,7 @@ function LoadingBar() {
       )}
     >
       {on ? (
-        <div className="progress-indeterminate h-full w-1/2 rounded-full bg-gradient-to-r from-primary via-teal-400 to-sky-400" />
+        <div className="progress-indeterminate h-full w-1/2 rounded-full bg-linear-to-r from-primary via-saffron to-iris" />
       ) : null}
     </div>
   );
@@ -221,17 +235,22 @@ function LoadingBar() {
 
 export function Header() {
   const isActive = useIsActive();
+  // The static shell is prerendered at `/`, and hydration never repairs attributes: on any other
+  // page "Search" would keep its highlight and aria-current. Mark nothing until hydrated, then
+  // mount the nav afresh (its key).
+  const hydrated = useHydrated();
   // The agent is admin-gated: hide its link until a session resolves to a user.
   const { data } = authClient.useSession();
   const showAgent = (data?.user ?? null) !== null;
   const nav = showAgent ? NAV : NAV.filter((item) => item.to !== '/agent');
   return (
-    <header className="sticky top-0 z-40 border-b border-border/60 bg-background/75 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
+    <header className="glass-surface sticky top-0 z-40 border-b border-border/70 [--popover:var(--background)]">
       <div className="mx-auto flex h-14 max-w-7xl items-center gap-2 px-3 sm:px-6">
         <MobileNav showAgent={showAgent} />
         <Link
           to="/"
           search={{}}
+          activeOptions={activeOptions(true)}
           className="group flex min-w-0 items-center gap-2.5"
           aria-label="Home"
         >
@@ -243,22 +262,27 @@ export function Header() {
             </span>
           </span>
         </Link>
-        <nav aria-label="Primary" className="ml-4 hidden items-center gap-1 md:flex">
+        <nav
+          key={hydrated ? 'live' : 'shell'}
+          aria-label="Primary"
+          className="ml-2 hidden items-center gap-1 md:flex lg:ml-4"
+        >
           {nav.map(({ to, label, icon: Icon, exact }) => {
-            const active = isActive(to, exact);
+            const active = hydrated && isActive(to, exact);
             return (
               <Link
                 key={to}
                 to={to}
+                activeOptions={activeOptions(exact)}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'relative flex h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors',
+                  'flex h-8 items-center gap-1.5 rounded-full px-2.5 text-sm font-medium ring-1 transition-[color,background-color,box-shadow] duration-200 ring-inset lg:px-3',
                   active
-                    ? 'bg-primary/10 text-primary'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    ? 'bg-primary/12 text-primary shadow-sm shadow-primary/10 ring-primary/25'
+                    : 'text-muted-foreground ring-transparent hover:bg-foreground/5 hover:text-foreground'
                 )}
               >
-                <Icon className="size-4" aria-hidden />
+                <Icon className="size-4 max-lg:hidden" aria-hidden />
                 {label}
               </Link>
             );

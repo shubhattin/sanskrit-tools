@@ -5,43 +5,52 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.9751 0.0127 244.2507);
-  --foreground: oklch(0.3729 0.0306 259.7328);
+  --background: oklch(0.982 0.006 92);
+  --foreground: oklch(0.305 0.036 268);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.3729 0.0306 259.7328);
+  --card-foreground: oklch(0.305 0.036 268);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.3729 0.0306 259.7328);
+  --popover-foreground: oklch(0.305 0.036 268);
   --primary: oklch(0.52 0.15 150);
   --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.9514 0.025 236.8242);
-  --secondary-foreground: oklch(0.4461 0.0263 256.8018);
-  --muted: oklch(0.967 0.0029 264.5419);
-  --muted-foreground: oklch(0.551 0.0234 264.3637);
-  --accent: oklch(0.9505 0.0507 163.0508);
-  --accent-foreground: oklch(0.3729 0.0306 259.7328);
+  --secondary: oklch(0.948 0.014 165);
+  --secondary-foreground: oklch(0.39 0.035 200);
+  --muted: oklch(0.961 0.006 92);
+  --muted-foreground: oklch(0.505 0.024 266);
+  --accent: oklch(0.948 0.036 162);
+  --accent-foreground: oklch(0.305 0.036 268);
   --destructive: oklch(0.6368 0.2078 25.3313);
   --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.9276 0.0058 264.5313);
-  --input: oklch(0.9276 0.0058 264.5313);
+  --border: oklch(0.905 0.009 92);
+  --input: oklch(0.885 0.01 92);
   --ring: oklch(0.7227 0.192 149.5793);
   --chart-1: oklch(0.7227 0.192 149.5793);
   --chart-2: oklch(0.6959 0.1491 162.4796);
   --chart-3: oklch(0.596 0.1274 163.2254);
   --chart-4: oklch(0.5081 0.1049 165.6121);
   --chart-5: oklch(0.4318 0.0865 166.9128);
-  --sidebar: oklch(0.9514 0.025 236.8242);
-  --sidebar-foreground: oklch(0.3729 0.0306 259.7328);
+  --sidebar: oklch(0.965 0.008 92);
+  --sidebar-foreground: oklch(0.305 0.036 268);
   --sidebar-primary: oklch(0.52 0.15 150);
   --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.9505 0.0507 163.0508);
-  --sidebar-accent-foreground: oklch(0.3729 0.0306 259.7328);
-  --sidebar-border: oklch(0.9276 0.0058 264.5313);
+  --sidebar-accent: oklch(0.948 0.036 162);
+  --sidebar-accent-foreground: oklch(0.305 0.036 268);
+  --sidebar-border: oklch(0.905 0.009 92);
   --sidebar-ring: oklch(0.7227 0.192 149.5793);
   --font-sans:
     'Inter Variable', 'Noto Sans Devanagari Variable', ui-sans-serif, system-ui, sans-serif;
   --font-devanagari: 'Noto Sans Devanagari Variable', 'Inter Variable', ui-sans-serif, sans-serif;
   --font-serif: Lora, serif;
   --font-mono: IBM Plex Mono, monospace;
+  /* Accents beside the emerald primary: `text-saffron`, `bg-iris/10`… */
+  --saffron: oklch(0.63 0.145 58);
+  --iris: oklch(0.53 0.17 290);
+  /* Surfaces (.hero-card, .glass-surface, .card-interactive, .surface-raised) */
+  --hairline: oklch(1 0 0 / 0.9);
+  --elevation-1: 0 1px 2px oklch(0.35 0.03 80 / 0.06), 0 6px 16px -8px oklch(0.35 0.03 80 / 0.12);
+  --elevation-2: 0 2px 4px oklch(0.35 0.03 80 / 0.05), 0 16px 32px -14px oklch(0.35 0.03 80 / 0.2);
+  --elevation-3:
+    0 8px 20px -8px oklch(0.25 0.04 270 / 0.18), 0 32px 64px -20px oklch(0.25 0.04 270 / 0.32);
   --radius: 0.5rem;
   --shadow-x: 0px;
   --shadow-y: 4px;
@@ -62,43 +71,51 @@
 }
 
 .dark {
-  --background: oklch(0.2077 0.0398 265.7549);
-  --foreground: oklch(0.8717 0.0093 258.3382);
-  --card: oklch(0.2795 0.0368 260.031);
-  --card-foreground: oklch(0.8717 0.0093 258.3382);
-  --popover: oklch(0.2795 0.0368 260.031);
-  --popover-foreground: oklch(0.8717 0.0093 258.3382);
+  --background: oklch(0.178 0.036 274);
+  --foreground: oklch(0.905 0.012 262);
+  --card: oklch(0.232 0.036 271);
+  --card-foreground: oklch(0.905 0.012 262);
+  --popover: oklch(0.245 0.037 271);
+  --popover-foreground: oklch(0.905 0.012 262);
   --primary: oklch(0.7729 0.1535 163.2231);
-  --primary-foreground: oklch(0.2077 0.0398 265.7549);
-  --secondary: oklch(0.3351 0.0331 260.912);
-  --secondary-foreground: oklch(0.7118 0.0129 286.0665);
-  --muted: oklch(0.2463 0.0275 259.9628);
-  --muted-foreground: oklch(0.66 0.02 264.3637);
-  --accent: oklch(0.3729 0.0306 259.7328);
-  --accent-foreground: oklch(0.7118 0.0129 286.0665);
+  --primary-foreground: oklch(0.19 0.036 200);
+  --secondary: oklch(0.305 0.036 270);
+  --secondary-foreground: oklch(0.84 0.018 265);
+  --muted: oklch(0.274 0.034 271);
+  --muted-foreground: oklch(0.71 0.024 266);
+  --accent: oklch(0.325 0.04 262);
+  --accent-foreground: oklch(0.92 0.012 262);
   --destructive: oklch(0.6368 0.2078 25.3313);
   --destructive-foreground: oklch(0.2077 0.0398 265.7549);
-  --border: oklch(0.4461 0.0263 256.8018);
-  --input: oklch(0.4461 0.0263 256.8018);
+  --border: oklch(0.345 0.034 270);
+  --input: oklch(0.4 0.034 268);
   --ring: oklch(0.7729 0.1535 163.2231);
   --chart-1: oklch(0.7729 0.1535 163.2231);
   --chart-2: oklch(0.7845 0.1325 181.912);
   --chart-3: oklch(0.7227 0.192 149.5793);
   --chart-4: oklch(0.6959 0.1491 162.4796);
   --chart-5: oklch(0.596 0.1274 163.2254);
-  --sidebar: oklch(0.2795 0.0368 260.031);
-  --sidebar-foreground: oklch(0.8717 0.0093 258.3382);
+  --sidebar: oklch(0.215 0.036 272);
+  --sidebar-foreground: oklch(0.905 0.012 262);
   --sidebar-primary: oklch(0.7729 0.1535 163.2231);
   --sidebar-primary-foreground: oklch(0.2077 0.0398 265.7549);
-  --sidebar-accent: oklch(0.3729 0.0306 259.7328);
-  --sidebar-accent-foreground: oklch(0.7118 0.0129 286.0665);
-  --sidebar-border: oklch(0.4461 0.0263 256.8018);
+  --sidebar-accent: oklch(0.305 0.04 266);
+  --sidebar-accent-foreground: oklch(0.92 0.012 262);
+  --sidebar-border: oklch(0.345 0.034 270);
   --sidebar-ring: oklch(0.7729 0.1535 163.2231);
   --font-sans:
     'Inter Variable', 'Noto Sans Devanagari Variable', ui-sans-serif, system-ui, sans-serif;
   --font-devanagari: 'Noto Sans Devanagari Variable', 'Inter Variable', ui-sans-serif, sans-serif;
   --font-serif: Lora, serif;
   --font-mono: IBM Plex Mono, monospace;
+  --saffron: oklch(0.81 0.135 72);
+  --iris: oklch(0.75 0.13 293);
+  --hairline: oklch(0.86 0.05 262 / 0.14);
+  --elevation-1: 0 1px 2px oklch(0.08 0.03 274 / 0.4), 0 8px 20px -10px oklch(0.08 0.03 274 / 0.6);
+  --elevation-2:
+    0 2px 4px oklch(0.08 0.03 274 / 0.35), 0 20px 40px -16px oklch(0.08 0.03 274 / 0.75);
+  --elevation-3:
+    0 8px 24px -8px oklch(0.06 0.03 274 / 0.6), 0 36px 72px -20px oklch(0.06 0.03 274 / 0.9);
   --radius: 0.5rem;
   --shadow-x: 0px;
   --shadow-y: 4px;
@@ -136,6 +153,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-saffron: var(--saffron);
+  --color-iris: var(--iris);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -180,24 +199,51 @@
 }
 
 @layer components {
-  /* Soft colour wash behind the header / hero. */
+  /* Ambient light behind the header / hero: emerald, a warm lamp of saffron, a hint of iris. */
   .app-backdrop {
     background:
       radial-gradient(
-        40rem 20rem at 15% -10%,
-        oklch(from var(--primary) l c h / 0.16),
-        transparent 70%
+        46rem 24rem at 12% -14%,
+        oklch(from var(--primary) l c h / 0.17),
+        oklch(from var(--primary) l c h / 0.05) 48%,
+        transparent 74%
       ),
-      radial-gradient(36rem 18rem at 85% -5%, oklch(0.7 0.14 230 / 0.14), transparent 70%);
-    mask-image: linear-gradient(to bottom, black 40%, transparent);
+      radial-gradient(
+        38rem 20rem at 88% -12%,
+        oklch(from var(--saffron) l c h / 0.15),
+        oklch(from var(--saffron) l c h / 0.04) 50%,
+        transparent 74%
+      ),
+      radial-gradient(
+        52rem 22rem at 52% -18%,
+        oklch(from var(--iris) l c h / 0.09),
+        transparent 72%
+      );
+    mask-image: linear-gradient(to bottom, black 30%, transparent);
+  }
+  .dark .app-backdrop {
+    background:
+      radial-gradient(
+        48rem 26rem at 12% -14%,
+        oklch(0.62 0.13 168 / 0.2),
+        oklch(0.62 0.13 168 / 0.06) 48%,
+        transparent 74%
+      ),
+      radial-gradient(
+        38rem 20rem at 90% -14%,
+        oklch(0.72 0.13 62 / 0.12),
+        oklch(0.72 0.13 62 / 0.03) 50%,
+        transparent 74%
+      ),
+      radial-gradient(56rem 26rem at 54% -16%, oklch(0.5 0.17 285 / 0.24), transparent 72%);
   }
 
   .hero-title {
     background-image: linear-gradient(
       100deg,
       var(--foreground) 10%,
-      var(--primary) 45%,
-      oklch(0.7 0.14 220) 75%,
+      var(--primary) 42%,
+      var(--saffron) 74%,
       var(--foreground) 100%
     );
     background-size: 200% auto;
@@ -221,18 +267,41 @@
   .sense-html {
     line-height: 1.7;
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   .sense-html b {
     font-weight: 600;
     color: var(--foreground);
   }
+  /* Devanagari inside Latin text: a little larger to match its x-height, never slanted. */
   .sense-html .sa {
     font-family: var(--font-devanagari);
+    font-size: 1.06em;
+    font-style: normal;
   }
   .sense-html .page,
-  .sense-html .ref {
+  .sense-html .ref,
+  .sense-html small {
     color: var(--muted-foreground);
     font-size: 0.85em;
+  }
+  .sense-html :is(.page, .ref, small) :is(.page, .ref, small) {
+    font-size: 1em;
+  }
+  .sense-html .page {
+    white-space: nowrap;
+  }
+  /* Footnote and homonym marks: zero line height keeps the lines even. */
+  .sense-html sup,
+  .sense-html sub {
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 0;
+  }
+  /* ◌ for a glyph lost in the source (explained in its title). */
+  .sense-html .lost {
+    color: var(--muted-foreground);
+    cursor: help;
   }
   .sense-html a[data-q],
   .sense-html a[href] {
@@ -305,6 +374,183 @@ html {
     to {
       transform: translateX(250%) scaleX(0.6);
     }
+  }
+}
+
+@layer components {
+  /* Large Devanagari (a sūtra, a root, a headword): room for the vowel signs, no tracking. */
+  .deva-display {
+    font-family: var(--font-devanagari);
+    font-weight: 700;
+    line-height: 1.45;
+    letter-spacing: 0;
+    text-wrap: balance;
+  }
+
+  /* 180ms rise + fade for tab panels and cards as they appear. */
+  .animate-surface {
+    animation: surface-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes surface-enter {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
+
+  /* A Sanskrit term that explains itself on click (<GrammarTerm>). */
+  .term-trigger {
+    cursor: help;
+    border-radius: 0.25rem;
+    text-decoration: underline dotted;
+    text-decoration-thickness: 1px;
+    text-decoration-color: oklch(from var(--primary) l c h / 0.45);
+    text-underline-offset: 4px;
+    transition:
+      color 150ms,
+      text-decoration-color 150ms;
+  }
+  .term-trigger:is(:hover, [data-popup-open]) {
+    color: var(--primary);
+    text-decoration-color: var(--primary);
+  }
+  .term-trigger:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Paradigm / Vidyut tables: put it on the <table>, inside an `overflow-x-auto` frame.
+     Row labels are `tbody th`, forms `td`; the header and the labels stay put on scroll. */
+  .table-grammar {
+    --head: color-mix(in oklab, var(--card), var(--primary) 7%);
+    --label: color-mix(in oklab, var(--card), var(--muted) 65%);
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.875rem;
+  }
+  .table-grammar :is(th, td) {
+    padding: 0.625rem 0.875rem;
+    text-align: start;
+    vertical-align: top;
+  }
+  .table-grammar thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--head);
+    border-bottom: 1px solid color-mix(in oklab, var(--border), var(--primary) 30%);
+    color: color-mix(in oklab, var(--foreground), var(--primary) 30%);
+    font-family: var(--font-devanagari);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .table-grammar tbody th {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 0;
+    background: var(--label);
+    border-inline-end: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-family: var(--font-devanagari);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.7;
+    white-space: nowrap;
+  }
+  .table-grammar thead th:first-child {
+    left: 0;
+    z-index: 3;
+  }
+  .table-grammar tbody td {
+    font-family: var(--font-devanagari);
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  .table-grammar tbody tr + tr > * {
+    border-top: 1px solid oklch(from var(--border) l c h / 0.7);
+  }
+  .table-grammar tbody :is(th, td) {
+    transition: background-color 120ms;
+  }
+  .table-grammar tbody tr:hover > td {
+    background-color: oklch(from var(--primary) l c h / 0.05);
+  }
+  .table-grammar tbody tr:hover > th {
+    background: color-mix(in oklab, var(--label), var(--primary) 9%);
+    color: var(--foreground);
+  }
+}
+
+/* Surfaces. Unlayered on purpose: they replace the `bg-*`, `border` and `ring-*` utilities of the
+   element they are put on (a shadcn <Card>, a popover). Radius and padding stay with utilities. */
+.glass-surface {
+  background: oklch(from var(--popover) l c h / 0.86);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+
+/* Dialogs and sheets: opaque (long reading over a blurred page), hairline ring, deep shadow. */
+.surface-raised {
+  background:
+    linear-gradient(180deg, oklch(from var(--primary) l c h / 0.045), transparent 9rem),
+    var(--popover);
+  box-shadow:
+    inset 0 1px 0 var(--hairline),
+    0 0 0 1px oklch(from var(--foreground) l c h / 0.09),
+    var(--elevation-3);
+}
+
+:is(.hero-card, .hero-surface) {
+  border: 1px solid color-mix(in oklab, var(--border), var(--primary) 16%);
+  background:
+    radial-gradient(
+      28rem 14rem at 100% 0%,
+      oklch(from var(--saffron) l c h / 0.09),
+      transparent 70%
+    ),
+    linear-gradient(
+      135deg,
+      oklch(from var(--primary) l c h / 0.09),
+      transparent 46%,
+      oklch(from var(--iris) l c h / 0.06)
+    ),
+    var(--card);
+  box-shadow:
+    inset 0 1px 0 var(--hairline),
+    var(--elevation-2);
+}
+
+/* Clickable cards: the border lights up and the card lifts by a pixel. */
+.card-interactive {
+  transition:
+    translate 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms,
+    background-color 200ms,
+    box-shadow 200ms;
+}
+@media (hover: hover) {
+  .card-interactive:hover {
+    translate: 0 -1px;
+    border-color: oklch(from var(--primary) l c h / 0.5);
+    box-shadow:
+      inset 0 1px 0 var(--hairline),
+      0 0 0 1px oklch(from var(--primary) l c h / 0.28),
+      0 0 24px -8px oklch(from var(--primary) l c h / 0.35),
+      var(--elevation-1);
+  }
+}
+.card-interactive:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-interactive:hover {
+    translate: none;
   }
 }
 

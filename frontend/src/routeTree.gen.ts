@@ -18,6 +18,7 @@ import { Route as AgentIndexRouteImport } from './routes/agent/index'
 import { Route as AgentChatIdRouteImport } from './routes/agent/$chatId'
 import { Route as DhatuIndexRouteImport } from './routes/dhatu.index'
 import { Route as DhatuIdRouteImport } from './routes/dhatu.$id'
+import { Route as DictIndexRouteImport } from './routes/dict.index'
 import { Route as DictSlugRouteImport } from './routes/dict.$slug'
 import { Route as EntryIdRouteImport } from './routes/entry.$id'
 import { Route as ParadigmIdRouteImport } from './routes/paradigm.$id'
@@ -74,6 +75,11 @@ const DhatuIdRoute = DhatuIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => DhatuRoute,
+} as any)
+const DictIndexRoute = DictIndexRouteImport.update({
+  id: '/dict/',
+  path: '/dict/',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const DictSlugRoute = DictSlugRouteImport.update({
   id: '/dict/$slug',
@@ -150,6 +156,7 @@ export interface FileRoutesByFullPath {
   '/vidyut/sandhi': typeof VidyutSandhiRoute
   '/agent/': typeof AgentIndexRoute
   '/dhatu/': typeof DhatuIndexRoute
+  '/dict/': typeof DictIndexRoute
   '/sutra/': typeof SutraIndexRoute
   '/vidyut/': typeof VidyutIndexRoute
 }
@@ -168,6 +175,7 @@ export interface FileRoutesByTo {
   '/vidyut/sandhi': typeof VidyutSandhiRoute
   '/agent': typeof AgentIndexRoute
   '/dhatu': typeof DhatuIndexRoute
+  '/dict': typeof DictIndexRoute
   '/sutra': typeof SutraIndexRoute
   '/vidyut': typeof VidyutIndexRoute
 }
@@ -191,6 +199,7 @@ export interface FileRoutesById {
   '/vidyut/sandhi': typeof VidyutSandhiRoute
   '/agent/': typeof AgentIndexRoute
   '/dhatu/': typeof DhatuIndexRoute
+  '/dict/': typeof DictIndexRoute
   '/sutra/': typeof SutraIndexRoute
   '/vidyut/': typeof VidyutIndexRoute
 }
@@ -215,6 +224,7 @@ export interface FileRouteTypes {
     | '/vidyut/sandhi'
     | '/agent/'
     | '/dhatu/'
+    | '/dict/'
     | '/sutra/'
     | '/vidyut/'
   fileRoutesByTo: FileRoutesByTo
@@ -233,6 +243,7 @@ export interface FileRouteTypes {
     | '/vidyut/sandhi'
     | '/agent'
     | '/dhatu'
+    | '/dict'
     | '/sutra'
     | '/vidyut'
   id:
@@ -255,6 +266,7 @@ export interface FileRouteTypes {
     | '/vidyut/sandhi'
     | '/agent/'
     | '/dhatu/'
+    | '/dict/'
     | '/sutra/'
     | '/vidyut/'
   fileRoutesById: FileRoutesById
@@ -268,6 +280,7 @@ export interface RootRouteChildren {
   DictSlugRoute: typeof DictSlugRoute
   EntryIdRoute: typeof EntryIdRoute
   ParadigmIdRoute: typeof ParadigmIdRoute
+  DictIndexRoute: typeof DictIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -334,6 +347,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/dhatu/$id'
       preLoaderRoute: typeof DhatuIdRouteImport
       parentRoute: typeof DhatuRoute
+    }
+    '/dict/': {
+      id: '/dict/'
+      path: '/dict'
+      fullPath: '/dict/'
+      preLoaderRoute: typeof DictIndexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/dict/$slug': {
       id: '/dict/$slug'
@@ -483,6 +503,7 @@ const rootRouteChildren: RootRouteChildren = {
   DictSlugRoute: DictSlugRoute,
   EntryIdRoute: EntryIdRoute,
   ParadigmIdRoute: ParadigmIdRoute,
+  DictIndexRoute: DictIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

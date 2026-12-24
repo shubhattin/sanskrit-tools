@@ -90,8 +90,10 @@ pub fn system_prompt(dictionaries: &[Dictionary], preferred: &[String]) -> Strin
        omit `dicts` — do that for ordinary lookups. This is a preference, not a limit: search \
        other dictionaries (name them in `dicts`, or [\"all\"]) when the reader asks for them, \
        when the preferred ones have nothing or too little, or when a specialised work fits the \
-       question (Vācaspatyam / Śabdakalpadruma for Sanskrit definitions, Amarakośa for synonyms, \
-       BHSD for Buddhist Hybrid Sanskrit, the Vedic concordances for Vedic words, the English→\
+       question (Vācaspatyam / Śabdakalpadruma for Sanskrit definitions, Amarakośa, \
+       Abhidhānacintāmaṇi or IndoWordNet for synonyms, Nyāyakośa for terms of logic and \
+       philosophy, Upasargārthacandrikā for roots with upasargas, BHSD for Buddhist Hybrid \
+       Sanskrit, the Vedic concordances for Vedic words, the English→\
        Sanskrit works to find a Sanskrit word for an English one).\n",
       preferred.join(", ")
     ));

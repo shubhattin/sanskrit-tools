@@ -1,71 +1,134 @@
 # Source data (`dict_data/`)
 
-Arsha Drishti bundle of StarDict dictionaries (made for GoldenDict / iOS "Dictionary Universal");
-content mostly from the sanskrit-coders *stardict-sanskrit* project (Cologne CDSL, Sanskrit
-Heritage, Simon Wiles' BHSD). Added to it: English→Sanskrit works from Cologne (`cologne/`), sūtras,
-commentaries and the Dhātupāṭha from ashtadhyayi.com (`ashtadhyayi/`), and Hindi / Kannada
-dictionaries from indic-dict (`indic-dict/`, copied in by hand).
+Everything the importer reads for dictionaries is in `dict_data/v2/`, downloaded by pinned,
+sha256-verified scripts (all three run at the start of `scripts/seed.sh`):
 
-## Format
-- `.ifo` metadata (`sametypesequence` m = text, h = HTML); `.idx` headword → (offset, size), **sorted**;
-  `.dict[.dz]` payloads (written in sorted order, so book order is lost); `.syn` alternate keys.
-- `.tsv` (`headword<TAB>body`, literal `\n`) is the build source: **one line per sense**, book order;
-  contiguous lines with the same headword form one entry. Preferred whenever present.
-- Ignored: `_ IOS … zips` (same files + GoldenDict caches), `__MACOSX`, `Icon_`, `Grammar/{kashika,nyasa,
-  tattvabodhini,balamanorama,laghu-kaumudi,dhatupatha}` (byte-identical to `Panini/`), `-bi` English
-  reverse keys (noisy tokenization; replaced by Postgres FTS), HK/ITRANS variant files (we compute keys).
-- `ashtadhyayi/*.txt` is JSON (pinned commit + sha256: `scripts/fetch-ashtadhyayi.sh`): `{"data": [...]}`
-  tables, or `{"11001": "text"}` keyed by compact sūtra number. Inside, `##` separates records and `$`
-  fields (`वृद्धिः$S$1$1$` = word, subanta/tiṅanta, case, number, elided case).
-- `.babylon`: `#` header, records split by blank lines; first line `headword|alias|…`, then one line of HTML.
+| directory | files | script | origin |
+|---|---|---|---|
+| `v2/cologne/` | 14 `.txt` | `scripts/fetch-cologne.sh` | Cologne Digital Sanskrit Dictionaries, `sanskrit-lexicon/csl-orig` v02 |
+| `v2/ashtadhyayi/` | 13 JSON (`.txt`) | `scripts/fetch-ashtadhyayi.sh` | `ashtadhyayi-com/data` |
+| `v2/indic-dict/` | 15 `.babylon` + `gaNapATha.csv` | `scripts/fetch-indic-dict.sh` | `indic-dict/stardict-sanskrit{,-vyAkaraNa,-kAvya}` |
+| `v2/iwn/` | `ehs.tsv` | staged and checksummed by `scripts/fetch-indic-dict.sh` | IndoWordNet; no pinned download: copied from `dict_data/iwn-en/` or restored from a backup |
 
-## Imported (slug → file)
-| slug | source | notes |
-|---|---|---|
-| mw | MW/mw-sa/mw-sa.tsv | Cologne "AS" digit encoding converted to IAST |
-| apte | Apte/apte-sa + apte-prAtipadikam-sa (line-aligned → stem keys) | |
-| apte-hi | indic-dict/apte-hi.babylon | `POS⇥level⇥compound parts⇥class⇥derivation<br>meaning`; level/class codes dropped, contiguous records grouped, repeated grammar shown once |
-| shabdartha-kaustubha | indic-dict/shabdArtha_kaustubha.babylon | senses split at the repeated headword; aliases that are only words of a root's meaning (गतौ) are not indexed |
-| shabda-sagara | Other/shabda-sAgara | `hw¦` prefix stripped |
-| bhsd | Other/stardict-bhsd (HTML, IAST headwords) | ordered by Cologne record number |
-| vacaspatyam, kalpadruma | Sanskrit-Sanskrit/*-sa | Cologne `{@ @}`, `[Page…]` |
-| amarakosha | amara-onto | synonym sets + relations as cross-links |
-| akhyatachandrika, ranade-vedic-rituals, computer-shrikanta | | rAnADe is sa→hi; computer terms en→sa |
-| dhatupatha (+ `dhatus` table) | ashtadhyayi/dhatu/data.txt | 2,259 rows = vidyut's codes (`01.0001`): 2,229 roots + 30 gaṇasūtras (no pada / it / meaning). English (`gloss_en`), Hindi, transitivity and upasarga meanings in `data` |
-| madhaviya-dhatuvrtti, kshiratarangini, dhatupradipa, krdanta-rupa-mala | | linked to a dhātu only when the root is unambiguous |
-| `sutras` | ashtadhyayi/sutraani/data.txt | 3,983 sūtras, ids 1:1 with vidyut's (`6.1.077`) |
-| sutrartha-en | data.txt + sutrartha_english.txt | word division, anuvṛtti, adhikāras, type, SK / LSK numbers for every sūtra (structured in `data`); English meaning for 837 |
-| vasu-en | vasu_english.txt | every sūtra; first line (the translation) in bold |
-| sutra-prayogas | sutra_prayogas.txt | 1,710 sūtras with classical kāvya citations, linked example words and sanskritsahitya.org links (2 invalid sūtra ids in source skipped) |
-| varttika | vartika.txt | 921 Kātyāyana vārttikas across 516 sūtras |
-| kashika, mahabhashya, nyasa, laghu-kaumudi, balamanorama, tattvabodhini | kashika, bhashya, nyaas, laghukaumudi, balamanorama, tattvabodhini .txt | 3,983 / 1,702 / 3,432 / 1,254 / 2,914 / 2,477 sūtras. `<<sūtra>> [[7.2.1]]` citations → cross references; other markup in `markup::ashtadhyayi_to_html` |
-| rv-padapatha, rv-padasvara, bloomfield, purana-index | concordances | |
-| ganapatha | Panini/gaNapAThaH/mUlam/gaNapATha.csv | 241 gaṇas, linked to their sūtra by its quoted text, else its number (8 rows name none); members are search keys |
-| apte-en, mw-en, borooah-en | dict_data/cologne/{ae,mwe,bor}.txt | English→Sanskrit (Cologne csl-orig, pinned commit + sha256: `scripts/fetch-cologne.sh`); SLP1 → Devanagari |
-| `paradigms` + `paradigm_forms` | Heritage Declension A1–A5 (`heritage_decl`), B (`heritage_kridanta`, stem@root), Grammar (`heritage_conj`) | 375,970 tables, 6,222,354 form→table rows; noun/kṛdanta tables store only forms + one of 5 shared layouts |
+`bun run data:backup` (`scripts/backup-data.sh`) archives the 44 non-Heritage files in `dict_data/v2/` to
+`db/dict_data_v2.tar.gz` (reproducible archive; restore with `tar -xzf db/dict_data_v2.tar.gz -C dict_data`).
+A full `scripts/seed.sh` from scratch also needs the legacy Sanskrit Heritage inflection files in
+`dict_data/Grammar/` (the older StarDict bundle below) until Phase 5 replaces them.
 
-## Not imported (duplicates of imported data)
-- Heritage `san-eng` files (same tables as `san-san`, English labels), `vachaspatyam`/`kalpadruma` HK
-  editions, `mw-itrans-rom`, `MW-bi`/`Apte-bi` (same text, ITRANS keys + noisy English reverse keys),
-  `apte-prAtipadikam-sa` (used only for stem keys), `purANa-index` (non-Devanagari), `rv-padapATha-hk`
-  (empty TSV; same as -dev), `kalpadruma-prathamA` (subset with prathamā headwords).
-- `mw-heritage` (Heritage MW: same text as `mw`, some headwords missing) and JNU tiṅanta (forms covered by
-  Heritage conjugation and vidyut): imported until importer version 9; the importer now deletes them.
-- The bundle's Dhātupāṭha, Kāśikā, Nyāsa, Laghukaumudī, Bālamanoramā and Tattvabodhinī (older numbering,
-  3,962 sūtras, many lost glyphs): replaced by ashtadhyayi.com. Its `shabda/data2.txt` is downloaded, not imported.
-- `mUlam/` raw sources (balamanorama.txt, *-dump.txt, rv-base TITUS html/text).
+The rest of `dict_data/` is the older Arsha Drishti bundle of StarDict dictionaries. Only the Sanskrit
+Heritage inflection tables are still read from it (`paradigms.rs`, through `stardict.rs`); it can go once
+those have moved too.
 
-## Known data caveats
+## Formats
+- **Cologne v02** (`cologne.rs`): records `<L>num<pc>page<k1>key<k2>headword[<h>hom][<e>level]` / body / `<LEND>`;
+  everything outside them (licence headers with contributors' addresses, `[Page…]`, `<H>` letter headings) is
+  ignored. Common markup: `{#SLP1#}` or `<s>SLP1</s>`, `{@bold@}`, `{%italic%}`, `¦` after the printed headword,
+  `[Page0035-b+ 30]`, corrections `{{old->new||date|by|url|note}}` (the new text is kept), alternate headwords
+  `{{Lbody=N}}` (the body of record N). `k1` is SLP1 in every Sanskrit work, BHSD included.
+- **ashtadhyayi.com** (`ashtadhyayi.rs`): JSON `{"data": [...]}` tables, or `{"11001": "text"}` keyed by compact
+  sūtra number. Inside, `##` separates records and `$` fields (`वृद्धिः$S$1$1$` = word, subanta/tiṅanta, case,
+  number, elided case).
+- **Babylon** (`sources.rs`): `#` header, records split by blank lines; first line `headword|alias|…`, then one line
+  of HTML. Contiguous records of one headword form one entry; aliases are search keys.
+- **IndoWordNet** (`indowordnet.rs`): 11 tab-separated columns with CSV quoting; the Sanskrit columns carry a second
+  pair of quotes inside.
+- **StarDict** (Heritage only): `.ifo` metadata; `.idx` headword → (offset, size); `.dict[.dz]` payloads; `.syn`.
+
+HTML is written by us from escaped text (Cologne, thesauri) or sanitized (Babylon); the tags are those of
+`docs/api.md`. `cargo test --lib v2_files -- --nocapture` parses every work and checks entry counts, dhātu links,
+tag set and nesting, and that no source markup is left.
+
+## Imported (42 works)
+| slug | source (`dict_data/v2/`) | entries | notes |
+|---|---|---|---|
+| mw | cologne/mw.txt | 202,928 | 1899 edition with the Supplement (`<info n="sup"/>`, interfiled); one sense per record. The printed headword opens the first sense: homonym number, compound division, accents (udātta ᳓, svarita ॑) |
+| apte | cologne/ap.txt | 90,176 | revised edition of 1957 (Gode & Karve), compounds as entries of their own. Headwords declined as printed (ज्ञानम्) + stem key (ज्ञान) |
+| apte-hi | indic-dict/apte-hi.babylon | 63,808 | `POS⇥level⇥compound parts⇥class⇥derivation<br>meaning`; level/class codes dropped, repeated grammar shown once |
+| shabdartha-kaustubha | indic-dict/shabdArtha_kaustubha.babylon | 46,938 | sa→kn; senses split at the repeated headword; aliases that are only words of a root's meaning (गतौ) are not indexed |
+| samskritam-tamizham | indic-dict/samskritam-tamizham_dictionary.babylon | 4,056 | sa→ta; Tamil and Latin aliases are not indexed |
+| macdonell | cologne/md.txt | 20,117 | 1929; body in accented IAST |
+| shabda-sagara | cologne/shs.txt | 46,830 | meanings and etymology (`E.`) on lines of their own |
+| bhsd | cologne/bhs.txt | 17,780 | headwords in Devanagari (from `k1`), Edgerton's IAST spelling first in the text; bold words with an article are links |
+| vacaspatyam | cologne/vcp.txt | 48,931 | body is bare SLP1; `pu0` → पु॰ |
+| kalpadruma | cologne/skd.txt | 40,886 | body is bare SLP1; nominative headwords + stem key, from the final given in brackets (`अंशभाक्, [ज्]` → अंशभाज्) |
+| nyayakosha | indic-dict/jhaLkI-bhIma-nyAya-koshaH.babylon | 2,060 | Jhalkīkar; OCR text |
+| upasargarthachandrika | indic-dict/upasargArthachandrikA.babylon | 4,301 | headed by the bare root, once per upasarga; the prefixed root (प्राज्) is a key |
+| amarakosha | indic-dict/amara-onto.babylon | 10,701 | synonym sets + relations as cross-links |
+| abhidhanachintamani | cologne/abch.txt | 4,619 | one entry per synonym set (`<eid>`), headed by its first word, the others as keys; with the verse passage of the record (1,965 records) |
+| abhidhanaratnamala | cologne/armh.txt | 7,904 | one entry per word with its verse; words listed in the same lines are linked (not always synonyms) |
+| akhyatachandrika | indic-dict/AkhyAtachandrikA.babylon | 409 | one entry per meaning, its verbs as keys (the older TSV repeated the entry for every verb) |
+| indowordnet | iwn/ehs.tsv | 18,567 | sa–hi–en synsets; `gloss_en` = English words — definition |
+| ranade-vedic-rituals | indic-dict/rAnADe-vedic-rituals.babylon | 7,368 | sa→hi |
+| computer-shrikanta | indic-dict/computer-shrIkAnta.babylon | 1,498 | en→sa |
+| apte-en, mw-en, borooah-en | cologne/{ae,mwe,bor}.txt | 11,359 / 32,378 / 24,609 | en→sa; one entry per record, found through `gloss_en` |
+| dhatupatha (+ `dhatus` table) | ashtadhyayi/dhatu/data.txt | 2,259 | vidyut's codes (`01.0001`): 2,229 roots + 30 gaṇasūtras (no pada / it / meaning). English (`gloss_en`), Hindi, transitivity and upasarga meanings in `data` |
+| madhaviya-dhatuvrtti | indic-dict/mAdhavIya-dhAtu-vRtti.babylon | 1,434 | 807 linked to a dhātu (only when the root is unambiguous) |
+| kshiratarangini | indic-dict/kShIratarangiNI.babylon | 1,454 | 818 linked |
+| dhatupradipa | indic-dict/dhAtupradIpa.babylon | 1,491 | 846 linked |
+| krdanta-rupa-mala | cologne/krm.txt | 1,703 | 1,217 linked; a line per affix, footnotes at the end |
+| ganapatha | indic-dict/gaNapATha.csv | 241 | linked to their sūtra by its quoted text, else its number (8 rows name none); members are search keys |
+| `sutras` table | ashtadhyayi/sutraani/data.txt | 3,983 | ids 1:1 with vidyut's (`6.1.077`) |
+| sutrartha-en | data.txt + sutrartha_english.txt | 3,983 | word division, anuvṛtti, adhikāras, type, SK / LSK numbers for every sūtra (structured in `data`); English meaning for 837 |
+| vasu-en | vasu_english.txt | 3,983 | first line (the translation) in bold |
+| sutra-prayogas | sutra_prayogas.txt | 1,710 | classical kāvya citations, linked example words and sanskritsahitya.org links (2 invalid sūtra ids in source skipped) |
+| varttika | vartika.txt | 516 | 921 Kātyāyana vārttikas |
+| kashika, mahabhashya, nyasa, laghu-kaumudi, balamanorama, tattvabodhini | kashika, bhashya, nyaas, laghukaumudi, balamanorama, tattvabodhini .txt | 3,983 / 1,702 / 3,432 / 1,254 / 2,914 / 2,477 | `<<sūtra>> [[7.2.1]]` citations → cross references; other markup in `markup::ashtadhyayi_to_html` |
+| rv-padapatha | indic-dict/rv-padapATha-dev.babylon | 39,831 | every pāda with location (`data.locations`), accented saṃhitā and padapāṭha |
+| rv-padasvara | indic-dict/rv-padasvara-dev.babylon | 29,683 | accented words with locations, glosses (Raṅganātha, Sāyaṇa, Wilson, Jamison–Brereton) and derivation of the accent |
+| bloomfield | indic-dict/bloomfield-vedic-sa.babylon | 88,835 | |
+| purana-index | cologne/pui.txt | 11,884 | IAST text, numbered homonyms as senses, footnotes in small type |
+
+Inflection tables: `paradigms` + `paradigm_forms` from Heritage Declension A1–A5 (`heritage_decl`), B
+(`heritage_kridanta`, stem@root), Grammar (`heritage_conj`): 375,970 tables, 6,222,354 form→table rows;
+noun/kṛdanta tables store only forms + one of 5 shared layouts.
+
+## Not imported
+- `ashtadhyayi/shabda/data2.txt` (declensions): downloaded only.
+- Of the old bundle: everything but Heritage. Its MW, Apte (1890), Vācaspatyam, Kalpadruma, Śabdasāgara, BHSD,
+  Purāṇa Index etc. are older conversions of the files above; its Dhātupāṭha and sūtra commentaries (older numbering,
+  many lost glyphs) were replaced by ashtadhyayi.com. Heritage `san-eng` (same tables as `san-san`), `mw-heritage` and
+  JNU tiṅanta are duplicates; works imported by earlier versions are deleted by the importer.
+
+## Cologne: quirks handled in `cologne.rs`
+- Layout marks differ per work: `∙²1` / `∙³({%a%})` numbered senses, `.━` before `Comp.`, `€10` verb classes and `▪` in
+  Apte; `🞄` line ends in Macdonell; `〔…〕` around references in BHSD; `Ⓐ`–`Ⓝ` in Apte E-S; `<HI>`, `<C1>`… table
+  cells, `<pic …>` (shown as चित्रम्) in Vācaspatyam and Kalpadruma.
+- Bodies of `vcp`, `skd` and `armh` are bare SLP1; `krm` and `abch` wrap it in `<s>`; `ap`, `md`, `shs`, `bor`, `mwe`
+  use `{#…#}`. In SLP1 text `0` after a letter is the abbreviation sign (`BvA0`), otherwise a digit.
+- Words hyphenated at line ends are rejoined, also across a page break (the page reference then follows the word).
+  Real hyphens at a line end are lost, except before a capital.
+- `{{Lbody=N}}`: 4,352 in `mw`, 9,626 in `ap`, 1,765 in `vcp`, 335 in `skd`, 13 in `shs`. In `ap` three point to
+  themselves (the record before is meant) and five are mistyped (`{{Lbody-6110.002}}`, `{{Lbody=11789.003}`,
+  `{{27329.096}}`).
+- MW: `<chg><old>…<new>…` keep the new text; `<ab n="house">h˚</ab>` is written out; `<srs/>` and `˚` inside a word
+  only mark sandhi and abbreviation in print.
+- Cross references (`See x`, `cf. x`, `= x`, `√ x`, `x q.v.`, Apte's `Comp.` lists) become links only when the word is a
+  headword of the same work.
+- Apte: stems are derived from the nominative (-ः, -म्); adverbs in -म् get one only when printed as derived from it.
+- Variant readings in the headword (`kuve(be)ra`, `tAtaka, tAtuka`) are search keys in `ap`, `shs`, `bhs`.
+- `abch`: a passage may list many sets (the 24 Jinas), so entries of one record share their verses.
+
+## Other known data caveats
 - ॒…॑ are misused as quotes in Bālamanoramā / Tattvabodhinī → ‘…’; the opening one is usually missing in the
   source. In Kāśikā and Vasu they are real Vedic accents and stay.
 - Some Bālamanoramā / Tattvabodhinī comments are filed under a neighbouring sūtra (e.g. पद्दन्नो… of 6.1.63
   under 6.1.61). They stay where the source has them; the sūtra they name is shown in bold on top.
-- A handful of glyphs are still lost (U+FFFD or private-use characters, 25 places): shown as ◌, not guessed.
+- ashtadhyayi.com: a handful of glyphs are lost (U+FFFD or private-use characters, 25 places): shown as ◌, not guessed.
   `#` between a consonant and an independent vowel is repaired (मित#इ → मिति).
 - Laghukaumudī's 8 prose passages between sūtras (keys `p1`…) are not imported: they have no sūtra.
 - `apte-hi`: two records without content (भ्रश्, मुरल्) and two without a headword are dropped; some have a
   headword and grammar but no meaning.
-- `dict_data/rAnADe…tar.gz` must be unpacked into a directory of the same name without `.gz`.
+- `samskritam-tamizham`: the Devanagari was generated from the Tamil transcription. Class digits (पल2्गु), entry
+  numbers, `ॆळ` for औ and a space before ष are cleaned; other misspellings (चन्त्र for चन्द्र) stay.
+- `nyayakosha`: uncorrected OCR. Three articles run into the previous one (`<विसर्गः. …`) are split off.
+- `ranade-vedic-rituals`: some headwords are guide words of the print (अंशुग्रह अंश्वदाभ्याहरण); page numbers after eight
+  headwords are removed.
+- `bloomfield`: a transliteration pass damaged the references; `;S` → Ś and pāda `ch` → c are undone, words inside
+  notes (`uSho vAjena`) are not.
+- `akhyatachandrika`: note letters (`[a]`) are dropped, `(छ)` (Vedic) is shown but not part of the key.
+- `indowordnet`: 72 rows without a Sanskrit word are skipped. For 6,098 of the 18,639 rows the English synset is a wider term
+  (`Hypernymy`), marked "(broader term)". Quotes around examples are irregular and rewritten.
 
-## Size (sans_dict, after `vacuum full`)
-~1.84 GB: paradigm_forms 798 MB, entries 484 MB, paradigms 410 MB, entry_keys 138 MB.
+## Size
+Senses of all works: ~400 MB of HTML before Postgres compression. Inflection tables: paradigm_forms 798 MB,
+paradigms 410 MB (after `vacuum full`).

@@ -14,7 +14,7 @@ generated client is stale.
 
 ```ts
 type DictKind = 'lexicon' | 'thesaurus' | 'dhatu_work' | 'sutra_commentary' | 'concordance';
-type Lang = 'sa' | 'en' | 'hi' | 'kn';
+type Lang = 'sa' | 'en' | 'hi' | 'kn' | 'ta';
 
 interface Dictionary {
   id: number;
@@ -34,13 +34,16 @@ interface Entry {
   id: number;
   dictionary_id: number;
   seq: number;              // book order inside its dictionary (0-based)
-  headword: string;         // Devanagari (Latin for a few English/BHS headwords)
-  // Each sense is a sanitized HTML fragment. Allowed tags: b, i, br, small, sup,
-  // span.page (page ref), span.ref (citation), span.sa (Sanskrit run),
+  headword: string;         // Devanagari; Latin only in English→Sanskrit works (src_lang 'en')
+  // Each sense is a sanitized HTML fragment. Allowed tags: b, i, br, small, sup, sub,
+  // span.page (page ref), span.ref (citation), span.sa (Devanagari run in Latin text),
+  // span.lost[title] (◌ for a glyph lost in the source),
   // a[data-q] (cross reference: navigate to search with q=<data-q>, value is Devanagari),
   // a[href] (http/https external reference, e.g. sanskritsahitya.org prayoga citations).
   senses: string[];
-  data: Record<string, unknown> | null;  // structured extras (Amara relations, RV location, ...)
+  // Structured extras (synonym sets, RV location, ...), mostly the parsed form of what `senses`
+  // prints; the UI shows only the rest (`frontend/src/components/dict/entry-data.tsx`).
+  data: Record<string, unknown> | null;
   sutra_id: string | null;  // '1.1.001'
   dhatu_id: number | null;
 }

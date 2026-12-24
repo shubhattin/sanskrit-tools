@@ -1,13 +1,11 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
-  ArrowRightIcon,
-  CheckCheckIcon,
   ChevronRightIcon,
+  ExternalLinkIcon,
   InfoIcon,
   KeyboardIcon,
   LibraryBigIcon,
-  RotateCcwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   SparklesIcon
@@ -44,38 +42,182 @@ export function groupByKind(dicts: Dictionary[]): Map<string, Dictionary[]> {
   return map;
 }
 
-const LANG_TAGS = {
-  en: {
-    label: 'English→Sanskrit',
-    title: 'English headwords with Sanskrit equivalents: search these in English mode',
-    className: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-  },
-  hi: {
-    label: 'Hindi',
-    title: 'Sanskrit headwords explained in Hindi',
-    className: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-  },
-  kn: {
-    label: 'Kannada',
-    title: 'Sanskrit headwords explained in Kannada',
-    className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-  }
-} as const;
+/** How a work reads: headword language → explanation language. */
+export type LangGroup = 'sa-en' | 'sa-sa' | 'hi' | 'kn' | 'ta' | 'en-sa' | 'multi';
 
-/** Small language tag: English→Sanskrit works, and those that explain in Hindi or Kannada. */
-export function DirectionTag({ dictionary: d }: { dictionary: Dictionary }) {
-  const lang =
-    d.src_lang === 'en' ? 'en' : d.tgt_lang === 'hi' || d.tgt_lang === 'kn' ? d.tgt_lang : null;
-  if (!lang) return null;
-  const tag = LANG_TAGS[lang];
+export const LANG_GROUPS: Record<LangGroup, { label: string; title: string }> = {
+  'sa-en': { label: 'SA→EN', title: 'Sanskrit headwords explained in English' },
+  'sa-sa': { label: 'SA→SA', title: 'Sanskrit headwords explained in Sanskrit' },
+  hi: { label: 'Hindi', title: 'Sanskrit headwords explained in Hindi' },
+  kn: { label: 'Kannada', title: 'Sanskrit headwords explained in Kannada' },
+  ta: { label: 'Tamil', title: 'Sanskrit headwords explained in Tamil' },
+  'en-sa': {
+    label: 'EN→SA',
+    title: 'English headwords with Sanskrit equivalents: search these in English mode'
+  },
+  multi: {
+    label: 'EN·HI·SA',
+    title: 'Sanskrit, Hindi and English: found in both Sanskrit and English mode'
+  }
+};
+
+export function langGroup(d: Dictionary): LangGroup {
+  if (d.slug === 'indowordnet') return 'multi';
+  if (d.src_lang === 'en') return 'en-sa';
+  if (d.tgt_lang === 'hi' || d.tgt_lang === 'kn' || d.tgt_lang === 'ta') return d.tgt_lang;
+  return d.tgt_lang === 'en' ? 'sa-en' : 'sa-sa';
+}
+
+/**
+ * Small language tag. Sanskrit–English and Sanskrit–Sanskrit works, the usual case, get one only
+ * with `always`.
+ */
+export function DirectionTag({
+  dictionary: d,
+  always = false
+}: {
+  dictionary: Dictionary;
+  always?: boolean;
+}) {
+  const group = langGroup(d);
+  if (!always && (group === 'sa-en' || group === 'sa-sa')) return null;
+  const { label, title } = LANG_GROUPS[group];
   return (
     <span
-      title={tag.title}
-      className={cn('shrink-0 rounded border px-1 text-[10px] font-semibold', tag.className)}
+      title={title}
+      className="shrink-0 rounded-md border px-1.5 py-px text-[11px] font-medium whitespace-nowrap text-muted-foreground"
     >
-      {tag.label}
+      {label}
     </span>
   );
+}
+
+/** Lower case without the marks of IAST, so `sabda` finds Śabdakalpadruma. */
+const fold = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/** Whether a work matches what was typed into a dictionary filter (names, slug, language). */
+export function matchesFilter(d: Dictionary, filter: string): boolean {
+  const f = fold(filter.trim());
+  if (!f) return true;
+  const { label, title } = LANG_GROUPS[langGroup(d)];
+  return [d.name, d.short_name, d.slug, label, title].some((text) => fold(text).includes(f));
+}
+
+/* ───────────────────────────── Presets ───────────────────────────── */
+
+type PresetId = 'default' | 'all' | 'indic' | 'sa';
+
+const PRESETS: { id: PresetId; label: string; long: string; title: string }[] = [
+  {
+    id: 'default',
+    label: 'Default',
+    long: 'Default (MW + Apte)',
+    title: 'Monier-Williams and Apte, with their English→Sanskrit volumes'
+  },
+  { id: 'all', label: 'All', long: 'Select all', title: 'Every lexicon and thesaurus' },
+  {
+    id: 'indic',
+    label: 'Indic',
+    long: 'Indic (HI/KN/TA)',
+    title: 'Works that explain in Hindi, Kannada or Tamil'
+  },
+  { id: 'sa', label: 'SA→SA', long: 'Sanskrit only', title: 'Sanskrit explained in Sanskrit' }
+];
+
+function presetSlugs(id: PresetId, dictionaries: Dictionary[]): string[] {
+  const primary = dictionaries.filter(isPrimaryDictionary);
+  const slugs = (list: Dictionary[]) => list.map((d) => d.slug);
+  if (id === 'default') return slugs(primary.filter((d) => DEFAULT_DICTS.includes(d.slug)));
+  if (id === 'all') return slugs(primary);
+  const groups: LangGroup[] = id === 'sa' ? ['sa-sa'] : ['hi', 'kn', 'ta', 'multi'];
+  return slugs(primary.filter((d) => groups.includes(langGroup(d))));
+}
+
+function isPresetOn(id: PresetId, selected: string[], dictionaries: Dictionary[]): boolean {
+  // "All" stays on with concordances added to it.
+  if (id === 'all') return isEveryPrimary(selected, dictionaries);
+  const slugs = presetSlugs(id, dictionaries);
+  return slugs.length === selected.length && slugs.every((s) => selected.includes(s));
+}
+
+/** One-click selections: Default, All, Indic, Sanskrit only. */
+export function DictionaryPresets({
+  dictionaries,
+  selected,
+  long = false,
+  className
+}: {
+  dictionaries: Dictionary[];
+  selected: string[];
+  /** Spelled-out labels. */
+  long?: boolean;
+  className?: string;
+}) {
+  const apply = (id: PresetId) => {
+    if (id === 'all') selectAllPrimary(selected, dictionaries);
+    else if (id === 'default') setSearchPrefs({ dicts: [...DEFAULT_DICTS] });
+    else saveSelectedDicts(presetSlugs(id, dictionaries), dictionaries);
+  };
+  return (
+    <div
+      role="group"
+      aria-label="Quick selections"
+      className={cn('flex flex-wrap gap-1.5', className)}
+    >
+      {PRESETS.map((p) => (
+        <FilterPill
+          key={p.id}
+          on={isPresetOn(p.id, selected, dictionaries)}
+          title={p.title}
+          disabled={dictionaries.length === 0}
+          onClick={() => apply(p.id)}
+        >
+          {long ? p.long : p.label}
+        </FilterPill>
+      ))}
+    </div>
+  );
+}
+
+/** Pill-shaped toggle of a filter row. */
+export function FilterPill({
+  on,
+  className,
+  ...props
+}: Omit<ComponentProps<'button'>, 'type'> & { on: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      className={cn(
+        'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50',
+        on
+          ? 'border-primary/40 bg-primary/12 text-primary'
+          : 'border-border bg-card/60 text-muted-foreground hover:border-primary/40 hover:text-foreground',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+/** The selection in a few words: `All 22`, `MW + Apte`, `5 of 22 + 1 concordance`. */
+export function selectionLabel(selected: string[], dictionaries: Dictionary[]): string {
+  const primary = dictionaries.filter(isPrimaryDictionary);
+  const on = primary.filter((d) => selected.includes(d.slug));
+  const indexes = dictionaries.filter((d) => isConcordance(d) && selected.includes(d.slug)).length;
+  const extra = indexes ? `${indexes} concordance${indexes > 1 ? 's' : ''}` : '';
+  if (on.length === 0) return extra;
+  const slugs = on.map((d) => d.slug);
+  let words = `${on.length} of ${primary.length}`;
+  if (on.length === primary.length) words = `All ${primary.length}`;
+  else if (isPresetOn('default', slugs, dictionaries)) words = 'MW + Apte';
+  else if (on.length <= 2) words = on.map((d) => d.short_name).join(' + ');
+  return extra ? `${words} + ${extra}` : words;
 }
 
 /** Info button → popover with the full description of one work. */
@@ -104,37 +246,34 @@ export function DictionaryInfo({
       <PopoverContent
         side={side}
         align="start"
-        className="w-[min(20rem,calc(100vw-2rem))] gap-2 rounded-xl p-3.5"
+        className="w-[min(20rem,calc(100vw-2rem))] gap-2.5 rounded-xl p-4"
       >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-md bg-muted px-1.5 py-0.5 font-devanagari text-xs font-bold">
-            {d.short_name}
-          </span>
-          <span className="text-[11px] text-muted-foreground">{DICT_KIND_LABELS[d.kind]}</span>
-          <DirectionTag dictionary={d} />
+        <div>
+          <p className="text-sm leading-snug font-semibold">{d.name}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            {LANG_GROUPS[langGroup(d)].label} · {d.entry_count.toLocaleString('en-IN')} entries
+          </p>
         </div>
-        <p className="text-sm leading-snug font-semibold">{d.name}</p>
         {d.description ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">{d.description}</p>
+          <p className="text-xs leading-relaxed text-foreground/85">{d.description}</p>
         ) : null}
-        <p className="text-xs text-muted-foreground">
-          <strong className="text-foreground tabular-nums">
-            {d.entry_count.toLocaleString('en-IN')}
-          </strong>{' '}
-          entries
-        </p>
         {d.attribution ? (
           <p className="border-t pt-2 text-[11px] leading-relaxed text-muted-foreground">
             {d.attribution}
           </p>
         ) : null}
+        {/* A new tab: reading about a work must not end the search behind it. */}
         <Link
           to="/dict/$slug"
           params={{ slug: d.slug }}
           search={{}}
-          className="inline-flex items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
+          target="_blank"
+          rel="noopener"
+          preload={false}
+          className="inline-flex items-center gap-1.5 self-start text-xs font-medium text-primary underline-offset-4 hover:underline"
         >
-          Browse in book order <ArrowRightIcon className="size-3.5" aria-hidden />
+          Browse in book order <ExternalLinkIcon className="size-3.5" aria-hidden />
+          <span className="sr-only">(new tab)</span>
         </Link>
       </PopoverContent>
     </Popover>
@@ -161,7 +300,7 @@ function PickerRow({
     <div
       className={cn(
         'flex items-center gap-1 rounded-lg pr-1 transition-colors hover:bg-muted',
-        checked && 'bg-primary/5'
+        checked && 'bg-primary/6'
       )}
     >
       <Label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-1.5 pl-2 text-sm font-normal">
@@ -177,9 +316,6 @@ function PickerRow({
             <DirectionTag dictionary={d} />
           </span>
           <span className="block truncate text-xs text-muted-foreground">{d.name}</span>
-        </span>
-        <span className="text-[11px] text-muted-foreground tabular-nums">
-          {d.entry_count.toLocaleString('en-IN')}
         </span>
       </Label>
       <DictionaryInfo dictionary={d} />
@@ -203,7 +339,6 @@ export function DictionaryPicker({
   dictionaries,
   selected,
   prefs,
-  mode,
   formsLocked
 }: {
   /** Every work; the ones outside the dictionary search are left out here. */
@@ -211,8 +346,6 @@ export function DictionaryPicker({
   /** Resolved selection (`resolveSelectedSlugs`). */
   selected: string[];
   prefs: SearchPrefs;
-  /** Sanskrit/English mode: shows the interactive "Find inflected forms" row. */
-  mode?: 'sa' | 'en';
   /** Shows a checked, disabled row: the reader can't switch it off here. */
   formsLocked?: boolean;
 }) {
@@ -221,9 +354,13 @@ export function DictionaryPicker({
   const primary = dictionaries.filter(isPrimaryDictionary);
   const concordances = dictionaries.filter(isConcordance);
   const selectedSet = new Set(selected);
-  const primaryOn = primary.filter((d) => selectedSet.has(d.slug)).length;
   const indexesOn = concordances.filter((d) => selectedSet.has(d.slug)).length;
-  const isAll = prefs.dicts === 'all' || isEveryPrimary(selected, dictionaries);
+  const label =
+    dictionaries.length > 0
+      ? selectionLabel(selected, dictionaries)
+      : prefs.dicts === 'all'
+        ? 'All'
+        : String(prefs.dicts.length);
 
   const toggleGroup = (group: Dictionary[], on: boolean) => {
     const slugs = new Set(group.map((d) => d.slug));
@@ -240,12 +377,8 @@ export function DictionaryPicker({
     />
   );
 
-  const f = filter.trim().toLowerCase();
-  const matches = (d: Dictionary) =>
-    !f ||
-    d.name.toLowerCase().includes(f) ||
-    d.short_name.toLowerCase().includes(f) ||
-    d.slug.includes(f);
+  const f = filter.trim();
+  const matches = (d: Dictionary) => matchesFilter(d, f);
   const byKind = groupByKind(primary.filter(matches));
   const shownIndexes = concordances.filter(matches).sort((a, b) => a.sort_order - b.sort_order);
 
@@ -258,98 +391,41 @@ export function DictionaryPicker({
             size="sm"
             type="button"
             className={triggerClass}
-            aria-label={`Dictionaries: ${isAll ? `all${indexesOn ? ` and ${indexesOn} concordances` : ''}` : selected.length} selected`}
+            aria-label={`Dictionaries: ${label}`}
           />
         }
       >
         <LibraryBigIcon className="size-3.5 text-primary" aria-hidden />
-        <span>Dictionaries</span>
-        <span
-          className={cn(
-            'grid h-5 min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-bold tabular-nums',
-            'bg-primary text-primary-foreground'
-          )}
-        >
-          {isAll ? `All${indexesOn ? ` +${indexesOn}` : ''}` : selected.length}
-        </span>
+        <span className="max-sm:hidden">Dictionaries</span>
+        <span className="max-w-44 truncate leading-relaxed text-primary">{label}</span>
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-[min(26rem,calc(100vw-1.5rem))] gap-0 overflow-hidden rounded-xl p-0"
+        className="max-h-(--available-height) w-[min(25rem,calc(100vw-1.5rem))] gap-0 overflow-hidden rounded-xl p-0"
       >
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2.5">
-          <div>
-            <p className="text-sm font-semibold">Dictionaries</p>
-            <p className="text-xs text-muted-foreground">
-              {isAll ? `All ${primary.length}` : `${primaryOn} of ${primary.length}`}
-              {indexesOn ? ` + ${indexesOn} concordance${indexesOn > 1 ? 's' : ''}` : ''} searched ·
-              saved on this device
-            </p>
+        <div className="flex flex-col gap-2.5 border-b p-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-sm font-semibold">Search in</p>
+            <p className="text-xs text-muted-foreground">Saved on this device</p>
           </div>
-          <div className="flex gap-1">
-            <Button
-              variant="ghost"
-              size="xs"
-              title="Monier-Williams + Apte"
-              onClick={() => setSearchPrefs({ dicts: [...DEFAULT_DICTS] })}
-            >
-              <RotateCcwIcon aria-hidden /> Default
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              title="Every lexicon and thesaurus"
-              onClick={() => selectAllPrimary(selected, dictionaries)}
-            >
-              <CheckCheckIcon aria-hidden /> All
-            </Button>
-          </div>
-        </div>
-        <div className="border-b px-3 py-2">
-          <div className="flex items-center gap-2 rounded-md bg-muted/60 px-2">
+          <DictionaryPresets dictionaries={dictionaries} selected={selected} />
+          <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-2.5 focus-within:ring-2 focus-within:ring-ring/50">
             <SearchIcon className="size-3.5 text-muted-foreground" aria-hidden />
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter dictionaries…"
-              aria-label="Filter dictionaries"
+              placeholder="Find a dictionary…"
+              aria-label="Find a dictionary"
               className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
+          {formsLocked ? (
+            <p className="text-[11px] text-muted-foreground">
+              Inflected forms are always looked up.
+            </p>
+          ) : null}
         </div>
-        {mode ? (
-          <div className="border-b px-2 py-1.5">
-            <Label
-              className={cn(
-                'flex cursor-pointer items-start gap-2.5 rounded-lg p-1.5 font-normal hover:bg-muted',
-                mode === 'en' && 'opacity-60'
-              )}
-            >
-              <Checkbox
-                className="mt-0.5"
-                checked={prefs.forms}
-                onCheckedChange={(v) => setSearchPrefs({ forms: v === true })}
-                aria-label="Find inflected forms"
-              />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-xs font-medium">
-                  <SparklesIcon className="size-3.5 text-amber-500" aria-hidden />
-                  Find inflected forms
-                </span>
-                <span className="text-[11px] leading-relaxed text-muted-foreground">
-                  <span className="font-devanagari">रामेण</span> →{' '}
-                  <span className="font-devanagari">राम</span>, with paradigm tables.
-                  {mode === 'en' ? ' (Sanskrit mode only.)' : null}
-                </span>
-              </span>
-            </Label>
-          </div>
-        ) : formsLocked ? (
-          <p className="border-b px-3 py-1.5 text-[11px] text-muted-foreground">
-            Inflected forms always on
-          </p>
-        ) : null}
-        <div className="flex max-h-[min(60vh,26rem)] flex-col gap-3 overflow-y-auto overscroll-contain p-2">
+        <div className="flex max-h-[min(24dvh,16rem)] min-h-32 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-2">
           {dictionaries.length === 0 ? (
             <div
               className="flex flex-col gap-1.5 p-1"
@@ -417,17 +493,18 @@ export function DictionaryPicker({
             </Collapsible>
           ) : null}
         </div>
-        <p className="border-t bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
-          Sūtra commentaries are under{' '}
-          <Link to="/sutra" search={{}} className="font-medium text-primary hover:underline">
-            Sūtras
-          </Link>
-          , dhātu works under{' '}
-          <Link to="/dhatu" search={{}} className="font-medium text-primary hover:underline">
-            Dhātus
-          </Link>
-          .
-        </p>
+        {/* A new tab: the selection made there reaches this page through localStorage. */}
+        <Link
+          to="/dict"
+          target="_blank"
+          rel="noopener"
+          preload={false}
+          className="flex items-center justify-between gap-2 border-t bg-muted/30 px-3.5 py-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/8 focus-visible:bg-primary/8 focus-visible:outline-none"
+        >
+          Manage all in Kośas
+          <ExternalLinkIcon className="size-3.5" aria-hidden />
+          <span className="sr-only">(new tab)</span>
+        </Link>
       </PopoverContent>
     </Popover>
   );
@@ -450,7 +527,10 @@ export function SearchOptions({ prefs, mode }: { prefs: SearchPrefs; mode: 'sa' 
         <SlidersHorizontalIcon className="size-3.5 text-primary" aria-hidden />
         <span>Options</span>
         {prefs.forms ? (
-          <span className="size-1.5 rounded-full bg-primary" aria-label="inflections on" />
+          <span
+            className="size-1.5 rounded-full bg-primary"
+            title="Inflected forms are looked up"
+          />
         ) : null}
       </PopoverTrigger>
       <PopoverContent
@@ -475,7 +555,7 @@ export function SearchOptions({ prefs, mode }: { prefs: SearchPrefs; mode: 'sa' 
             />
             <span className="flex flex-col gap-0.5">
               <span className="flex items-center gap-1.5 text-sm font-medium">
-                <SparklesIcon className="size-3.5 text-amber-500" aria-hidden />
+                <SparklesIcon className="size-3.5 text-saffron" aria-hidden />
                 Find inflected forms
               </span>
               <span className="text-xs leading-relaxed text-muted-foreground">
