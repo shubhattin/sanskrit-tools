@@ -272,8 +272,8 @@ const WORKSPACE: {
 }[] = [
   {
     to: '/dict',
-    title: 'Dictionary Library',
-    deva: 'कोशसङ्ग्रहः',
+    title: 'Kośas',
+    deva: 'कोशाः',
     text: 'Browse every dictionary in book order and choose the ones to search.',
     icon: LibraryBigIcon,
     tile: 'bg-primary/10 text-primary ring-primary/20'

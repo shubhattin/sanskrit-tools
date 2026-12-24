@@ -74,7 +74,7 @@ function EntryPage() {
     <div className="flex flex-col gap-4">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
         <Link to="/dict" className="underline-offset-4 hover:text-foreground hover:underline">
-          Library
+          Kośas
         </Link>
         <span aria-hidden> / </span>
         <Link

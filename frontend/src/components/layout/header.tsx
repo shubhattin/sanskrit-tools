@@ -42,7 +42,7 @@ const NAV = [
   },
   {
     to: '/dict',
-    label: 'Library',
+    label: 'Kośas',
     hint: 'Browse & choose dictionaries',
     icon: LibraryBigIcon,
     exact: false

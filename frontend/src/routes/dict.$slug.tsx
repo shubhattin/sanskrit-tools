@@ -246,7 +246,7 @@ function DictBrowsePage() {
     <div className="flex flex-col gap-5">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
         <Link to="/dict" className="underline-offset-4 hover:text-foreground hover:underline">
-          Library
+          Kośas
         </Link>
         <span aria-hidden> / </span>
         <span className="font-devanagari">{dictionary?.short_name ?? slug}</span>

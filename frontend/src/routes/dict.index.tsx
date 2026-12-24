@@ -109,9 +109,9 @@ function LibraryHero({
     <section className="hero-card flex flex-col gap-5 rounded-3xl p-5 sm:p-8">
       <div className="flex flex-col gap-1">
         <p lang="sa" className="font-devanagari text-lg font-semibold text-primary">
-          कोशसङ्ग्रहः
+          कोशाः
         </p>
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Dictionary Library</h1>
+        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Kośas</h1>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-pretty text-muted-foreground sm:text-base">
           Choose the works your searches look in, or open one and read it in book order.
         </p>

@@ -501,7 +501,7 @@ export function DictionaryPicker({
           preload={false}
           className="flex items-center justify-between gap-2 border-t bg-muted/30 px-3.5 py-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/8 focus-visible:bg-primary/8 focus-visible:outline-none"
         >
-          Manage all in Library
+          Manage all in Kośas
           <ExternalLinkIcon className="size-3.5" aria-hidden />
           <span className="sr-only">(new tab)</span>
         </Link>
