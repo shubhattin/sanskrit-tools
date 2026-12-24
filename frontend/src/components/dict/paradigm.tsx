@@ -275,10 +275,13 @@ function ConjugationGroup({
  */
 export function ParadigmView({
   paradigm,
-  highlight = []
+  highlight = [],
+  scrollBody = false
 }: {
   paradigm: Paradigm;
   highlight?: number[];
+  /** Inside a fixed-height dialog: keeps the group tab bar pinned while only the tables scroll. */
+  scrollBody?: boolean;
 }) {
   const tables = paradigm.tables;
   const nums = useMemo(() => numberTables(tables), [tables]);
@@ -343,7 +346,7 @@ export function ParadigmView({
   if (groups.length <= 1) {
     const only = groups[0];
     if (!only) return null;
-    return (
+    const content = (
       <div className="flex flex-col gap-3">
         {only.idx.map((i) => {
           const t = tables[i];
@@ -378,11 +381,27 @@ export function ParadigmView({
         })}
       </div>
     );
+    return scrollBody ? (
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
+        {content}
+      </div>
+    ) : (
+      content
+    );
   }
 
   return (
-    <Tabs value={tab} onValueChange={setTab} className="w-full">
-      <div className="flex items-center gap-1">
+    <Tabs
+      value={tab}
+      onValueChange={setTab}
+      className={cn('w-full', scrollBody && 'flex min-h-0 flex-1 flex-col gap-0')}
+    >
+      <div
+        className={cn(
+          'flex items-center gap-1',
+          scrollBody && 'shrink-0 border-b border-border/60 pb-3'
+        )}
+      >
         <TabsList className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto">
           {groups.map((g) => (
             <TabsTrigger key={g.key} value={g.key} className="h-7 flex-none px-3 font-devanagari">
@@ -393,7 +412,16 @@ export function ParadigmView({
         <TermInfoIcon term={tab} />
       </div>
       {groups.map((g) => (
-        <TabsContent key={g.key} value={g.key} className="animate-surface mt-3">
+        <TabsContent
+          key={g.key}
+          value={g.key}
+          className={cn(
+            'animate-surface',
+            scrollBody
+              ? '-mx-1 mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pt-3 pb-1'
+              : 'mt-3'
+          )}
+        >
           <ConjugationGroup
             tables={tables}
             indexes={g.idx}
@@ -410,8 +438,11 @@ export function ParadigmView({
 
 /* ───────────────────────────── Dialogs ───────────────────────────── */
 
-const DIALOG_CLASS =
-  'flex max-h-[88vh] flex-col sm:w-fit sm:max-w-[min(72rem,calc(100vw-3rem))] sm:min-w-md sm:p-6';
+/** Fixed dimensions so switching tabs, genders, or paradigms never resizes or jumps the dialog. */
+const DIALOG_COMPACT =
+  'flex h-[min(85dvh,38rem)] w-[min(36rem,calc(100vw-2rem))] max-w-none flex-col sm:max-w-[36rem] sm:p-6';
+const DIALOG_WIDE =
+  'flex h-[min(85dvh,48rem)] w-[min(68rem,calc(100vw-2rem))] max-w-none flex-col sm:max-w-[68rem] sm:p-6';
 
 /** Beside the dialog's Close button: the same table as a page, in a new tab. */
 function ParadigmTabIcon({ id, cell }: { id: number; cell?: number }) {
@@ -482,16 +513,14 @@ function ParadigmDialogBody({
 
   const p = query.data;
   return (
-    <div className="flex min-h-0 flex-col gap-4">
-      <DialogHeader className="gap-1.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <DialogHeader className="shrink-0 gap-1.5">
         <DialogTitle className="deva-display text-2xl sm:text-3xl">{p.lemma}</DialogTitle>
         <DialogDescription className="flex flex-wrap items-center gap-2" render={<div />}>
           <ParadigmFacts paradigm={p} />
         </DialogDescription>
       </DialogHeader>
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
-        <ParadigmView key={p.id} paradigm={p} highlight={highlight} />
-      </div>
+      <ParadigmView key={p.id} paradigm={p} highlight={highlight} scrollBody />
     </div>
   );
 }
@@ -500,18 +529,21 @@ function ParadigmDialogBody({
 export function ParadigmDialog({
   paradigmId,
   highlight = [],
+  wide = false,
   open,
   onOpenChange
 }: {
   paradigmId: number;
   highlight?: number[];
+  /** Use the wider fixed layout for multi-table conjugation paradigms. */
+  wide?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={DIALOG_CLASS}
+        className={wide ? DIALOG_WIDE : DIALOG_COMPACT}
         headerActions={<ParadigmTabIcon id={paradigmId} cell={highlight[0]} />}
       >
         <ParadigmDialogBody paradigmId={paradigmId} highlight={highlight} />
@@ -537,15 +569,20 @@ export function FormParadigmDialog({
   });
   const selectedId = form.paradigm_ids[Math.min(sel, form.paradigm_ids.length - 1)] ?? -1;
   const highlight = form.cells[Math.min(sel, form.cells.length - 1)] ?? [];
+  const wide = form.source === 'heritage_conj';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={DIALOG_CLASS}
+        className={wide ? DIALOG_WIDE : DIALOG_COMPACT}
         headerActions={<ParadigmTabIcon id={selectedId} cell={highlight[0]} />}
       >
         {form.paradigm_ids.length > 1 ? (
-          <div role="group" className="flex flex-wrap gap-1.5 pr-16" aria-label="Choose table">
+          <div
+            role="group"
+            className="flex shrink-0 flex-wrap gap-1.5 pr-16"
+            aria-label="Choose table"
+          >
             {form.paradigm_ids.map((id, i) => {
               const r = results[i];
               if (r?.isPending) return <Skeleton key={id} className="h-7 w-24 rounded-lg" />;
@@ -916,7 +953,12 @@ export function InflectionSection({
         <KridantaStems key={q} items={kridanta} onOpen={onOpen} />
       ) : null}
       {paradigmId !== null ? (
-        <ParadigmDialog paradigmId={paradigmId} open={dialogOpen} onOpenChange={setDialogOpen} />
+        <ParadigmDialog
+          paradigmId={paradigmId}
+          wide={result.data.find((s) => s.id === paradigmId)?.source === 'heritage_conj'}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+        />
       ) : null}
     </div>
   );
