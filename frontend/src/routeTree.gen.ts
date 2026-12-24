@@ -30,6 +30,8 @@ import { Route as VidyutChedaRouteImport } from './routes/vidyut.cheda'
 import { Route as VidyutDhatuRouteImport } from './routes/vidyut.dhatu'
 import { Route as VidyutNamaRouteImport } from './routes/vidyut.nama'
 import { Route as VidyutSandhiRouteImport } from './routes/vidyut.sandhi'
+import { Route as VidyutChedaIndexRouteImport } from './routes/vidyut.cheda.index'
+import { Route as VidyutChedaIdRouteImport } from './routes/vidyut.cheda.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -136,6 +138,16 @@ const VidyutSandhiRoute = VidyutSandhiRouteImport.update({
   path: '/sandhi',
   getParentRoute: () => VidyutRoute,
 } as any)
+const VidyutChedaIndexRoute = VidyutChedaIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => VidyutChedaRoute,
+} as any)
+const VidyutChedaIdRoute = VidyutChedaIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => VidyutChedaRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -150,7 +162,7 @@ export interface FileRoutesByFullPath {
   '/paradigm/$id': typeof ParadigmIdRoute
   '/sutra/$id': typeof SutraIdRoute
   '/vidyut/chandas': typeof VidyutChandasRoute
-  '/vidyut/cheda': typeof VidyutChedaRoute
+  '/vidyut/cheda': typeof VidyutChedaRouteWithChildren
   '/vidyut/dhatu': typeof VidyutDhatuRoute
   '/vidyut/nama': typeof VidyutNamaRoute
   '/vidyut/sandhi': typeof VidyutSandhiRoute
@@ -159,6 +171,8 @@ export interface FileRoutesByFullPath {
   '/dict/': typeof DictIndexRoute
   '/sutra/': typeof SutraIndexRoute
   '/vidyut/': typeof VidyutIndexRoute
+  '/vidyut/cheda/$id': typeof VidyutChedaIdRoute
+  '/vidyut/cheda/': typeof VidyutChedaIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -169,7 +183,6 @@ export interface FileRoutesByTo {
   '/paradigm/$id': typeof ParadigmIdRoute
   '/sutra/$id': typeof SutraIdRoute
   '/vidyut/chandas': typeof VidyutChandasRoute
-  '/vidyut/cheda': typeof VidyutChedaRoute
   '/vidyut/dhatu': typeof VidyutDhatuRoute
   '/vidyut/nama': typeof VidyutNamaRoute
   '/vidyut/sandhi': typeof VidyutSandhiRoute
@@ -178,6 +191,8 @@ export interface FileRoutesByTo {
   '/dict': typeof DictIndexRoute
   '/sutra': typeof SutraIndexRoute
   '/vidyut': typeof VidyutIndexRoute
+  '/vidyut/cheda/$id': typeof VidyutChedaIdRoute
+  '/vidyut/cheda': typeof VidyutChedaIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -193,7 +208,7 @@ export interface FileRoutesById {
   '/paradigm/$id': typeof ParadigmIdRoute
   '/sutra/$id': typeof SutraIdRoute
   '/vidyut/chandas': typeof VidyutChandasRoute
-  '/vidyut/cheda': typeof VidyutChedaRoute
+  '/vidyut/cheda': typeof VidyutChedaRouteWithChildren
   '/vidyut/dhatu': typeof VidyutDhatuRoute
   '/vidyut/nama': typeof VidyutNamaRoute
   '/vidyut/sandhi': typeof VidyutSandhiRoute
@@ -202,6 +217,8 @@ export interface FileRoutesById {
   '/dict/': typeof DictIndexRoute
   '/sutra/': typeof SutraIndexRoute
   '/vidyut/': typeof VidyutIndexRoute
+  '/vidyut/cheda/$id': typeof VidyutChedaIdRoute
+  '/vidyut/cheda/': typeof VidyutChedaIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -227,6 +244,8 @@ export interface FileRouteTypes {
     | '/dict/'
     | '/sutra/'
     | '/vidyut/'
+    | '/vidyut/cheda/$id'
+    | '/vidyut/cheda/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -237,7 +256,6 @@ export interface FileRouteTypes {
     | '/paradigm/$id'
     | '/sutra/$id'
     | '/vidyut/chandas'
-    | '/vidyut/cheda'
     | '/vidyut/dhatu'
     | '/vidyut/nama'
     | '/vidyut/sandhi'
@@ -246,6 +264,8 @@ export interface FileRouteTypes {
     | '/dict'
     | '/sutra'
     | '/vidyut'
+    | '/vidyut/cheda/$id'
+    | '/vidyut/cheda'
   id:
     | '__root__'
     | '/'
@@ -269,6 +289,8 @@ export interface FileRouteTypes {
     | '/dict/'
     | '/sutra/'
     | '/vidyut/'
+    | '/vidyut/cheda/$id'
+    | '/vidyut/cheda/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -432,6 +454,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VidyutSandhiRouteImport
       parentRoute: typeof VidyutRoute
     }
+    '/vidyut/cheda/': {
+      id: '/vidyut/cheda/'
+      path: '/'
+      fullPath: '/vidyut/cheda/'
+      preLoaderRoute: typeof VidyutChedaIndexRouteImport
+      parentRoute: typeof VidyutChedaRoute
+    }
+    '/vidyut/cheda/$id': {
+      id: '/vidyut/cheda/$id'
+      path: '/$id'
+      fullPath: '/vidyut/cheda/$id'
+      preLoaderRoute: typeof VidyutChedaIdRouteImport
+      parentRoute: typeof VidyutChedaRoute
+    }
   }
 }
 
@@ -473,9 +509,23 @@ const SutraRouteChildren: SutraRouteChildren = {
 
 const SutraRouteWithChildren = SutraRoute._addFileChildren(SutraRouteChildren)
 
+interface VidyutChedaRouteChildren {
+  VidyutChedaIdRoute: typeof VidyutChedaIdRoute
+  VidyutChedaIndexRoute: typeof VidyutChedaIndexRoute
+}
+
+const VidyutChedaRouteChildren: VidyutChedaRouteChildren = {
+  VidyutChedaIdRoute: VidyutChedaIdRoute,
+  VidyutChedaIndexRoute: VidyutChedaIndexRoute,
+}
+
+const VidyutChedaRouteWithChildren = VidyutChedaRoute._addFileChildren(
+  VidyutChedaRouteChildren,
+)
+
 interface VidyutRouteChildren {
   VidyutChandasRoute: typeof VidyutChandasRoute
-  VidyutChedaRoute: typeof VidyutChedaRoute
+  VidyutChedaRoute: typeof VidyutChedaRouteWithChildren
   VidyutDhatuRoute: typeof VidyutDhatuRoute
   VidyutNamaRoute: typeof VidyutNamaRoute
   VidyutSandhiRoute: typeof VidyutSandhiRoute
@@ -484,7 +534,7 @@ interface VidyutRouteChildren {
 
 const VidyutRouteChildren: VidyutRouteChildren = {
   VidyutChandasRoute: VidyutChandasRoute,
-  VidyutChedaRoute: VidyutChedaRoute,
+  VidyutChedaRoute: VidyutChedaRouteWithChildren,
   VidyutDhatuRoute: VidyutDhatuRoute,
   VidyutNamaRoute: VidyutNamaRoute,
   VidyutSandhiRoute: VidyutSandhiRoute,

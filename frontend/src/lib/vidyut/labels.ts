@@ -185,3 +185,117 @@ export function padaTags(a: PadaInfo): string {
     .filter(Boolean)
     .join(' ');
 }
+
+/* ───────────────────────── Grammar in plain words ───────────────────────── */
+
+/** One feature of a word, for reading: its everyday Sanskrit name, what it means, and the term the
+ * glossary explains. */
+export interface PadaFeature {
+  /** Key for the glossary (`लट्`, `पञ्चमी`). */
+  term: string;
+  /** `वर्तमानकालः`, `पञ्चमी विभक्तिः`. */
+  sa: string;
+  en: string;
+  hi: string;
+}
+
+const LAKARA_PLAIN: Record<LakaraId, Omit<PadaFeature, 'term'>> = {
+  lat: { sa: 'वर्तमानकालः', en: 'present', hi: 'वर्तमान काल' },
+  lit: { sa: 'परोक्षभूतकालः', en: 'past, long ago (perfect)', hi: 'भूतकाल (परोक्ष)' },
+  lut: { sa: 'अनद्यतनभविष्यत्कालः', en: 'future, not today', hi: 'भविष्यत् काल (आज का नहीं)' },
+  lrt: { sa: 'भविष्यत्कालः', en: 'future', hi: 'भविष्यत् काल' },
+  lot: { sa: 'आज्ञार्थः', en: 'command, “let …”', hi: 'आज्ञा, प्रार्थना' },
+  lan: { sa: 'भूतकालः (अनद्यतनः)', en: 'past, not today', hi: 'भूतकाल (आज का नहीं)' },
+  vidhi_lin: { sa: 'विध्यर्थः', en: '“should, may, would”', hi: '“चाहिए”, विधि' },
+  ashir_lin: { sa: 'आशीर्वादः', en: 'blessing, “may …”', hi: 'आशीर्वाद' },
+  lun: { sa: 'भूतकालः (सामान्यः)', en: 'past (aorist)', hi: 'भूतकाल (सामान्य)' },
+  lrn: { sa: 'सङ्केतार्थः', en: '“would have …, if”', hi: '“यदि … तो होता”' }
+};
+
+const VIBHAKTI_PLAIN: Record<VibhaktiId, Omit<PadaFeature, 'term'>> = {
+  prathama: { sa: 'प्रथमा विभक्तिः', en: 'who / what (subject)', hi: 'कर्ता: “ने”, कौन' },
+  dvitiya: { sa: 'द्वितीया विभक्तिः', en: 'whom / what (object), to', hi: 'कर्म: “को”' },
+  trtiya: { sa: 'तृतीया विभक्तिः', en: 'by, with, through', hi: 'करण: “से, के द्वारा”' },
+  caturthi: { sa: 'चतुर्थी विभक्तिः', en: 'for, to', hi: 'सम्प्रदान: “के लिए”' },
+  panchami: { sa: 'पञ्चमी विभक्तिः', en: 'from, because of', hi: 'अपादान: “से” (अलग होना)' },
+  sasthi: { sa: 'षष्ठी विभक्तिः', en: 'of, ’s', hi: 'सम्बन्ध: “का, के, की”' },
+  saptami: { sa: 'सप्तमी विभक्तिः', en: 'in, on, at, when', hi: 'अधिकरण: “में, पर”' },
+  sambodhana: { sa: 'सम्बोधनम्', en: 'calling: “O …!”', hi: 'सम्बोधन: “हे …!”' }
+};
+
+const LINGA_PLAIN: Record<LingaId, Omit<PadaFeature, 'term'>> = {
+  pum: { sa: 'पुंलिङ्गम्', en: 'masculine', hi: 'पुल्लिंग' },
+  stri: { sa: 'स्त्रीलिङ्गम्', en: 'feminine', hi: 'स्त्रीलिंग' },
+  napumsaka: { sa: 'नपुंसकलिङ्गम्', en: 'neuter', hi: 'नपुंसकलिंग' }
+};
+
+const VACANA_PLAIN: Record<VacanaId, Omit<PadaFeature, 'term'>> = {
+  eka: { sa: 'एकवचनम्', en: 'one', hi: 'एकवचन' },
+  dvi: { sa: 'द्विवचनम्', en: 'two', hi: 'द्विवचन' },
+  bahu: { sa: 'बहुवचनम्', en: 'many', hi: 'बहुवचन' }
+};
+
+const PERSON: Record<PurushaId, Record<VacanaId, { en: string; hi: string }>> = {
+  prathama: {
+    eka: { en: 'he, she, it', hi: 'वह' },
+    dvi: { en: 'they two', hi: 'वे दोनों' },
+    bahu: { en: 'they', hi: 'वे' }
+  },
+  madhyama: {
+    eka: { en: 'you', hi: 'तू, तुम' },
+    dvi: { en: 'you two', hi: 'तुम दोनों' },
+    bahu: { en: 'you all', hi: 'तुम सब' }
+  },
+  uttama: {
+    eka: { en: 'I', hi: 'मैं' },
+    dvi: { en: 'we two', hi: 'हम दोनों' },
+    bahu: { en: 'we', hi: 'हम' }
+  }
+};
+
+const PURUSHA_LABEL = Object.fromEntries(PURUSHAS.map((p) => [p.id, p.label])) as Record<
+  PurushaId,
+  string
+>;
+const VACANA_LABEL = Object.fromEntries(VACANAS.map((v) => [v.id, v.label])) as Record<
+  VacanaId,
+  string
+>;
+
+/** A word's grammar spelled out: `वर्तमानकालः` present · `प्रथमपुरुषः` he, she, it · `एकवचनम्` one. */
+export function padaFeatures(a: PadaInfo): PadaFeature[] {
+  const out: PadaFeature[] = [];
+  if (a.kind === 'avyaya') {
+    return [{ term: 'अव्ययम्', sa: 'अव्ययम्', en: 'never changes its form', hi: 'जिसका रूप नहीं बदलता' }];
+  }
+  if (a.kind === 'tinanta') {
+    if (a.lakara) out.push({ term: LAKARA_LABEL[a.lakara], ...LAKARA_PLAIN[a.lakara] });
+    if (a.purusha) {
+      const who = PERSON[a.purusha][a.vacana ?? 'eka'];
+      out.push({ term: PURUSHA_LABEL[a.purusha], sa: PURUSHA_LABEL[a.purusha], ...who });
+    }
+    if (a.vacana) out.push({ term: VACANA_LABEL[a.vacana], ...VACANA_PLAIN[a.vacana] });
+    if (a.prayoga === 'karmani')
+      out.push({ term: 'कर्मणि', sa: 'कर्मणि प्रयोगः', en: 'passive', hi: 'कर्मवाच्य' });
+    if (a.prayoga === 'bhave')
+      out.push({ term: 'भावे', sa: 'भावे प्रयोगः', en: 'impersonal', hi: 'भाववाच्य' });
+    return out;
+  }
+  if (a.vibhakti) out.push({ term: VIBHAKTI_LABEL[a.vibhakti], ...VIBHAKTI_PLAIN[a.vibhakti] });
+  if (a.vacana) out.push({ term: VACANA_LABEL[a.vacana], ...VACANA_PLAIN[a.vacana] });
+  if (a.linga) out.push({ term: LINGA_LABEL[a.linga], ...LINGA_PLAIN[a.linga] });
+  return out;
+}
+
+/** The same on one line: `वर्तमानकालः · प्रथमपुरुषः · एकवचनम्`. */
+export function padaPlain(a: PadaInfo): string {
+  return padaFeatures(a)
+    .map((f) => f.sa)
+    .join(' · ');
+}
+
+/** Whether a kṛdanta's origin says something: an intensive root behind an ordinary word (मामक from
+ * मच् + यङ्लुक्) is a feat of the grammar, not where the word comes from. */
+export function showsOrigin(a: PadaInfo): boolean {
+  return !!a.dhatu && !!a.krt && !a.dhatu.includes('यङ्');
+}

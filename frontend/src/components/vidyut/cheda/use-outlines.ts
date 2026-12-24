@@ -1,0 +1,174 @@
+// The खण्डान्वयः of the passages the AI has read. Opening its tab fetches the ones made before, which
+// costs nothing; new ones are made only when asked for.
+import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { aiMemory, outlineEvents, type AiOutline, type GlossLang } from '@/lib/vidyut/cheda';
+import type { Passage } from '@/lib/vidyut/passages';
+import { CACHED_STEP, isAbort, messageOf } from './use-reader';
+
+/** Passages of one stream, and streams side by side: small ones, so that the first comes soon. */
+const STREAM = 3;
+const STREAMS = 3;
+
+export interface PassageOutline extends AiOutline {
+  /** False while it is being written. */
+  whole: boolean;
+}
+
+interface State {
+  of: Record<number, PassageOutline>;
+  /** Passages now being laid out. */
+  asking: number[];
+  error: string | null;
+}
+
+const EMPTY: State = { of: {}, asking: [], error: null };
+
+type Action =
+  | { do: 'reset'; of: State['of'] }
+  | { do: 'ask'; passages: number[] }
+  | { do: 'take'; passage: number; outline: PassageOutline }
+  | { do: 'end'; passages: number[]; error?: string };
+
+function reduce(s: State, a: Action): State {
+  switch (a.do) {
+    case 'reset':
+      return { ...EMPTY, of: a.of };
+    case 'ask':
+      return { ...s, asking: [...s.asking, ...a.passages], error: null };
+    case 'take':
+      return {
+        ...s,
+        of: { ...s.of, [a.passage]: a.outline },
+        asking: a.outline.whole ? s.asking.filter((p) => p !== a.passage) : s.asking
+      };
+    case 'end': {
+      // Half an outline says the wrong thing about the verse: it goes.
+      const of = { ...s.of };
+      for (const p of a.passages) if (!of[p]?.whole) delete of[p];
+      return {
+        of,
+        asking: s.asking.filter((p) => !a.passages.includes(p)),
+        error: a.error ?? s.error
+      };
+    }
+  }
+}
+
+/** `readable`: the passages the AI has read; `look`: the tab is open, fetch the ones made before. */
+export function useOutlines(
+  passages: Passage[],
+  lang: GlossLang,
+  readable: number[],
+  look: boolean
+) {
+  const qc = useQueryClient();
+  const [state, dispatch] = useReducer(reduce, EMPTY);
+  /** Ends every stream of this text and language. */
+  const session = useRef<AbortController | null>(null);
+  /** The ones being made (Stop ends them alone). */
+  const runs = useRef(new Set<AbortController>());
+  /** Passages already looked up. */
+  const looked = useRef(new Set<number>());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    session.current = controller;
+    looked.current = new Set();
+    const of: State['of'] = {};
+    for (const p of passages) {
+      const o = aiMemory.outline(qc, lang, p.text);
+      if (o) of[p.index] = { ...o, whole: true };
+    }
+    dispatch({ do: 'reset', of });
+    return () => controller.abort();
+  }, [passages, lang, qc]);
+
+  /** Streams the outlines of a few passages; returns what went wrong, if anything. */
+  const stream = useCallback(
+    async (list: number[], cachedOnly: boolean, signal: AbortSignal) => {
+      const body = {
+        passages: list.map((p) => passages[p]!.text),
+        lang,
+        cached_only: cachedOnly
+      };
+      let error: string | undefined;
+      const open = new Set(list);
+      for await (const e of outlineEvents(body, signal)) {
+        if (e.type === 'outline') {
+          const p = list[e.passage]!;
+          dispatch({ do: 'take', passage: p, outline: { ...e.outline, whole: e.done } });
+          if (e.done) {
+            open.delete(p);
+            aiMemory.keepOutline(qc, lang, passages[p]!.text, e.outline);
+          }
+        } else if (e.type === 'error') error = e.message;
+      }
+      return error ?? (open.size ? 'The AI did not finish every passage' : undefined);
+    },
+    [passages, lang, qc]
+  );
+
+  const open = look ? readable.filter((p) => !state.of[p]?.whole).join() : '';
+  useEffect(() => {
+    if (!open) return;
+    // After a moment: passages read one after another are looked up together.
+    const start = setTimeout(async () => {
+      const list = open
+        .split(',')
+        .map(Number)
+        .filter((p) => !looked.current.has(p));
+      for (const p of list) looked.current.add(p);
+      try {
+        for (let i = 0; i < list.length; i += CACHED_STEP)
+          await stream(list.slice(i, i + CACHED_STEP), true, session.current!.signal);
+      } catch {
+        // Nothing lost: they can still be made.
+      }
+    }, 400);
+    return () => clearTimeout(start);
+  }, [open, stream]);
+
+  const make = useCallback(
+    async (list: number[]) => {
+      const within = session.current;
+      if (!within || !list.length) return;
+      const mine = new AbortController();
+      const stop = () => mine.abort();
+      within.signal.addEventListener('abort', stop);
+      runs.current.add(mine);
+      dispatch({ do: 'ask', passages: list });
+      const steps: number[][] = [];
+      for (let i = 0; i < list.length; i += STREAM) steps.push(list.slice(i, i + STREAM));
+      let error: string | undefined;
+      const work = async () => {
+        for (let step = steps.shift(); step && !error; step = steps.shift()) {
+          try {
+            error = (await stream(step, false, mine.signal)) ?? error;
+          } catch (e) {
+            if (mine.signal.aborted || isAbort(e)) return;
+            error = messageOf(e);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: STREAMS }, work));
+      within.signal.removeEventListener('abort', stop);
+      runs.current.delete(mine);
+      // A new text or language has started its own.
+      if (!within.signal.aborted) dispatch({ do: 'end', passages: list, error });
+    },
+    [stream]
+  );
+
+  return {
+    ...state,
+    make: (list: number[]) => void make(list.filter((p) => !state.asking.includes(p))),
+    /** One passage, by the button under it; the same function for as long as the text is. */
+    makeOne: useCallback((p: number) => void make([p]), [make]),
+    stop: () => {
+      for (const r of runs.current) r.abort();
+    }
+  };
+}
+
+export type Outlines = ReturnType<typeof useOutlines>;

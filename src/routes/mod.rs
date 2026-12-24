@@ -6,6 +6,8 @@
 
 pub mod agent;
 pub mod browse;
+pub mod cheda;
+pub mod cheda_texts;
 pub mod dhatus;
 pub mod paradigms;
 pub mod search;
@@ -23,8 +25,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 
-/// The public routes. The signed-in-only vidyut AI routes are apart
-/// ([`vidyut::ai_openapi_router`]), so [`crate::app::router`] can put its auth layer on them.
+/// The public routes. Those that need an account are apart ([`user_openapi_router`],
+/// [`cheda_texts::openapi_router`]), so [`crate::app::router`] can put its auth layers on them.
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .merge(browse::openapi_router())
@@ -33,6 +35,14 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
     .merge(dhatus::openapi_router())
     .merge(paradigms::openapi_router())
     .merge(vidyut::openapi_router())
+    .merge(cheda::openapi_router())
+}
+
+/// Paid model calls, for signed-in users.
+pub fn user_openapi_router() -> OpenApiRouter<AppState> {
+  OpenApiRouter::new()
+    .merge(vidyut::ai_openapi_router())
+    .merge(cheda::ai_openapi_router())
 }
 
 pub struct ApiError(pub StatusCode, pub String);

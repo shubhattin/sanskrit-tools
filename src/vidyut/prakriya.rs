@@ -1141,6 +1141,24 @@ pub fn join_words(words: &[String]) -> Result<Vec<String>> {
   Ok(dedup(ps.iter().map(|p| spaced(p, &words))))
 }
 
+/// Upasargas and a root (`अनु`, `शुच्`) joined as dictionaries head the verb: अनुशुच्. The root is no
+/// word of its own, so its last consonant stays as it is (not अनुशुक्).
+pub fn join_root(parts: &[String]) -> Result<Vec<String>> {
+  let Some((root, upasargas)) = parts.split_last() else {
+    return err("Enter a root");
+  };
+  let Some(bare) = root.strip_suffix('्') else {
+    return join_words(parts);
+  };
+  // With its vowel (शुच) no rule for the end of a word applies.
+  let words: Vec<String> = upasargas
+    .iter()
+    .cloned()
+    .chain([bare.to_string()])
+    .collect();
+  Ok(join_words(&words)?.into_iter().map(|w| w + "्").collect())
+}
+
 /// Words whose final visarga is an r (पुनर्, not पुनस्): it stays r before voiced sounds.
 const R_FINAL: &[&str] = &[
   "punar", "prAtar", "antar", "svar", "catur", "ahar", "mAtar", "pitar", "BrAtar",
@@ -1686,6 +1704,19 @@ mod tests {
     assert_eq!(d("महत्", LingaId::Pum, VacanaId::Eka), "महान्");
     assert_eq!(d("नदी", LingaId::Stri, VacanaId::Eka), "नदी");
     assert_eq!(d("भगवत्", LingaId::Pum, VacanaId::Bahu), "भगवन्तः");
+  }
+
+  #[test]
+  fn joins_roots_as_dictionaries_do() {
+    // The spaces of a printed phrase do not matter: the result is a key.
+    let join = |parts: &[&str]| -> Vec<String> {
+      let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
+      let joined = join_root(&parts).unwrap();
+      joined.iter().map(|j| j.replace(' ', "")).collect()
+    };
+    assert_eq!(join(&["अनु", "शुच्"]), ["अनुशुच्"]);
+    assert!(join(&["सम्", "गम्"]).contains(&"संगम्".to_string()));
+    assert_eq!(join(&["उप", "इ"]), ["उपे"]);
   }
 
   #[test]

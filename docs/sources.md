@@ -55,7 +55,10 @@ with their source. The Cheda page (`/vidyut/cheda`) and the agent read from the 
 
 ## Meter, sandhi and AI
 - Vidyut finds the candidates: meters (`chandas`), joins and splits (`sandhi`), and a segmentation of its own (`cheda`).
-- Gemini 4 Helium (`google/gemini-helium`) reads a whole verse and chooses where the grammar leaves several answers.
-  Its choices are checked against the candidates and kept in Postgres (`ai_cache`), so each is paid for once.
+- Gemini 4 Helium (`google/gemini-helium`) reads the text and chooses where the grammar leaves several answers; it also
+  gives meanings, the prose order and, when asked, a translation, in English or twelve Indian languages. Stem, case
+  and tense come from vidyut's analyses; the AI states them only for a word vidyut does not know (a long compound, a
+  name), and tables and derivations are vidyut's even then. Its choices are checked against the candidates and kept
+  in Postgres (`ai_cache`), so each passage is paid for once.
 - The dictionary agent (`/agent`) runs on Gemini 4 Helium by default, with GPT-6 Luna and Claude Sonnet 5.5 as options.
   It answers from the sources above through the same handlers as the site (`docs/agent.md`).

@@ -1531,6 +1531,14 @@ const TERMS: TermDef[] = [
     category: TEXT
   },
   {
+    key: 'khandanvaya',
+    sa: 'खण्डान्वयः',
+    iast: 'khaṇḍānvayaḥ',
+    en: 'The sentence built up from its verb, each word placed under the word it explains',
+    hi: 'क्रिया से आरम्भ कर हर पद को उसके विशेष्य के नीचे रखते हुए अन्वय',
+    category: TEXT
+  },
+  {
     key: 'sandhi',
     sa: 'सन्धिः',
     iast: 'sandhiḥ',

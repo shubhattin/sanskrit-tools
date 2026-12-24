@@ -11,7 +11,7 @@
 //! cross-site writes, and insert [`AuthUser`] into request extensions so
 //! handlers just take `auth: AuthUser`:
 //! - [`require_user`]: anyone signed in (`/api/vidyut/ai/*`).
-//! - [`require_admin`]: only admins, others get 403 (`/api/agent/*`).
+//! - [`require_admin`]: only admins, others get 403 (`/api/agent/*`, `/api/vidyut/texts/*`).
 
 use crate::routes::ApiError;
 use crate::state::AppState;
@@ -44,6 +44,8 @@ pub struct AuthUserInner {
   /// Better Auth user id.
   pub user_id: String,
   pub email: Option<String>,
+  /// Has the admin role.
+  pub admin: bool,
 }
 
 /// Extractor for the authenticated user, inserted by [`require_user`] / [`require_admin`].
@@ -143,6 +145,7 @@ async fn run_as(user: SessionUser, mut req: Request, next: Next) -> Response {
   req
     .extensions_mut()
     .insert(AuthUser(Arc::new(AuthUserInner {
+      admin: has_admin_role(user.role.as_deref()),
       user_id: user.id,
       email: user.email,
     })));

@@ -8,32 +8,32 @@ export const zAiPick = z.object({
     reason: z.string()
 });
 
+/**
+ * A word of the chosen reading, in its context.
+ */
 export const zAiWord = z.object({
     analysis_key: z.string().nullish(),
     gloss: z.string(),
-    grammar: z.string(),
-    lemma: z.string(),
     word: z.string()
 });
 
-export const zAiChunk = z.object({
-    chunk: z.string(),
-    override_words: z.array(z.string()).nullish(),
-    reading_index: z.int().gte(0).nullish(),
-    words: z.array(zAiWord)
-});
-
-export const zAiCheda = z.object({
-    anvaya: z.string(),
-    chunks: z.array(zAiChunk),
-    note: z.string().nullish(),
-    translation: z.string()
+/**
+ * A word of the prose order.
+ */
+export const zAnvayaWord = z.object({
+    at: z.array(z.int().gte(0)).nullish(),
+    supplied: z.boolean(),
+    text: z.string()
 });
 
 export const zBrowseItem = z.object({
     headword: z.string(),
     id: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }),
     seq: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' })
+});
+
+export const zChedaRequest = z.object({
+    passages: z.array(z.string())
 });
 
 export const zDhatu = z.object({
@@ -94,6 +94,71 @@ export const zFormAnalysis = z.object({
     root: z.string().nullish(),
     source: z.string()
 });
+
+/**
+ * Languages the model writes meanings and translations in.
+ */
+export const zGlossLang = z.enum([
+    'en',
+    'hi',
+    'bn',
+    'mr',
+    'ta',
+    'te',
+    'kn',
+    'ml',
+    'gu',
+    'pa',
+    'or',
+    'as',
+    'ne'
+]);
+
+export const zAiChedaRequest = z.object({
+    before: z.array(z.string()).optional(),
+    cached_only: z.boolean().optional(),
+    lang: zGlossLang.optional(),
+    passages: z.array(z.string())
+});
+
+export const zAiOutlineRequest = z.object({
+    cached_only: z.boolean().optional(),
+    lang: zGlossLang.optional(),
+    passages: z.array(z.string())
+});
+
+export const zAiTranslateRequest = z.object({
+    before: z.array(z.string()).optional(),
+    lang: zGlossLang.optional(),
+    passages: z.array(z.string())
+});
+
+/**
+ * What to change; a field left out stays.
+ */
+export const zChangeChedaText = z.object({
+    choices: z.record(z.string(), z.string()).nullish(),
+    lang: zGlossLang.nullish(),
+    pinned: z.boolean().nullish(),
+    text: z.string().nullish(),
+    title: z.string().nullish()
+});
+
+export const zChedaTextSummary = z.object({
+    created_at: z.string(),
+    id: z.string(),
+    lang: zGlossLang,
+    pinned: z.boolean(),
+    preview: z.string(),
+    title: z.string(),
+    updated_at: z.string(),
+    words: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' })
+});
+
+export const zChedaText = zChedaTextSummary.and(z.object({
+    choices: z.record(z.string(), z.string()),
+    text: z.string()
+}));
 
 export const zJoinRequest = z.object({
     words: z.array(z.string())
@@ -210,6 +275,26 @@ export const zMeterInfo = z.object({
     name: z.string(),
     padas: z.array(zMeterPada),
     syllables: z.array(z.int().gte(0))
+});
+
+export const zMisprint = z.object({
+    right: z.string(),
+    written: z.string()
+});
+
+export const zOutlineWord = z.object({
+    at: z.array(z.array(z.int().gte(0))),
+    text: z.string()
+});
+
+export const zOutlineLine = z.object({
+    depth: z.int().gte(0),
+    words: z.array(zOutlineWord)
+});
+
+export const zAiOutline = z.object({
+    lines: z.array(zOutlineLine),
+    misprints: z.array(zMisprint)
 });
 
 export const zPadaId = z.enum(['parasmaipada', 'atmanepada']);
@@ -368,6 +453,11 @@ export const zSandhiRule = z.object({
     first: z.string(),
     result: z.string(),
     second: z.string()
+});
+
+export const zSaveChedaText = z.object({
+    lang: zGlossLang.optional(),
+    text: z.string()
 });
 
 export const zSplit = z.object({
@@ -597,10 +687,72 @@ export const zPart = z.object({
     text: z.string()
 });
 
+export const zAiChunk = z.object({
+    chunk: z.string(),
+    parts: z.array(zPart).nullish(),
+    words: z.array(zAiWord)
+});
+
+/**
+ * A passage read; what the cache keeps.
+ */
+export const zAiPassage = z.object({
+    anvaya: z.array(zAnvayaWord),
+    chunks: z.array(z.union([z.null(), zAiChunk]))
+});
+
+/**
+ * What the AI streams send (server-sent events, one JSON object each).
+ */
+export const zAiEvent = z.union([
+    z.object({
+        chunk: zAiChunk,
+        index: z.int().gte(0),
+        passage: z.int().gte(0),
+        type: z.enum(['chunk'])
+    }),
+    z.object({
+        passage: z.int().gte(0),
+        reading: zAiPassage,
+        type: z.enum(['passage']),
+        whole: z.boolean()
+    }),
+    z.object({
+        passage: z.int().gte(0),
+        text: z.string(),
+        type: z.enum(['translation'])
+    }),
+    z.object({
+        done: z.boolean(),
+        outline: zAiOutline,
+        passage: z.int().gte(0),
+        type: z.enum(['outline'])
+    }),
+    z.object({
+        message: z.string(),
+        type: z.enum(['error'])
+    }),
+    z.object({
+        missing: z.array(z.int().gte(0)),
+        type: z.enum(['done'])
+    })
+]);
+
 export const zReading = z.object({
     cheda: z.boolean(),
     label: z.string(),
+    likelihood: z.number(),
     parts: z.array(zPart)
+});
+
+export const zChedaChunk = z.object({
+    chunk: z.string(),
+    readings: z.array(zReading)
+});
+
+export const zChedaPassage = z.object({
+    chunks: z.array(zChedaChunk),
+    meter: zMeterMatch.nullish()
 });
 
 export const zChunkSplit = z.object({
@@ -739,12 +891,12 @@ export const zSutrasGetPath = z.object({
  */
 export const zSutrasGetResponse = zSutraDetail;
 
-export const zVidyutAiChedaBody = zTextRequest;
+export const zVidyutAiChedaBody = zAiChedaRequest;
 
 /**
- * The text read word by word: each chunk's reading, every word's analysis and meaning in context, prose order and translation
+ * The passages read in context, as server-sent events: `chunk` for each written word, `passage` when one is whole (at once if it was read before), `error`, `done`
  */
-export const zVidyutAiChedaResponse = zAiCheda;
+export const zVidyutAiChedaResponse = zAiEvent;
 
 export const zVidyutAiJoinBody = zJoinRequest;
 
@@ -760,12 +912,33 @@ export const zVidyutAiMeterBody = zTextRequest;
  */
 export const zVidyutAiMeterResponse = zAiPick.nullable();
 
+export const zVidyutAiOutlineBody = zAiOutlineRequest;
+
+/**
+ * Outlines as server-sent events: `outline` per passage, growing until `done`; `error`; `done` (`missing`: also passages the AI has not read)
+ */
+export const zVidyutAiOutlineResponse = zAiEvent;
+
+export const zVidyutAiTranslateBody = zAiTranslateRequest;
+
+/**
+ * Translations as server-sent events: `translation` per passage, `error`, `done`
+ */
+export const zVidyutAiTranslateResponse = zAiEvent;
+
 export const zVidyutChandasBody = zTextRequest;
 
 /**
  * Scansion and meter
  */
 export const zVidyutChandasResponse = zScansion;
+
+export const zVidyutChedaBody = zChedaRequest;
+
+/**
+ * Per passage: its written words with their best readings, and its meter
+ */
+export const zVidyutChedaResponse = z.array(zChedaPassage);
 
 export const zVidyutDeriveBody = zWordSpec;
 
@@ -876,6 +1049,42 @@ export const zVidyutTaddhitaBody = zTaddhitaRequest;
  * Taddhitānta stems (common suffixes first)
  */
 export const zVidyutTaddhitaResponse = z.array(zTaddhitaForm);
+
+/**
+ * The caller's texts, pinned first, then the latest (max 500)
+ */
+export const zVidyutTextsResponse = z.array(zChedaTextSummary);
+
+export const zVidyutSaveTextBody = zSaveChedaText;
+
+/**
+ * The text saved, or the same text saved before (moved to the top)
+ */
+export const zVidyutSaveTextResponse = zChedaText;
+
+export const zVidyutRemoveTextPath = z.object({
+    id: z.string()
+});
+
+export const zVidyutTextPath = z.object({
+    id: z.string()
+});
+
+/**
+ * One text
+ */
+export const zVidyutTextResponse = zChedaText;
+
+export const zVidyutChangeTextBody = zChangeChedaText;
+
+export const zVidyutChangeTextPath = z.object({
+    id: z.string()
+});
+
+/**
+ * The text as it is now
+ */
+export const zVidyutChangeTextResponse = zChedaText;
 
 export const zVidyutTinantaBody = zTinantaRequest;
 

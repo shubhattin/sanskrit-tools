@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { DevaTextarea } from '@/components/vidyut/controls';
 import { CHEDA_SAMPLES } from '@/components/vidyut/reading';
 import { cn } from '@/lib/utils';
+import { openTextStore } from '@/lib/vidyut/cheda-store';
 import { AmbudaCredit, TOOLS } from '@/components/vidyut/tools';
 
 export const Route = createFileRoute('/vidyut/')({
@@ -163,7 +164,10 @@ function VidyutIndex() {
 function ChedaCard() {
   const navigate = useNavigate();
   const [text, setText] = useState('');
-  const read = (q: string) => void navigate({ to: '/vidyut/cheda', search: { q } });
+  const read = (t: string) => {
+    openTextStore.set({ text: t, choices: {} });
+    void navigate({ to: '/vidyut/cheda' });
+  };
   return (
     <section
       aria-labelledby="cheda-card-title"
@@ -190,9 +194,9 @@ function ChedaCard() {
           </span>
         </Link>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Paste a śloka or a sentence. Its sandhi is undone and every word tagged: stem or root,
-          case or tense, number. Each word opens its derivation and forms. Signed in, AI reads the
-          text as a whole and adds meanings, prose order and a translation.
+          Paste a śloka, a chapter or a whole text. Its sandhi is undone and every word says what it
+          is: base form, case or tense, number, with the dictionaries on it. Signed in, AI reads the
+          text as a whole and adds what each word means there and the prose order.
         </p>
       </div>
       <form
@@ -215,14 +219,14 @@ function ChedaCard() {
           </Button>
           <span className="ml-1 text-xs text-muted-foreground">or try</span>
           {CHEDA_SAMPLES.map((s) => (
-            <Link
+            <button
               key={s.label}
-              to="/vidyut/cheda"
-              search={{ q: s.text }}
+              type="button"
+              onClick={() => read(s.text)}
               className="rounded-full border border-rose-500/30 bg-rose-500/8 px-2.5 py-0.5 font-devanagari text-xs text-foreground/80 transition-colors hover:bg-rose-500/15"
             >
               {s.label}
-            </Link>
+            </button>
           ))}
         </div>
       </form>

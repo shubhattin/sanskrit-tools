@@ -29,7 +29,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useOpenDerivation } from './derivation';
-import { KIND, formsLink } from './words';
+import { KIND } from './kinds';
+import { formsLink } from './words';
 
 /* ───────────────────────────── Readings ───────────────────────────── */
 

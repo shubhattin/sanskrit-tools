@@ -563,3 +563,82 @@ html {
 :is(.truncate, .overflow-hidden) > .font-devanagari {
   line-height: 1.65;
 }
+
+@layer components {
+  /* A passage of the Cheda reader. Long texts: what is off the screen is not laid out. */
+  .passage {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 11rem;
+  }
+  .passage + .passage::before {
+    content: '';
+    position: absolute;
+    inset: 0 1.25rem auto;
+    height: 1px;
+    background: linear-gradient(to right, transparent, var(--border) 12% 88%, transparent);
+  }
+
+  /* खण्डान्वयः: lines lead from a word to those that explain it. */
+  .outline-tree ul > li {
+    position: relative;
+    padding-left: 1.35rem;
+  }
+  .outline-tree ul > li::before,
+  .outline-tree ul > li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 0.35rem;
+    border-left: 1.5px solid color-mix(in oklab, var(--iris) 38%, transparent);
+  }
+  .outline-tree ul > li::before {
+    top: -0.15rem;
+    width: 0.75rem;
+    height: 1.2rem;
+    border-bottom: 1.5px solid color-mix(in oklab, var(--iris) 38%, transparent);
+    border-bottom-left-radius: 0.4rem;
+  }
+  .outline-tree ul > li:not(:last-child)::after {
+    top: 0.6rem;
+    bottom: 0;
+  }
+
+  /* While the AI reads it, light passes over the passage. */
+  .passage-reading::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(
+      105deg,
+      transparent 32%,
+      oklch(from var(--iris) l c h / 0.09) 46%,
+      oklch(from var(--primary) l c h / 0.07) 54%,
+      transparent 68%
+    );
+    background-size: 260% 100%;
+    animation: passage-light 2.6s linear infinite;
+  }
+
+  @keyframes passage-light {
+    from {
+      background-position: 130% 0;
+    }
+    to {
+      background-position: -60% 0;
+    }
+  }
+
+  /* A meaning arriving from the AI. */
+  .gloss-in {
+    animation: gloss-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes gloss-in {
+    from {
+      opacity: 0;
+      filter: blur(5px);
+      translate: 0 4px;
+    }
+  }
+}

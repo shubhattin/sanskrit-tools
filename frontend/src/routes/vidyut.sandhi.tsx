@@ -6,14 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { WordCard } from '@/components/vidyut/words';
-import {
-  AiReadingBadge,
-  ChedaBadge,
-  Legend,
-  ReadingChoices,
-  useReading,
-  type ReadingChunk
-} from '@/components/vidyut/reading';
+import { Legend, SplitChoices, useReading } from '@/components/vidyut/reading';
 import {
   DevaInput,
   ErrorNote,
@@ -30,10 +23,9 @@ import {
   joinQuery,
   sandhiRulesQuery,
   splitAtQuery,
-  type AiWord,
-  type ChunkSplit,
-  type Reading
+  type ChunkSplit
 } from '@/lib/vidyut/api';
+import type { ChunkView, Word } from '@/lib/vidyut/reading';
 import { cn } from '@/lib/utils';
 
 type Tab = 'join' | 'split' | 'rules';
@@ -187,29 +179,20 @@ function PartText({ text, known }: { text: string; known: boolean }) {
   );
 }
 
-/** A reading's words as word cards, joined by +. */
-function ReadingWords({
-  reading,
-  aiWords
-}: {
-  reading: Reading;
-  /** The AI's reading of each word (same order). */
-  aiWords?: (AiWord | undefined)[];
-}) {
+/** Words as word cards, joined by +. */
+function ReadingWords({ words }: { words: Word[] }) {
   return (
     <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-2" aria-label="Words">
-      {reading.parts.map((p, i) => {
-        return (
-          <li key={i} className="flex items-center gap-1.5">
-            {i > 0 ? (
-              <span className="text-lg text-muted-foreground" aria-hidden>
-                +
-              </span>
-            ) : null}
-            <WordCard part={p} aiWord={aiWords?.[i]} />
-          </li>
-        );
-      })}
+      {words.map((w, i) => (
+        <li key={w.id} className="flex items-center gap-1.5">
+          {i > 0 ? (
+            <span className="text-lg text-muted-foreground" aria-hidden>
+              +
+            </span>
+          ) : null}
+          <WordCard word={w} />
+        </li>
+      ))}
     </ol>
   );
 }
@@ -269,7 +252,16 @@ function PinnedResults({ chunk, at }: { chunk: string; at: number }) {
     <ul className="flex flex-col gap-2">
       {q.data.slice(0, 6).map((s, i) => (
         <li key={i} className="rounded-xl bg-amber-500/5 p-2 ring-1 ring-amber-500/15">
-          <ReadingWords reading={{ ...s.right, parts: [s.left, ...s.right.parts] }} />
+          <ReadingWords
+            words={[s.left, ...s.right.parts].map((part, index) => ({
+              id: `${i}.${index}`,
+              chunk: i,
+              index,
+              part,
+              analysis: part.analyses[0],
+              byAi: false
+            }))}
+          />
         </li>
       ))}
     </ul>
@@ -277,21 +269,18 @@ function PinnedResults({ chunk, at }: { chunk: string; at: number }) {
 }
 
 function ChunkCard({
-  chunk,
-  selected,
-  onSelect,
-  aiWords
+  split: chunk,
+  view,
+  onSelect
 }: {
-  chunk: ReadingChunk;
-  selected: number;
-  onSelect: (i: number) => void;
-  aiWords?: (AiWord | undefined)[];
+  split: ChunkSplit;
+  view: ChunkView;
+  onSelect: (label: string) => void;
 }) {
   const [pinned, setPinned] = useState<number | null>(null);
   const [allPairs, setAllPairs] = useState(false);
   const pairs = allPairs ? chunk.splits : chunk.splits.slice(0, 12);
-  const reading = chunk.readings[selected];
-  const many = chunk.readings.length > 1;
+  const many = view.readings.length > 1;
   return (
     <section
       className="overflow-hidden rounded-2xl border bg-card shadow-sm"
@@ -299,21 +288,15 @@ function ChunkCard({
     >
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-gradient-to-r from-amber-500/10 via-transparent to-violet-500/10 px-4 py-2.5">
         <h2 className="font-devanagari text-xl font-bold">{chunk.chunk}</h2>
-        {reading ? (
-          <span className="flex items-center gap-1.5">
-            {many && selected === chunk.aiIndex ? <AiReadingBadge chunk={chunk} /> : null}
-            {reading.cheda ? <ChedaBadge /> : null}
-          </span>
-        ) : null}
       </header>
 
       <div className="flex flex-col gap-5 p-4">
-        {reading ? <ReadingWords reading={reading} aiWords={aiWords} /> : null}
+        <ReadingWords words={view.words} />
 
         {many ? (
           <div className="flex flex-col gap-1.5">
-            <SectionLabel>Readings · {chunk.readings.length}</SectionLabel>
-            <ReadingChoices chunk={chunk} selected={selected} onSelect={onSelect} />
+            <SectionLabel>Ways to split it · {view.readings.length}</SectionLabel>
+            <SplitChoices view={view} onSelect={onSelect} className="sm:grid-cols-3" />
           </div>
         ) : null}
 
@@ -388,7 +371,9 @@ function Split({ q }: { q: string }) {
   if (r.split.isError) return <ErrorNote error={r.split.error} />;
   return (
     <div className="flex flex-col gap-3">
-      <Legend />
+      <Legend>
+        <span>Click a word for its base form, grammar and dictionary entries.</span>
+      </Legend>
       {r.aiPending ? (
         <AiPending what="the text" />
       ) : r.aiFailed ? (
@@ -400,11 +385,10 @@ function Split({ q }: { q: string }) {
       ) : null}
       {r.chunks.map((c, i) => (
         <ChunkCard
-          key={`${c.chunk}-${i}`}
-          chunk={c}
-          selected={r.selected[i]!}
-          onSelect={(k) => r.choose(i, c.readings[k]!.label)}
-          aiWords={r.aiWords(i)}
+          key={`${c.view.chunk}-${i}`}
+          split={c.split}
+          view={c.view}
+          onSelect={(label) => r.choose(i, label)}
         />
       ))}
     </div>

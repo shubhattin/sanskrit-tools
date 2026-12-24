@@ -20,7 +20,8 @@ export function FormsTable({
   specFor,
   contextFor,
   className,
-  dense
+  dense,
+  marked
 }: {
   caption?: ReactNode;
   rows: string[];
@@ -30,6 +31,8 @@ export function FormsTable({
   contextFor: (row: number, col: number) => string;
   className?: string;
   dense?: boolean;
+  /** The cell the reader came from: its forms stand out. */
+  marked?: { row: number; col: number };
 }) {
   return (
     <figure className={cn('flex min-w-0 flex-col gap-1.5', className)}>
@@ -52,24 +55,34 @@ export function FormsTable({
                 <th scope="row">
                   <GrammarTerm term={rows[ri]!} />
                 </th>
-                {row.map((forms, ci) => (
-                  <td key={ci}>
-                    {forms.length === 0 ? (
-                      <span className="text-muted-foreground/60">—</span>
-                    ) : (
-                      <span className="flex flex-col items-start gap-0.5">
-                        {forms.map((f) => (
-                          <FormButton
-                            key={f}
-                            form={f}
-                            spec={specFor(ri, ci)}
-                            context={contextFor(ri, ci)}
-                          />
-                        ))}
-                      </span>
-                    )}
-                  </td>
-                ))}
+                {row.map((forms, ci) => {
+                  const here = marked?.row === ri && marked.col === ci;
+                  return (
+                    <td
+                      key={ci}
+                      aria-current={here || undefined}
+                      className={cn(
+                        here &&
+                          'bg-primary/12 font-semibold text-primary shadow-[inset_0_0_0_1.5px_var(--primary)]'
+                      )}
+                    >
+                      {forms.length === 0 ? (
+                        <span className="text-muted-foreground/60">—</span>
+                      ) : (
+                        <span className="flex flex-col items-start gap-0.5">
+                          {forms.map((f) => (
+                            <FormButton
+                              key={f}
+                              form={f}
+                              spec={specFor(ri, ci)}
+                              context={contextFor(ri, ci)}
+                            />
+                          ))}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
