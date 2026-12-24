@@ -1,4 +1,4 @@
-//! `dict_data/ashtadhyayi/` (github.com/ashtadhyayi-com/data, fetched by
+//! `dict_data/v2/ashtadhyayi/` (github.com/ashtadhyayi-com/data, fetched by
 //! `scripts/fetch-ashtadhyayi.sh`): sūtras, their commentaries and the
 //! Dhātupāṭha. Sūtra and root numbers are the ones vidyut uses.
 
@@ -12,8 +12,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const SUTRAS: &str = "ashtadhyayi/sutraani/data.txt";
-pub const DHATUS: &str = "ashtadhyayi/dhatu/data.txt";
+pub const SUTRAS: &str = "v2/ashtadhyayi/sutraani/data.txt";
+pub const DHATUS: &str = "v2/ashtadhyayi/dhatu/data.txt";
 
 #[derive(Deserialize)]
 struct DataFile<T> {
@@ -236,7 +236,7 @@ fn sutra_kind(code: &str) -> Option<(&'static str, &'static str)> {
 /// analysis of every sūtra.
 pub fn parse_sutrartha(dir: &Path) -> Result<Vec<Rec>> {
   let mut english: HashMap<String, String> =
-    read_json(dir, "ashtadhyayi/sutraani/sutrartha_english.txt")?;
+    read_json(dir, "v2/ashtadhyayi/sutraani/sutrartha_english.txt")?;
   let sutras = read_sutras(dir)?;
   let by_id: HashMap<String, String> = sutras.iter().map(|s| (s.id(), nfc(s.s.trim()))).collect();
   Ok(
@@ -379,7 +379,7 @@ struct RawVartika {
 
 /// `varttika`: Kātyāyana's vārttikas grouped by sūtra (one sense per vārttika).
 pub fn parse_vartikas(dir: &Path) -> Result<Vec<Rec>> {
-  let rows = read_json::<DataFile<RawVartika>>(dir, "ashtadhyayi/sutraani/vartika.txt")?.data;
+  let rows = read_json::<DataFile<RawVartika>>(dir, "v2/ashtadhyayi/sutraani/vartika.txt")?.data;
   let sutras = read_sutras(dir)?;
   let by_id: HashMap<String, String> = sutras.iter().map(|s| (s.id(), nfc(s.s.trim()))).collect();
   let mut by_sutra: HashMap<String, Vec<String>> = HashMap::new();
@@ -432,7 +432,7 @@ struct RawPrayoga {
 /// `sutra-prayogas`: Kāvya literary examples illustrating each sūtra, with
 /// source citations and commentary notes.
 pub fn parse_prayogas(dir: &Path) -> Result<Vec<Rec>> {
-  let file: PrayogaFile = read_json(dir, "ashtadhyayi/sutraani/sutra_prayogas.txt")?;
+  let file: PrayogaFile = read_json(dir, "v2/ashtadhyayi/sutraani/sutra_prayogas.txt")?;
   let sutras = read_sutras(dir)?;
   let by_id: HashMap<String, String> = sutras.iter().map(|s| (s.id(), nfc(s.s.trim()))).collect();
   let mut by_sutra: HashMap<String, Vec<RawPrayoga>> = HashMap::new();

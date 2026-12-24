@@ -460,16 +460,28 @@ async fn english(
   dicts: &Option<Vec<i32>>,
   all_dicts: Vec<Dictionary>,
 ) -> ApiResult<SearchResponse> {
-  // Rank: exact English headword ×50 (English→Sanskrit works), cover density
-  // (log-length normalized), ×5 when the term occurs in the first ~40 chars of
-  // the gloss (अग्नि: "fire, sacrificial fire"), ties → shorter gloss.
+  // Rank: exact English headword (English→Sanskrit works) or exact primary
+  // IndoWordNet synset term first, then secondary IndoWordNet synset term,
+  // then headword-prefix ×3 × cover density (log-length normalized) × 5 when
+  // the term occurs in the first ~40 chars of the gloss (अग्नि: "fire,
+  // sacrificial fire"), ties → shorter gloss.
+  let iwn_id = all_dicts
+    .iter()
+    .find(|d| d.slug == "indowordnet")
+    .map(|d| d.id);
   let rows = FtsRow::find_by_statement(stmt(
     "with q as (select websearch_to_tsquery('english', $1) as q),
      top as (
        select e.id, e.dictionary_id, e.gloss_en,
               row_number() over (partition by e.dictionary_id order by
-                (case when lower(e.headword) = lower($1) then 50
-                      when lower(e.headword) like lower($1) || '%' then 3 else 1 end)
+                (case when lower(e.headword) = lower($1)
+                           or (e.dictionary_id = $4
+                               and lower(split_part(split_part(e.gloss_en, ' — ', 1), ', ', 1)) = lower($1))
+                      then 2
+                      when e.dictionary_id = $4
+                           and lower($1) = any(string_to_array(lower(split_part(e.gloss_en, ' — ', 1)), ', '))
+                      then 1 else 0 end) desc,
+                (case when lower(e.headword) like lower($1) || '%' then 3 else 1 end)
                 * ts_rank_cd(e.search_en, q.q, 1)
                 * (case when to_tsvector('english', left(e.gloss_en, 40)) @@ q.q then 5 else 1 end) desc,
                 length(e.gloss_en), e.seq) as rn
@@ -481,7 +493,7 @@ async fn english(
             ts_headline('english', top.gloss_en, q.q,
               'StartSel=\u{1}, StopSel=\u{2}, MaxFragments=2, MaxWords=24, MinWords=8, FragmentDelimiter= … ') as headline
      from top, q where rn <= $3 order by top.dictionary_id, rn",
-    vec![q.into(), int_array(dicts.as_ref()), limit.into()],
+    vec![q.into(), int_array(dicts.as_ref()), limit.into(), iwn_id.into()],
   ))
   .all(&state.db)
   .await?;
