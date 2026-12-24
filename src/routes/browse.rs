@@ -3,7 +3,7 @@
 use super::{ApiError, ApiResult, Dictionary, Entry, stmt};
 use crate::entities::entries;
 use crate::state::AppState;
-use crate::translit::{loose_key, query_keys};
+use crate::translit::{loose_key, query_keys, spellings};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use sea_orm::{ColumnTrait, EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect};
@@ -99,6 +99,20 @@ struct MinSeq {
   seq: Option<i32>,
 }
 
+/// The first entry of a dictionary (`$1`) with the headword: as typed, else in another spelling,
+/// else loosely equal or starting with it (`$5` ≤ key < `$6`). `coalesce` evaluates a lookup only
+/// when those before it found nothing, so the wide last one costs nothing for a headword that is
+/// there.
+const JUMP_SQL: &str = "select coalesce(
+     (select min(e.seq) from entry_keys k join entries e on e.id = k.entry_id
+      where k.dictionary_id = $1 and k.key_slp1 = any($2)),
+     (select min(e.seq) from entry_keys k join entries e on e.id = k.entry_id
+      where k.dictionary_id = $1 and k.key_slp1 = any($3)),
+     (select min(e.seq) from entry_keys k join entries e on e.id = k.entry_id
+      where k.dictionary_id = $1
+        and (k.key_loose = any($4) or (k.key_slp1 >= $5 and k.key_slp1 < $6)))
+   ) as seq";
+
 #[utoipa::path(
     get,
     path = "/api/dictionaries/{slug}/browse",
@@ -136,35 +150,26 @@ pub async fn browse(
   let mut center = p.seq.unwrap_or(0).max(0);
   if let Some(q) = p.q.as_deref().filter(|q| !q.trim().is_empty()) {
     let keys = query_keys(q);
+    let not_found = || ApiError::not_found("headword not found in this dictionary");
+    let prefix = keys.first().cloned().ok_or_else(not_found)?;
     let loose: Vec<String> = keys.iter().map(|k| loose_key(k)).collect();
-    // exact → loose / first prefix match
-    let exact = MinSeq::find_by_statement(stmt(
-      "select min(e.seq) as seq from entry_keys k join entries e on e.id = k.entry_id
-       where k.dictionary_id = $1 and k.key_slp1 = any($2)",
-      vec![dictionary.id.into(), keys.clone().into()],
+    let spelled: Vec<String> = keys.iter().flat_map(|k| spellings(k)).collect();
+    let above = format!("{prefix}~");
+    let found = MinSeq::find_by_statement(stmt(
+      JUMP_SQL,
+      vec![
+        dictionary.id.into(),
+        keys.into(),
+        spelled.into(),
+        loose.into(),
+        prefix.into(),
+        above.into(),
+      ],
     ))
     .one(&state.db)
     .await?
     .and_then(|r| r.seq);
-    let found = match exact {
-      Some(s) => Some(s),
-      None => MinSeq::find_by_statement(stmt(
-        "select min(e.seq) as seq from entry_keys k join entries e on e.id = k.entry_id
-         where k.dictionary_id = $1 and (k.key_loose = any($2) or k.key_slp1 like $3 || '%')",
-        vec![
-          dictionary.id.into(),
-          loose.into(),
-          keys.first().cloned().unwrap_or_default().into(),
-        ],
-      ))
-      .one(&state.db)
-      .await?
-      .and_then(|r| r.seq),
-    };
-    match found {
-      Some(s) => center = s,
-      None => return Err(ApiError::not_found("headword not found in this dictionary")),
-    }
+    center = found.ok_or_else(not_found)?;
   }
 
   let items = entries::Entity::find()

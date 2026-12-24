@@ -380,9 +380,12 @@ fn best_paths(
     return p.clone();
   }
   // Every rest runs to the chunk's end, so it can be the last word as is or with its final
-  // sound restored (रामो → रामः before a space).
-  let mut paths: Paths = std::iter::once(rest.to_string())
-    .chain(final_variants(rest))
+  // sound restored (रामो → रामः before a space). वनं is only a spelling of वनम्: one reading.
+  let finals = final_variants(rest);
+  let as_is = (finals.is_empty() || !rest.ends_with('M')).then(|| rest.to_string());
+  let mut paths: Paths = as_is
+    .into_iter()
+    .chain(finals)
     .map(|w| (part_cost(&w, dict), vec![w]))
     .collect();
   for (first, second) in lat.edges.get(rest).into_iter().flatten() {

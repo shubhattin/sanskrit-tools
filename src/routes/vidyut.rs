@@ -10,7 +10,7 @@ use crate::ai::{self, AiCheda, AiError, AiPick};
 use crate::auth::AuthUser;
 use crate::entities::dhatus;
 use crate::state::AppState;
-use crate::translit::deva_key;
+use crate::translit::{deva_key, nasal_spellings};
 use crate::vidyut::chandas::{self, MeterInfo, Scansion};
 use crate::vidyut::kosha;
 use crate::vidyut::prakriya::{
@@ -26,7 +26,7 @@ use axum::http::StatusCode;
 use sea_orm::{ColumnTrait, EntityTrait, FromQueryResult, QueryFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -423,24 +423,37 @@ struct Known {
   k: String,
 }
 
-/// Which of these keys (SLP1 letters) are headwords or inflected forms in the dictionaries.
+const KNOWN_SQL: &str = "select k from unnest($1::text[]) as k \
+   where exists (select 1 from entry_keys e where e.key_slp1 = k) \
+      or exists (select 1 from paradigm_forms f where f.form_slp1 = k)";
+
+/// Each spelling to look up, with the keys it stands for.
+fn known_probes(keys: HashSet<String>) -> HashMap<String, Vec<String>> {
+  let mut spelled: HashMap<String, Vec<String>> = HashMap::new();
+  for k in keys.into_iter().filter(|k| !k.is_empty()) {
+    for s in nasal_spellings(&k) {
+      spelled.entry(s).or_default().push(k.clone());
+    }
+  }
+  spelled
+}
+
+/// Which of these keys (SLP1 letters) are headwords or inflected forms in the dictionaries, with
+/// their nasals spelled either way (संचार / सञ्चार, वनं / वनम्).
 async fn known_keys(state: &AppState, keys: HashSet<String>) -> Result<HashSet<String>, ApiError> {
-  let keys: Vec<String> = keys.into_iter().filter(|k| !k.is_empty()).collect();
-  if keys.is_empty() {
+  let mut spelled = known_probes(keys);
+  if spelled.is_empty() {
     return Ok(HashSet::new());
   }
+  let probes: Vec<String> = spelled.keys().cloned().collect();
   Ok(
-    Known::find_by_statement(stmt(
-      "select k from unnest($1::text[]) as k \
-       where exists (select 1 from entry_keys e where e.key_slp1 = k) \
-          or exists (select 1 from paradigm_forms f where f.form_slp1 = k)",
-      vec![keys.into()],
-    ))
-    .all(&state.db)
-    .await?
-    .into_iter()
-    .map(|r| r.k)
-    .collect(),
+    Known::find_by_statement(stmt(KNOWN_SQL, vec![probes.into()]))
+      .all(&state.db)
+      .await?
+      .into_iter()
+      .filter_map(|r| spelled.remove(&r.k))
+      .flatten()
+      .collect(),
   )
 }
 
@@ -994,6 +1007,23 @@ mod tests {
     assert!(check_cheda(&mut answer(None, None, vec![]), &split).is_err());
     a.chunks.clear();
     assert!(check_cheda(&mut a, &split).is_err());
+  }
+
+  #[test]
+  fn probes_nasals_once() {
+    let keys = ["vanaM", "vanam", "saYcAra", "Darmma", ""].map(String::from);
+    let mut probes = known_probes(keys.into());
+    // Shared by both keys, looked up once.
+    for spelling in ["vanaM", "vanam"] {
+      let mut of = probes.remove(spelling).unwrap();
+      of.sort();
+      assert_eq!(of, ["vanaM", "vanam"]);
+    }
+    assert_eq!(probes.remove("saMcAra").unwrap(), ["saYcAra"]);
+    assert_eq!(probes.remove("saYcAra").unwrap(), ["saYcAra"]);
+    // Nothing but the nasals varies.
+    assert_eq!(probes.remove("Darmma").unwrap(), ["Darmma"]);
+    assert!(probes.is_empty(), "{probes:?}");
   }
 
   #[test]
