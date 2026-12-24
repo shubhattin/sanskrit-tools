@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { BookOpenIcon, InfoIcon } from 'lucide-react';
 import { dictionariesQuery } from '@/lib/api/client';
 import type { AgentUIMessage } from '@/lib/agent/types';
-import { resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
+import { isEveryPrimary, resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
 import { DictionaryPicker } from '@/components/dict/filter';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -29,8 +29,7 @@ function DictionariesButton() {
     : prefs.dicts === 'all'
       ? []
       : prefs.dicts;
-  const isAll =
-    prefs.dicts === 'all' || (dictionaries.length > 0 && selected.length === dictionaries.length);
+  const isAll = prefs.dicts === 'all' || isEveryPrimary(selected, dictionaries);
   const bySlug = new Map(dictionaries.map((d) => [d.slug, d]));
 
   return (
@@ -59,25 +58,25 @@ function DictionariesButton() {
         <div className="flex flex-col gap-1">
           <p className="text-sm font-semibold">Dictionaries</p>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            The agent searches these by default. It can look in any other dictionary when it needs
-            to or when you ask.
+            The agent searches these by default. It can look in any other work (sūtra commentaries
+            and dhātu works too) when it needs to or when you ask.
           </p>
         </div>
         {dictionaries.length === 0 ? (
           <p className="text-xs text-muted-foreground">Loading…</p>
         ) : (
           <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto overscroll-contain">
-            {(isAll
-              ? dictionaries
-              : selected.map((slug) => bySlug.get(slug)).filter((d) => d !== undefined)
-            ).map((d) => (
-              <li key={d.slug} className="flex items-center gap-2 text-xs">
-                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-devanagari font-bold">
-                  {d.short_name}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">{d.name}</span>
-              </li>
-            ))}
+            {selected
+              .map((slug) => bySlug.get(slug))
+              .filter((d) => d !== undefined)
+              .map((d) => (
+                <li key={d.slug} className="flex items-center gap-2 text-xs">
+                  <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-devanagari font-bold">
+                    {d.short_name}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{d.name}</span>
+                </li>
+              ))}
           </ul>
         )}
         <div className="border-t pt-3">
@@ -166,13 +165,7 @@ function InfoButton({ messages }: { messages: AgentUIMessage[] }) {
   );
 }
 
-export function ChatHeader({
-  title,
-  messages
-}: {
-  title: string;
-  messages: AgentUIMessage[];
-}) {
+export function ChatHeader({ title, messages }: { title: string; messages: AgentUIMessage[] }) {
   return (
     <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
       <MobileHistoryButton />

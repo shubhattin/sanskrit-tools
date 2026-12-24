@@ -191,8 +191,8 @@ function ChedaCard() {
         </Link>
         <p className="text-sm leading-relaxed text-muted-foreground">
           Paste a śloka or a sentence. Its sandhi is undone and every word tagged: stem or root,
-          case or tense, number. cheda and Jev read the text as a whole, and each word opens its
-          derivation and forms.
+          case or tense, number. Each word opens its derivation and forms. Signed in, AI reads the
+          text as a whole and adds meanings, prose order and a translation.
         </p>
       </div>
       <form

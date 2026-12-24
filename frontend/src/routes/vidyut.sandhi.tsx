@@ -7,11 +7,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { WordCard } from '@/components/vidyut/words';
 import {
+  AiReadingBadge,
   ChedaBadge,
   Legend,
   ReadingChoices,
-  pickOf,
-  useReading
+  useReading,
+  type ReadingChunk
 } from '@/components/vidyut/reading';
 import {
   DevaInput,
@@ -20,18 +21,18 @@ import {
   SectionLabel,
   Segmented
 } from '@/components/vidyut/controls';
-import { JevBadge, JevPending, isJevChoice, jevProbability } from '@/components/vidyut/jev';
+import { AiBadge, AiPending, AiSignInPrompt, useSettled } from '@/components/vidyut/ai';
 import { useOpenDerivation } from '@/components/vidyut/derivation';
+import { useIsSignedIn } from '@/lib/auth-client';
 import { searchString } from '@/lib/search-params';
 import {
-  jevJoinQuery,
+  aiJoinQuery,
   joinQuery,
   sandhiRulesQuery,
   splitAtQuery,
+  type AiWord,
   type ChunkSplit,
-  type JevPick,
-  type Reading,
-  type WordPick
+  type Reading
 } from '@/lib/vidyut/api';
 import { cn } from '@/lib/utils';
 
@@ -117,7 +118,12 @@ function Join({ q }: { q: string }) {
   const words = q.split(/\s+/).filter(Boolean);
   const enabled = words.length >= 2;
   const res = useQuery({ ...joinQuery(words), enabled });
-  const jev = useQuery({ ...jevJoinQuery(words), enabled: (res.data?.length ?? 0) > 1 });
+  // Several spellings: the AI says which one is usual (once the words are no longer being typed).
+  const { signedIn, pending: authPending } = useIsSignedIn();
+  const settled = useSettled(q);
+  const ambiguous = (res.data?.length ?? 0) > 1;
+  const ai = useQuery({ ...aiJoinQuery(words), enabled: signedIn && settled && ambiguous });
+  const pick = signedIn && ai.data && res.data?.includes(ai.data.choice) ? ai.data : null;
   const open = useOpenDerivation();
   if (!q) return <Hint>Type two or more words. The grammar's sandhi rules join them.</Hint>;
   if (!enabled) return <Hint>Add another word.</Hint>;
@@ -131,15 +137,12 @@ function Join({ q }: { q: string }) {
           <span
             className={cn(
               'font-devanagari text-2xl font-semibold',
-              res.data.length > 1 &&
-                jev.data &&
-                !isJevChoice(jev.data, r) &&
-                'text-muted-foreground'
+              pick && pick.choice !== r && 'text-muted-foreground'
             )}
           >
             {r}
           </span>
-          {isJevChoice(jev.data, r) ? <JevBadge p={jevProbability(jev.data, r)} /> : null}
+          {pick?.choice === r ? <AiBadge title="The usual spelling, by AI" /> : null}
           <Button
             variant="ghost"
             size="sm"
@@ -149,9 +152,18 @@ function Join({ q }: { q: string }) {
           >
             <GitBranchIcon aria-hidden /> How?
           </Button>
+          {pick?.choice === r && pick.reason ? (
+            <p className="-mt-1 basis-full text-sm text-muted-foreground">{pick.reason}</p>
+          ) : null}
         </div>
       ))}
-      {res.data.length > 1 && jev.isFetching ? <JevPending what="the spellings" /> : null}
+      {!ambiguous ? null : ai.isFetching ? (
+        <AiPending what="the spellings" />
+      ) : signedIn && ai.isError ? (
+        <p className="text-xs text-muted-foreground">AI did not answer.</p>
+      ) : !signedIn && !authPending ? (
+        <AiSignInPrompt compact feature="AI to say which spelling is usual, and why" />
+      ) : null}
     </div>
   );
 }
@@ -178,11 +190,11 @@ function PartText({ text, known }: { text: string; known: boolean }) {
 /** A reading's words as word cards, joined by +. */
 function ReadingWords({
   reading,
-  picks
+  aiWords
 }: {
   reading: Reading;
-  /** Jev's analysis pick per word (same order). */
-  picks?: (WordPick | undefined)[];
+  /** The AI's reading of each word (same order). */
+  aiWords?: (AiWord | undefined)[];
 }) {
   return (
     <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-2" aria-label="Words">
@@ -194,7 +206,7 @@ function ReadingWords({
                 +
               </span>
             ) : null}
-            <WordCard part={p} {...pickOf(picks?.[i])} />
+            <WordCard part={p} aiWord={aiWords?.[i]} />
           </li>
         );
       })}
@@ -266,20 +278,14 @@ function PinnedResults({ chunk, at }: { chunk: string; at: number }) {
 
 function ChunkCard({
   chunk,
-  jev,
-  jevLoading,
   selected,
   onSelect,
-  picks,
-  picksLoading
+  aiWords
 }: {
-  chunk: ChunkSplit;
-  jev?: JevPick;
-  jevLoading: boolean;
+  chunk: ReadingChunk;
   selected: number;
   onSelect: (i: number) => void;
-  picks?: (WordPick | undefined)[];
-  picksLoading: boolean;
+  aiWords?: (AiWord | undefined)[];
 }) {
   const [pinned, setPinned] = useState<number | null>(null);
   const [allPairs, setAllPairs] = useState(false);
@@ -295,28 +301,19 @@ function ChunkCard({
         <h2 className="font-devanagari text-xl font-bold">{chunk.chunk}</h2>
         {reading ? (
           <span className="flex items-center gap-1.5">
-            {isJevChoice(jev, reading.label) ? (
-              <JevBadge p={jevProbability(jev, reading.label)} />
-            ) : null}
+            {many && selected === chunk.aiIndex ? <AiReadingBadge chunk={chunk} /> : null}
             {reading.cheda ? <ChedaBadge /> : null}
           </span>
         ) : null}
-        <span className="ml-auto" aria-live="polite">
-          {jevLoading ? (
-            <JevPending what="the readings" />
-          ) : picksLoading ? (
-            <JevPending what="what each word is" />
-          ) : null}
-        </span>
       </header>
 
       <div className="flex flex-col gap-5 p-4">
-        {reading ? <ReadingWords reading={reading} picks={picks} /> : null}
+        {reading ? <ReadingWords reading={reading} aiWords={aiWords} /> : null}
 
         {many ? (
           <div className="flex flex-col gap-1.5">
             <SectionLabel>Readings · {chunk.readings.length}</SectionLabel>
-            <ReadingChoices chunk={chunk} jev={jev} selected={selected} onSelect={onSelect} />
+            <ReadingChoices chunk={chunk} selected={selected} onSelect={onSelect} />
           </div>
         ) : null}
 
@@ -369,13 +366,15 @@ function ChunkCard({
 }
 
 function Split({ q }: { q: string }) {
-  const r = useReading(q);
+  // The field reads as you type: the AI waits until the text settles.
+  const r = useReading(q, useSettled(q));
   if (!q)
     return (
       <Hint>
         Takes joined text apart: every way sandhi could have joined its words, checked against the
-        dictionaries and every form Pāṇini’s grammar generates, then weighed by cheda and Jev. To
-        read a whole verse word by word, use{' '}
+        dictionaries and every form Pāṇini’s grammar generates. When you are signed in, AI picks the
+        split that fits the text and says what each word means there. To read a whole verse word by
+        word, use{' '}
         <Link
           to="/vidyut/cheda"
           className="font-medium text-primary underline-offset-4 hover:underline"
@@ -390,16 +389,22 @@ function Split({ q }: { q: string }) {
   return (
     <div className="flex flex-col gap-3">
       <Legend />
+      {r.aiPending ? (
+        <AiPending what="the text" />
+      ) : r.aiFailed ? (
+        <p className="text-xs text-muted-foreground">
+          AI did not answer, so the words show the grammar’s likeliest readings.
+        </p>
+      ) : !r.signedIn && !r.authPending ? (
+        <AiSignInPrompt compact feature="AI to pick the split that fits and gloss each word" />
+      ) : null}
       {r.chunks.map((c, i) => (
         <ChunkCard
           key={`${c.chunk}-${i}`}
           chunk={c}
-          jev={r.chunkPick(i)}
-          jevLoading={r.readingsPending && c.readings.length > 1}
           selected={r.selected[i]!}
           onSelect={(k) => r.choose(i, c.readings[k]!.label)}
-          picks={r.wordPicks(i)}
-          picksLoading={r.wordsPending}
+          aiWords={r.aiWords(i)}
         />
       ))}
     </div>

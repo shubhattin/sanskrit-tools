@@ -55,6 +55,17 @@ pub struct ListParams {
   gana: Option<i16>,
 }
 
+/// `1.1` / `01.0001` → the stored form `01.0001`.
+fn dhatu_number(q: &str) -> Option<String> {
+  let (g, n) = q.split_once('.')?;
+  let num = |s: &str, max: usize| {
+    ((1..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+      .then(|| s.parse::<u32>().ok())
+      .flatten()
+  };
+  Some(format!("{:02}.{:04}", num(g, 2)?, num(n, 4)?))
+}
+
 #[utoipa::path(
     get,
     path = "/api/dhatus",
@@ -78,7 +89,7 @@ pub async fn list(
   let keys = if q.is_empty() { vec![] } else { query_keys(&q) };
   let mut query = dhatus::Entity::find()
     .order_by_asc(dhatus::Column::Gana)
-    // Dhātupāṭha number within the gaṇa (`1.1147` → 1147)
+    // Dhātupāṭha number within the gaṇa (`01.1147` → 1147)
     .order_by_asc(Expr::cust("nullif(split_part(number, '.', 2), '')::int"))
     .order_by_asc(dhatus::Column::Seq)
     .limit(2500);
@@ -88,9 +99,11 @@ pub async fn list(
   if !q.is_empty() {
     let mut cond = Condition::any()
       .add(dhatus::Column::RootSlp1.is_in(keys.clone()))
-      .add(dhatus::Column::Number.eq(&q))
       .add(dhatus::Column::Upadesha.contains(&q))
       .add(dhatus::Column::Artha.contains(&q));
+    if let Some(n) = dhatu_number(&q) {
+      cond = cond.add(dhatus::Column::Number.eq(n));
+    }
     if let Some(k) = keys.first() {
       cond = cond.add(dhatus::Column::RootSlp1.starts_with(k));
     }
@@ -149,4 +162,17 @@ pub async fn detail(State(state): State<AppState>, Path(id): Path<i32>) -> ApiRe
     dhatu: dhatu.into(),
     works: super::group_by_dictionary(&dicts, entries),
   }))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::dhatu_number;
+  #[test]
+  fn numbers() {
+    assert_eq!(dhatu_number("1.1").as_deref(), Some("01.0001"));
+    assert_eq!(dhatu_number("01.0001").as_deref(), Some("01.0001"));
+    assert_eq!(dhatu_number("10.499").as_deref(), Some("10.0499"));
+    assert_eq!(dhatu_number("1."), None);
+    assert_eq!(dhatu_number("BU"), None);
+  }
 }

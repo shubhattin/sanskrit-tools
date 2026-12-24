@@ -1,13 +1,16 @@
+import { useState } from 'react';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftIcon, ArrowRightIcon } from 'lucide-react';
 import { sutraQuery } from '@/lib/api/client';
+import type { ChantClip } from '@/lib/ashtadhyayi';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { ChantButton, ChantError, useChant } from '@/components/sutra/chant';
 import { EntrySenses, EntryHeadword, SutraText } from '@/components/dict/entry';
 
 export const Route = createFileRoute('/sutra/$id')({
@@ -17,6 +20,8 @@ export const Route = createFileRoute('/sutra/$id')({
 function SutraDetailPage() {
   const { id } = Route.useParams();
   const detail = useQuery(sutraQuery(id));
+  // The commentary being read stays open from one sūtra to the next.
+  const [picked, setPicked] = useState<string | null>(null);
 
   if (detail.isPending) {
     return (
@@ -45,6 +50,8 @@ function SutraDetailPage() {
   }
 
   const { sutra, prev, next, commentaries } = detail.data;
+  const slugs = commentaries.map((c) => c.dictionary.slug);
+  const open = picked && slugs.includes(picked) ? picked : slugs[0];
   return (
     <div className="flex flex-col gap-4">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
@@ -65,6 +72,12 @@ function SutraDetailPage() {
           <p className="text-xs text-muted-foreground">
             Adhyāya {sutra.adhyaya} · Pāda {sutra.pada} · Sūtra {sutra.num}
           </p>
+          {/* Keyed: moving to another sūtra stops the chant. */}
+          <SutraChant
+            key={sutra.id}
+            clip={{ adhyaya: sutra.adhyaya, pada: sutra.pada, num: sutra.num }}
+            text={sutra.text}
+          />
         </CardContent>
       </Card>
       <div className="flex items-center justify-between gap-2">
@@ -95,10 +108,15 @@ function SutraDetailPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <Tabs defaultValue={commentaries[0]!.dictionary.slug} className="w-full">
-          <TabsList className="h-auto flex-wrap">
+        <Tabs value={open} onValueChange={(v) => setPicked(String(v))} className="w-full">
+          <TabsList className="max-w-full flex-wrap justify-start gap-0.5 group-data-horizontal/tabs:h-auto">
             {commentaries.map((c) => (
-              <TabsTrigger key={c.dictionary.slug} value={c.dictionary.slug}>
+              <TabsTrigger
+                key={c.dictionary.slug}
+                value={c.dictionary.slug}
+                title={c.dictionary.name}
+                className="h-7 flex-none px-2.5 font-devanagari"
+              >
                 {c.dictionary.short_name}
               </TabsTrigger>
             ))}
@@ -128,6 +146,18 @@ function SutraDetailPage() {
           ))}
         </Tabs>
       )}
+    </div>
+  );
+}
+
+function SutraChant({ clip, text }: { clip: ChantClip; text: string }) {
+  const chant = useChant();
+  return (
+    <div className="mt-2 flex flex-col items-center gap-1.5">
+      <ChantButton chant={chant} clip={clip} name={text}>
+        Listen
+      </ChantButton>
+      <ChantError chant={chant} clip={clip} />
     </div>
   );
 }

@@ -21,13 +21,15 @@ import {
 } from '@/components/vidyut/controls';
 import { searchString } from '@/lib/search-params';
 import {
+  aiMeterQuery,
   chandasQuery,
-  jevMeterQuery,
   metersQuery,
   type MeterInfo,
-  type MeterMatch
+  type MeterMatch,
+  type Scansion
 } from '@/lib/vidyut/api';
-import { JevBadge, JevPending, jevProbability } from '@/components/vidyut/jev';
+import { AiBadge, AiPending, AiSignInPrompt } from '@/components/vidyut/ai';
+import { useIsSignedIn } from '@/lib/auth-client';
 import { devaNum } from '@/lib/vidyut/labels';
 import { cn } from '@/lib/utils';
 
@@ -122,6 +124,63 @@ function Mark({ w, className }: { w: string; className?: string }) {
   );
 }
 
+/** With several fitting meters, the AI's pick of the one meant (signed-in readers). */
+function useMeterPick(verse: string | undefined, scan: Scansion | undefined) {
+  const { signedIn, pending: authPending } = useIsSignedIn();
+  // Names can repeat in the catalogue.
+  const names = new Set([scan?.best, ...(scan?.others ?? [])].flatMap((m) => (m ? [m.name] : [])));
+  const ambiguous = names.size > 1;
+  const q = useQuery({ ...aiMeterQuery(verse ?? ''), enabled: !!verse && signedIn && ambiguous });
+  return {
+    pick: signedIn ? (q.data ?? undefined) : undefined,
+    pending: q.isFetching,
+    failed: signedIn && q.isError,
+    /** The AI could help, but the reader is signed out. */
+    locked: ambiguous && !signedIn && !authPending
+  };
+}
+
+/** Why the AI picked the meter it did, or what stands in the way. */
+function MeterAiNote({
+  ai: { pick, pending, failed, locked },
+  best,
+  onMeter
+}: {
+  ai: ReturnType<typeof useMeterPick>;
+  best?: string;
+  onMeter: (name: string) => void;
+}) {
+  if (pick)
+    return (
+      <p className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        {pick.choice !== best ? (
+          <>
+            <AiBadge title="AI weighed the meters that fit" />
+            <span>
+              suggests{' '}
+              <button
+                type="button"
+                onClick={() => onMeter(pick.choice)}
+                className="rounded-sm font-devanagari text-base font-semibold text-violet-700 underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:text-violet-300"
+              >
+                {pick.choice}
+              </button>
+            </span>
+          </>
+        ) : null}
+        <span>{pick.reason}</span>
+      </p>
+    );
+  const note = pending ? (
+    <AiPending what="the meters that fit" />
+  ) : failed ? (
+    <p className="text-xs text-muted-foreground">AI did not answer.</p>
+  ) : locked ? (
+    <AiSignInPrompt compact feature="AI to say which of the fitting meters is meant" />
+  ) : null;
+  return note ? <div className="basis-full">{note}</div> : null;
+}
+
 function Scan({
   verse,
   onScan,
@@ -138,10 +197,8 @@ function Scan({
     setText(verse ?? '');
   }
   const q = useQuery({ ...chandasQuery(verse ?? ''), enabled: !!verse });
-  // Several candidate meters: let Jev weigh them (the server sends their patterns along).
-  const candidates = q.data ? (q.data.best ? 1 : 0) + q.data.others.length : 0;
-  const jev = useQuery({ ...jevMeterQuery(verse ?? ''), enabled: !!verse && candidates > 1 });
-  const jevName = jev.data ? jev.data.options[jev.data.choice] : undefined;
+  const ai = useMeterPick(verse, q.data);
+  const pick = ai.pick;
 
   return (
     <div className="flex flex-col gap-4">
@@ -197,23 +254,8 @@ function Scan({
                 <Badge variant="secondary">{KIND[q.data.best.kind]}</Badge>
                 <Badge variant="outline">{FIT[q.data.best.fit]}</Badge>
                 {q.data.best.note ? <Badge variant="outline">{q.data.best.note}</Badge> : null}
-                {jevName === q.data.best.name ? (
-                  <JevBadge p={jevProbability(jev.data, q.data.best.name)} />
-                ) : jevName ? (
-                  <button
-                    type="button"
-                    onClick={() => onMeter(jevName)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/10 px-2.5 py-0.5 text-xs ring-1 ring-violet-500/30 hover:bg-violet-500/15"
-                  >
-                    <JevBadge
-                      p={jevProbability(jev.data, jevName)}
-                      className="bg-transparent px-0 ring-0"
-                    />
-                    <span>suggests</span>
-                    <span className="font-devanagari text-sm font-semibold">{jevName}</span>
-                  </button>
-                ) : jev.isFetching ? (
-                  <JevPending what="the candidates" />
+                {pick?.choice === q.data.best.name ? (
+                  <AiBadge title="AI weighed the meters that fit and agrees" />
                 ) : null}
                 <Button
                   variant="ghost"
@@ -229,6 +271,7 @@ function Scan({
                 No meter in the catalogue matches. The scansion below may still help.
               </p>
             )}
+            <MeterAiNote ai={ai} best={q.data.best?.name} onMeter={onMeter} />
           </div>
 
           <div className="flex flex-col gap-3">
@@ -290,16 +333,12 @@ function Scan({
                   onClick={() => onMeter(o.name)}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-devanagari text-xs hover:border-primary/50',
-                    jevName === o.name && 'border-violet-500/50 bg-violet-500/10'
+                    pick?.choice === o.name &&
+                      'border-transparent bg-violet-500/10 ring-1 ring-violet-500/50'
                   )}
                   title={FIT[o.fit]}
                 >
                   {o.name}
-                  {jev.data ? (
-                    <span className="font-sans text-[10px] text-muted-foreground tabular-nums">
-                      {Math.round((jevProbability(jev.data, o.name) ?? 0) * 100)}%
-                    </span>
-                  ) : null}
                 </button>
               ))}
             </div>

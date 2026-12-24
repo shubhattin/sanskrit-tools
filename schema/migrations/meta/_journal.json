@@ -43,6 +43,13 @@
       "when": 1793543079497,
       "tag": "0005_agent_chats",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798081386563,
+      "tag": "0006_ai_cache",
+      "breakpoints": true
     }
   ]
 }

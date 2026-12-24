@@ -14,7 +14,7 @@ generated client is stale.
 
 ```ts
 type DictKind = 'lexicon' | 'thesaurus' | 'dhatu_work' | 'sutra_commentary' | 'concordance';
-type Lang = 'sa' | 'en' | 'hi';
+type Lang = 'sa' | 'en' | 'hi' | 'kn';
 
 interface Dictionary {
   id: number;
@@ -37,7 +37,8 @@ interface Entry {
   headword: string;         // Devanagari (Latin for a few English/BHS headwords)
   // Each sense is a sanitized HTML fragment. Allowed tags: b, i, br, small, sup,
   // span.page (page ref), span.ref (citation), span.sa (Sanskrit run),
-  // a[data-q] (cross reference: navigate to search with q=<data-q>, value is Devanagari).
+  // a[data-q] (cross reference: navigate to search with q=<data-q>, value is Devanagari),
+  // a[href] (http/https external reference, e.g. sanskritsahitya.org prayoga citations).
   senses: string[];
   data: Record<string, unknown> | null;  // structured extras (Amara relations, RV location, ...)
   sutra_id: string | null;  // '1.1.001'
@@ -55,7 +56,7 @@ interface DictionaryHits {
   total: number;            // hits in this dictionary (entries may be truncated)
 }
 
-interface FormAnalysis {     // inflected form → stem / root (Heritage tables + JNU tiṅanta)
+interface FormAnalysis {     // inflected form → stem / root (Heritage tables)
   form: string;              // Devanagari
   lemma: string;             // stem (declension) or root (conjugation)
   root: string | null;       // verbal root of a kṛdanta stem (गत → गम्)
@@ -65,10 +66,10 @@ interface FormAnalysis {     // inflected form → stem / root (Heritage tables 
   cells: number[][];         // cell numbers of the form, parallel to paradigm_ids
 }
 
-type ParadigmSource = 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj' | 'jnu_tinanta';
+type ParadigmSource = 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj';
 
 interface ParadigmSummary { id: number; source: ParadigmSource; lemma: string; root: string | null;
-  label: string | null; }   // label: gender (पुमान्/स्त्री/नपुंसकम्), 'गणः १', or JNU analysis
+  label: string | null; }   // label: gender (पुमान्/स्त्री/नपुंसकम्) or 'गणः १'
 
 // Cells are numbered 0,1,2,… row-major across `tables` in order; each list item is one cell.
 type ParadigmTable =
@@ -98,7 +99,7 @@ interface SutraDetail { sutra: Sutra; prev: string | null; next: string | null;
   commentaries: { dictionary: Dictionary; entries: Entry[] }[]; }
 
 interface Dhatu {
-  id: number; number: string;        // '1.1147' (gaṇa.index)
+  id: number; number: string;        // '01.0001' (gaṇa.index; the codes of vidyut and ashtadhyayi.com)
   upadesha: string; root: string; artha: string;
   gana: number; pada: string | null; it: string | null; extra: string | null;
 }
@@ -116,7 +117,7 @@ interface DhatuDetail { dhatu: Dhatu; works: { dictionary: Dictionary; entries: 
 | GET | `/api/dictionaries/{slug}/browse` | `seq` (center, default 0), `before` (default 15), `after` (default 30); or `q` to jump to a headword | `{ dictionary: Dictionary, items: BrowseItem[], center: number }` (`center` = seq jumped to) |
 | GET | `/api/sutras` | `q` optional (number prefix like `1.1` or text); `all=1` for the whole list (q ignored) | `Sutra[]` (max 200 unless `all=1`) |
 | GET | `/api/sutras/{id}` | – | `SutraDetail` |
-| GET | `/api/dhatus` | `q` optional, `gana` optional | `Dhatu[]` (whole list, ≤ 2,282) |
+| GET | `/api/dhatus` | `q` optional, `gana` optional | `Dhatu[]` (whole list, ≤ 2,259) |
 | GET | `/api/dhatus/{id}` | – | `DhatuDetail` |
 | GET | `/api/paradigms` | `q` (stem or root, any script) | `ParadigmSummary[]` (stem's declensions; for a root also its conjugation and all kṛdanta stems; max 300) |
 | GET | `/api/paradigms/{id}` | – | `Paradigm` |
@@ -129,7 +130,8 @@ In `en` mode English→Sanskrit works come first and an exact English headword r
 ## Vidyut (`/api/vidyut/*`)
 
 Grammar tools on Ambuda's [vidyut](https://github.com/ambuda-org/vidyut) (core: `src/vidyut/`,
-handlers: `src/routes/vidyut.rs`; data embedded from `src/vidyut/data/`). Pure computation, public.
+handlers: `src/routes/vidyut.rs`; data embedded from `src/vidyut/data/`). Pure computation, public,
+except `/api/vidyut/ai/*` (model calls, signed-in users only; see below).
 **Devanagari only** in and out (Latin letters → 400 "Please enter the text in Devanagari").
 Generated types: `frontend/src/lib/api/generated/types.gen.ts` (`frontend/src/lib/vidyut/api.ts`).
 
@@ -178,7 +180,7 @@ interface Scansion { lines: { syllables: { text: string; guru: boolean }[]; patt
     ganas: string[]; matras: number }[];
   best: MeterMatch | null; others: MeterMatch[] }
 interface MeterMatch { name: string; kind: 'vrtta'|'jati'|'anushtubh';
-  fit: 'full'|'pada'|'prefix'; note: string | null }                     // note: 'vipulā'
+  fit: 'full'|'pada'|'prefix'; note: string | null }                     // note: 'na-vipulā', 'bha-…', 'ma-…', 'ra-vipulā'
 interface Part { text: string;
   known: boolean;              // in the dictionaries or generated by the grammar (kosha)
   dictionary: boolean;         // headword / inflected form in the dictionaries
@@ -187,17 +189,27 @@ interface PadaInfo { kind: 'subanta'|'avyaya'|'tinanta';
   lemma: string;               // prātipadika (kṛdanta: its stem, उद्भवन) or dhātu (गम्, गम् + णिच्)
   dhatu: string | null; krt: string | null;                 // kṛdantas: उद् + भू, ल्युट्
   linga, vibhakti, vacana, purusha, lakara, prayoga: Id | null;
-  key: string;                 // 'उद्भवन (उद् + भू + ल्युट्) napumsaka prathama eka': stable id, Jev label
+  key: string;                 // 'उद्भवन (उद् + भू + ल्युट्) napumsaka prathama eka': stable id, AiWord.analysis_key
   word: WordSpec | null }      // derivable word (/derive, generator links); null: plain avyaya
 interface Reading { parts: Part[];
-  label: string;               // 'तथा✓ + एव✓': display + Jev option label
+  label: string;               // 'तथा✓ + एव✓' (✓ = known)
   cheda: boolean }             // cheda's segmentation
 interface ChunkSplit { chunk: string;
   aksharas: { varnas: { text: string; at: number }[] }[];   // the chunk's sounds, for split-at
   readings: Reading[];        // optimizer's best whole readings (max 5) + cheda's (at most 2nd)
   splits: { left: string; right: string; left_known: boolean; right_known: boolean }[] } // two-word, max 120
-interface JevPick { options: string[]; choice: number;   // index into options
-  probabilities: number[]; confidence: number | null }
+interface AiCheda { chunks: AiChunk[];                       // one per ChunkSplit, same order
+  anvaya: string;              // prose order, Devanagari
+  translation: string; note: string | null }                 // English
+interface AiChunk { chunk: string;
+  reading_index: number | null;                              // into ChunkSplit.readings
+  override_words: string[] | null;                           // set exactly when reading_index is null
+  words: AiWord[] }
+interface AiWord { word: string;
+  analysis_key: string | null; // a PadaInfo.key of this word in the chunk's readings, else null
+  lemma: string; grammar: string; gloss: string }            // Devanagari; 'm. loc. sg.'; English
+interface AiPick { choice: string; index: number;            // the option's label and 0-based index
+  reason: string }
 interface MeterInfo { name: string; kind; padas: { pattern: string;      // '.' = either
   ganas: string[]; yati: number[] }[]; matras: number[]; syllables: number[] }
 ```
@@ -206,24 +218,23 @@ interface MeterInfo { name: string; kind; padas: { pattern: string;      // '.' 
 |---|---|---|---|
 | GET | `/api/vidyut/dhatus` | `q` (root, meaning word or code `1.1`), `gana` | `RootInfo[]` (exact roots first, max 60) |
 | GET | `/api/vidyut/dhatus/{code}` | – | `{ root: RootInfo, dhatu_id: number \| null }` (`dhatu_id`: same root on `/dhatu/{id}`) |
-| GET | `/api/vidyut/dhatus/site/{id}` | – | `RootInfo` for the site's root `id` (404 when vidyut has no safe match) |
+| GET | `/api/vidyut/dhatus/site/{id}` | – | `RootInfo` for the site's root `id` (404 for the 30 gaṇasūtras, which vidyut does not have) |
 | POST | `/api/vidyut/tinanta` | `{ dhatu: DhatuArgs, prayoga }` | `Conjugation` (one table set per pada the root takes) |
 | POST | `/api/vidyut/krdanta` | `{ dhatu: DhatuArgs }` | `KrtGroup[]` (participles, avyaya, gerundives, nouns, other) |
 | POST | `/api/vidyut/subanta` | `{ stem: StemArgs, linga }` | `Declension` |
-| POST | `/api/vidyut/stryanta` | `{ stem: StemArgs }` | `string[]` feminine stems |
+| POST | `/api/vidyut/stryanta` | `{ stem: StemArgs }` | `string[]` feminine stems (महत् → महती, गच्छत् → गच्छन्ती) |
 | POST | `/api/vidyut/taddhita` | `{ stem: string }` | `TaddhitaForm[]` (glossed common suffixes first) |
 | POST | `/api/vidyut/samasa` | `{ padas: SamasaPada[] (2–6), samasa_type }` | `SamasaResult` |
 | POST | `/api/vidyut/derive` | `WordSpec` | `Derivation[]` (one per result) |
 | POST | `/api/vidyut/chandas` | `{ text }` (≤ 2,000 chars; a line per pāda / half-verse, daṇḍas end lines) | `Scansion` |
-| GET | `/api/vidyut/meters` | – | `MeterInfo[]` (anuṣṭubh, vṛttas by length, jātis) |
+| GET | `/api/vidyut/meters` | – | `MeterInfo[]` (anuṣṭubh, vṛttas by length with उपजातिः, jātis) |
 | POST | `/api/vidyut/sandhi/join` | `{ words: string[] }` (2–12) | `string[]` joined phrase(s), spaced as printed (रामो गच्छति, तच्च) |
 | POST | `/api/vidyut/sandhi/split` | `{ text }` | `ChunkSplit[]` (per space-separated chunk, max 24: a śloka; equivalent readings that differ only in a final sound are merged) |
 | GET | `/api/vidyut/pada` | `w` (one word) | `{ word: Part; split: Reading \| null }` (all analyses; a split when the word is no single form) |
 | POST | `/api/vidyut/sandhi/split-at` | `{ chunk, at }` (one chunk; `at` from `aksharas[].varnas[].at`) | `{ left: Part; right: Reading }[]` (junction at that sound; rest read by the optimizer; dictionary words first) |
-| POST | `/api/vidyut/jev/split` | `{ text }` | `{ chunk: string; pick: JevPick \| null }[]` (Jev's choice among each chunk's `readings`, given each word's analyses, cheda's reading and every chunk's readings, so the whole text is read at once; null with < 2) |
-| POST | `/api/vidyut/jev/analyses` | `{ text, words: string[] }` (a reading's words, ≤ 64; cheda's tags of the whole text go along as hints) | `{ word: string; pick: JevPick \| null }[]` (each word's analysis in context; options = `PadaInfo.key`) |
-| POST | `/api/vidyut/jev/meter` | `{ text }` | `JevPick \| null` (among `best` + `others`; options = meter names) |
-| POST | `/api/vidyut/jev/join` | `{ words }` | `JevPick \| null` (among the joined variants) |
+| POST | `/api/vidyut/ai/cheda` | `{ text }` | `AiCheda` (login) the text read as a whole: each chunk's reading, every word's analysis and meaning, prose order, translation |
+| POST | `/api/vidyut/ai/meter` | `{ text }` | `AiPick \| null` (login) among `best` + `others`, each name once, max 12; `null` with < 2 |
+| POST | `/api/vidyut/ai/join` | `{ words }` | `AiPick \| null` (login) among the variants of `/sandhi/join`; `null` with < 2 |
 | GET | `/api/vidyut/sandhi/rules` | – | `{ first; second; result }[]` |
 
 Split optimizer: every phonetic split (sandhi-rule reversals, plus plain cuts where the first part
@@ -243,14 +254,26 @@ Kosha + cheda (`src/vidyut/kosha.rs`): Ambuda's py-0.4.0 data (~81 MB) committed
 per process). Loading from bytes and a cheda scoring fix come from our vidyut fork
 (github.com/shubhattin/vidyut).
 
-Jev (`src/jev.rs`): TypeSafe's decision model `typesafe/jev-1.14` via OpenRouter's Decisions API
-(`POST /api/alpha/decisions`, `OPENROUTER_API_KEY`; input ~$0.04 / M tokens, output free). The
-server builds the options itself (≤ 8 per question; ≤ 8 questions a call, larger sets in parallel
-calls up to 24) and caches answers in memory. Options carry their context (a reading's words with
-their analyses and dictionary / grammar source, cheda's choice), and plain labels are returned.
-503 without the key, 502 when Jev fails; the UI then just shows no pick.
+AI readings (`src/ai.rs`, `/api/vidyut/ai/*`): `google/gemini-helium` (override with
+`VIDYUT_AI_MODEL`) with `low` reasoning through OpenRouter's Chat Completions API
+(`OPENROUTER_API_KEY`), one call per request, the reply forced into a strict JSON schema.
+- **Login**: any signed-in Better Auth user (`require_user` in `src/auth.rs`; no admin role
+  needed). 401 signed out, 403 for a cross-site write, 502 when the auth server is unreachable.
+- The server lists the candidates (readings with each word's analyses and dictionary / grammar
+  source, cheda's tags over the whole text; meters with their patterns; joined variants) and checks
+  the answer against them: an unknown reading or `analysis_key` never comes back. When no reading
+  is right the model gives the words itself (`override_words`).
+- **Cache**: answers are kept in Postgres (`ai_cache`, keyed by a SHA-256 of prompt version, kind,
+  model and input), so a question is paid for once. Bump `PROMPT_VERSION` when prompts change.
+- 503 without the key, 502 when the model fails or answers with something unusable. A whole verse
+  takes about 15 s the first time.
 
 Notes: tables show one pause form where vidyut gives both (रामात् / रामाद्, 8.4.56); `/derive`
-returns both. The site's Dhātupāṭha is another edition than vidyut's: roots are matched within
-the gaṇa by upadeśa or plain root, preferring the same number (~95% of roots match).
+returns both. The site's Dhātupāṭha and vidyut's have the same codes (`dhatus.number` = `RootInfo.code`),
+so all 2,229 roots match; the site's 30 gaṇasūtras are only on the site.
+
+Typed stems (`{ kind: 'basic' }`) are declined by the structure they stand for, not their bare text:
+भगवत् / धीमत् as matup, गच्छत् as śatṛ (found in the kosha), महत् / भवत् / धनुस् … as their uṇādi or
+kṛt derivation, feminines in -ā / -ī as ṅī / āp stems (लता, नदी, but लक्ष्मीः). `stems` still gives the
+stem as typed; `/derive` and `/stryanta` use the same structure.
 

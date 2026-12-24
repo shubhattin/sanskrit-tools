@@ -30,21 +30,33 @@ static RULES: LazyLock<Vec<(&'static str, &'static str, &'static str)>> = LazyLo
 
 /// Same as `Splitter::from_csv` (which only reads files): each result maps back to its pair, and a
 /// result with a space also matches without it.
-static SPLITTER: LazyLock<Splitter> = LazyLock::new(|| {
+static SPLITTER: LazyLock<Splitter> = LazyLock::new(|| build_splitter(true));
+
+/// Splitter for cheda's Viterbi segmenter: drops the space-removed `ay`/`Ay` forms of `e`/`E` +
+/// vowel (8.3.19 usually elides `y` with a space in external sandhi), which otherwise make cheda
+/// split causative futures like `गमयिष्यति` into `गमे + इष्यति`. `O → Av` (`वागर्थाविव`) stays.
+static CHEDA_SPLITTER: LazyLock<Splitter> = LazyLock::new(|| build_splitter(false));
+
+fn build_splitter(join_ay: bool) -> Splitter {
   let mut map = SplitsMap::new();
   for &(first, second, result) in RULES.iter() {
     map.insert(result.to_string(), (first.to_string(), second.to_string()));
-    let joined = result.replace(' ', "");
-    if joined != result {
-      map.insert(joined, (first.to_string(), second.to_string()));
+    let skip_joined = !join_ay
+      && matches!(first, "e" | "E")
+      && (result.starts_with("ay ") || result.starts_with("Ay "));
+    if !skip_joined {
+      let joined = result.replace(' ', "");
+      if joined != result {
+        map.insert(joined, (first.to_string(), second.to_string()));
+      }
     }
   }
   Splitter::from_map(map)
-});
+}
 
-/// The splitter over the embedded rule table (shared with cheda).
-pub(crate) fn splitter() -> &'static Splitter {
-  &SPLITTER
+/// The splitter over the embedded rule table for cheda.
+pub(crate) fn cheda_splitter() -> &'static Splitter {
+  &CHEDA_SPLITTER
 }
 
 #[derive(Serialize, ToSchema)]
@@ -315,7 +327,7 @@ impl Part {
 #[derive(Serialize, ToSchema, Clone, Debug)]
 pub struct Reading {
   pub parts: Vec<Part>,
-  /// `तथा✓ + एव✓` (✓ = known): how the reading is shown to Jev, and its option label.
+  /// `तथा✓ + एव✓` (✓ = known): the reading in one line.
   pub label: String,
   /// This is cheda's segmentation (vidyut's statistical segmenter).
   pub cheda: bool,

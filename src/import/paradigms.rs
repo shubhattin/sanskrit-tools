@@ -1,11 +1,9 @@
 //! Inflection tables → `paradigms` + `paradigm_forms`.
 //!
-//! Sources:
-//! - Sanskrit Heritage (Gérard Huet) StarDict HTML, Devanagari (`san-san`) files:
-//!   declensions A1–A5 (nominal stems per gender), B (kṛdanta stems `stem@root`)
-//!   and conjugations (`grammar-…`, every derivation / lakāra / voice, plus
-//!   kṛdanta and avyaya lists).
-//! - JNU tiṅanta TSV (one 3×3 paradigm per root/lakāra; deduplicated).
+//! Source: Sanskrit Heritage (Gérard Huet) StarDict HTML, Devanagari (`san-san`) files:
+//! declensions A1–A5 (nominal stems per gender), B (kṛdanta stems `stem@root`)
+//! and conjugations (`grammar-…`, every derivation / lakāra / voice, plus
+//! kṛdanta and avyaya lists).
 //!
 //! Display structure (`tables` JSON), cells numbered row-major across tables:
 //! `{"group"?, "title"?, "label"?, "cols": [..], "rows": [{"label", "cells": [[forms]]}]}`
@@ -245,59 +243,6 @@ pub fn parse_heritage_file(dir: &Path, base: &str, conj: bool) -> Result<Vec<Par
       })
       .collect(),
   )
-}
-
-/// JNU tiṅanta: deduplicate (root, analysis) paradigms; each is a 3×3 grid.
-pub fn parse_jnu(dir: &Path) -> Result<Vec<Paradigm>> {
-  let rows = super::sources::read_tsv(dir, "Grammar/jnu-tiNanta/jnu-tiNanta.tsv")?;
-  static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\S+)\s*\(([^)]*)\)").unwrap());
-  let mut seen = HashMap::new();
-  let mut out: Vec<Paradigm> = Vec::new();
-  for (_, body) in rows {
-    let body = super::markup::unescape_tsv(&body);
-    let mut lines = body.split('\n');
-    let Some(c) = lines.next().and_then(|l| HEAD.captures(l)) else {
-      continue;
-    };
-    let (root, analysis) = (nfc(&c[1]), nfc(c[2].trim()));
-    if seen.insert((root.clone(), analysis.clone()), ()).is_some() {
-      continue;
-    }
-    let mut b = Builder::default();
-    let persons = ["प्रथमपुरुषः", "मध्यमपुरुषः", "उत्तमपुरुषः"];
-    let mut out_rows = Vec::new();
-    for (i, line) in lines.filter(|l| !l.trim().is_empty()).enumerate() {
-      let words: Vec<&str> = line.split_whitespace().collect();
-      // Exactly three numbers per row; anything else is kept as one cell.
-      let groups: Vec<Vec<String>> = if words.len() == 3 {
-        words.iter().map(|w| vec![nfc(w)]).collect()
-      } else {
-        vec![words.iter().map(|w| nfc(w)).collect()]
-      };
-      let mut cells = Vec::new();
-      for g in groups {
-        let cell = b.cell();
-        for f in &g {
-          b.add_form(f, cell);
-        }
-        cells.push(g);
-      }
-      out_rows.push(json!({ "label": persons.get(i).copied().unwrap_or(""), "cells": cells }));
-    }
-    b.tables.push(json!({
-      "group": null, "title": null, "label": analysis,
-      "cols": ["एकवचनम्", "द्विवचनम्", "बहुवचनम्"], "rows": out_rows
-    }));
-    let (tables, forms) = b.finish();
-    out.push(Paradigm {
-      lemma: root,
-      root: None,
-      label: Some(analysis),
-      tables,
-      forms,
-    });
-  }
-  Ok(out)
 }
 
 /// Split grid-only tables into a shared layout (cells emptied, structure and

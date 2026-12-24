@@ -62,7 +62,7 @@ pub struct FormAnalysis {
   root: Option<String>,
   /// e.g. `पुमान् · तृतीया · एकः; नपुंसकम् · तृतीया · एकः`
   analysis: String,
-  /// `heritage_decl` | `heritage_kridanta` | `heritage_conj` | `jnu_tinanta`
+  /// `heritage_decl` | `heritage_kridanta` | `heritage_conj`
   source: String,
   /// Paradigms containing the form (first is the primary one)
   paradigm_ids: Vec<i32>,
@@ -88,12 +88,7 @@ struct FormRow {
   tables: serde_json::Value,
 }
 
-const SOURCE_RANK: [&str; 4] = [
-  "heritage_kridanta",
-  "heritage_conj",
-  "jnu_tinanta",
-  "heritage_decl",
-];
+const SOURCE_RANK: [&str; 3] = ["heritage_kridanta", "heritage_conj", "heritage_decl"];
 
 /// Look the query keys up in `paradigm_forms`, merging the hits per
 /// (lemma, root, source). A stem that is also a kṛdanta of some root is shown

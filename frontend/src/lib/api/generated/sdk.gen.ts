@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutJevAnalysesData, VidyutJevAnalysesErrors, VidyutJevAnalysesResponses, VidyutJevJoinData, VidyutJevJoinErrors, VidyutJevJoinResponses, VidyutJevMeterData, VidyutJevMeterErrors, VidyutJevMeterResponses, VidyutJevSplitData, VidyutJevSplitErrors, VidyutJevSplitResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses } from './types.gen';
+import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutAiChedaData, VidyutAiChedaErrors, VidyutAiChedaResponses, VidyutAiJoinData, VidyutAiJoinErrors, VidyutAiJoinResponses, VidyutAiMeterData, VidyutAiMeterErrors, VidyutAiMeterResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -107,6 +107,39 @@ export class Sutras extends HeyApiClient {
 }
 
 export class Vidyut extends HeyApiClient {
+    public aiCheda<ThrowOnError extends boolean = false>(options: Options<VidyutAiChedaData, ThrowOnError>) {
+        return (options.client ?? this.client).post<VidyutAiChedaResponses, VidyutAiChedaErrors, ThrowOnError>({
+            url: '/api/vidyut/ai/cheda',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public aiJoin<ThrowOnError extends boolean = false>(options: Options<VidyutAiJoinData, ThrowOnError>) {
+        return (options.client ?? this.client).post<VidyutAiJoinResponses, VidyutAiJoinErrors, ThrowOnError>({
+            url: '/api/vidyut/ai/join',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
+    public aiMeter<ThrowOnError extends boolean = false>(options: Options<VidyutAiMeterData, ThrowOnError>) {
+        return (options.client ?? this.client).post<VidyutAiMeterResponses, VidyutAiMeterErrors, ThrowOnError>({
+            url: '/api/vidyut/ai/meter',
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                ...options.headers
+            }
+        });
+    }
+    
     public chandas<ThrowOnError extends boolean = false>(options: Options<VidyutChandasData, ThrowOnError>) {
         return (options.client ?? this.client).post<VidyutChandasResponses, VidyutChandasErrors, ThrowOnError>({
             url: '/api/vidyut/chandas',
@@ -139,50 +172,6 @@ export class Vidyut extends HeyApiClient {
     
     public dhatu<ThrowOnError extends boolean = false>(options: Options<VidyutDhatuData, ThrowOnError>) {
         return (options.client ?? this.client).get<VidyutDhatuResponses, VidyutDhatuErrors, ThrowOnError>({ url: '/api/vidyut/dhatus/{code}', ...options });
-    }
-    
-    public jevAnalyses<ThrowOnError extends boolean = false>(options: Options<VidyutJevAnalysesData, ThrowOnError>) {
-        return (options.client ?? this.client).post<VidyutJevAnalysesResponses, VidyutJevAnalysesErrors, ThrowOnError>({
-            url: '/api/vidyut/jev/analyses',
-            ...options,
-            headers: {
-                'Content-Type': 'application/json',
-                ...options.headers
-            }
-        });
-    }
-    
-    public jevJoin<ThrowOnError extends boolean = false>(options: Options<VidyutJevJoinData, ThrowOnError>) {
-        return (options.client ?? this.client).post<VidyutJevJoinResponses, VidyutJevJoinErrors, ThrowOnError>({
-            url: '/api/vidyut/jev/join',
-            ...options,
-            headers: {
-                'Content-Type': 'application/json',
-                ...options.headers
-            }
-        });
-    }
-    
-    public jevMeter<ThrowOnError extends boolean = false>(options: Options<VidyutJevMeterData, ThrowOnError>) {
-        return (options.client ?? this.client).post<VidyutJevMeterResponses, VidyutJevMeterErrors, ThrowOnError>({
-            url: '/api/vidyut/jev/meter',
-            ...options,
-            headers: {
-                'Content-Type': 'application/json',
-                ...options.headers
-            }
-        });
-    }
-    
-    public jevSplit<ThrowOnError extends boolean = false>(options: Options<VidyutJevSplitData, ThrowOnError>) {
-        return (options.client ?? this.client).post<VidyutJevSplitResponses, VidyutJevSplitErrors, ThrowOnError>({
-            url: '/api/vidyut/jev/split',
-            ...options,
-            headers: {
-                'Content-Type': 'application/json',
-                ...options.headers
-            }
-        });
     }
     
     public krdanta<ThrowOnError extends boolean = false>(options: Options<VidyutKrdantaData, ThrowOnError>) {

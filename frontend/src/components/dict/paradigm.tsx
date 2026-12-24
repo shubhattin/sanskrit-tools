@@ -546,12 +546,7 @@ export function FormParadigmDialog({
   );
 }
 
-const SOURCE_ORDER: ParadigmSource[] = [
-  'heritage_decl',
-  'heritage_conj',
-  'heritage_kridanta',
-  'jnu_tinanta'
-];
+const SOURCE_ORDER: ParadigmSource[] = ['heritage_decl', 'heritage_conj', 'heritage_kridanta'];
 
 const KRIDANTA_LIMIT = 40;
 

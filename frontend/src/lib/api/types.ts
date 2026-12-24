@@ -31,11 +31,7 @@ export type {
 export type SearchMode = 'sa' | 'en';
 export type MatchKind = 'exact' | 'form' | 'prefix' | 'fuzzy' | 'fulltext';
 
-export type ParadigmSource =
-  | 'heritage_decl'
-  | 'heritage_kridanta'
-  | 'heritage_conj'
-  | 'jnu_tinanta';
+export type ParadigmSource = 'heritage_decl' | 'heritage_kridanta' | 'heritage_conj';
 
 // Backend serializes `data` as an object or null; the schema leaves it
 // `unknown`, so narrow it back for `Object.entries` / `DataList` consumers.
@@ -94,8 +90,7 @@ export type SearchResponse = Omit<GenSearchResponse, 'mode' | 'groups' | 'forms'
 export const PARADIGM_SOURCE_LABELS: Record<ParadigmSource, string> = {
   heritage_decl: 'Declension',
   heritage_kridanta: 'Kṛdanta',
-  heritage_conj: 'Conjugation',
-  jnu_tinanta: 'Tiṅanta (JNU)'
+  heritage_conj: 'Conjugation'
 };
 
 export const DICT_KIND_LABELS: Record<import('./generated/types.gen').DictKind, string> = {

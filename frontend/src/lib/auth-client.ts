@@ -11,6 +11,12 @@ export const authClient = createAuthClient({
   plugins: [adminClient()]
 });
 
+/** Whether someone is signed in; `pending` until the session is known. */
+export function useIsSignedIn(): { signedIn: boolean; pending: boolean } {
+  const { data, isPending } = authClient.useSession();
+  return { signedIn: !!data?.user, pending: isPending && !data };
+}
+
 export type Session = typeof authClient.$Infer.Session;
 
 /** Better Auth's admin plugin stores roles as a comma-separated string. */

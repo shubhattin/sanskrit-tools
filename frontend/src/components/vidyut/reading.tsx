@@ -1,19 +1,21 @@
 // Reading a text as words, shared by the Cheda page and Sandhi's split tab: the split (per chunk,
-// its best readings), Jev's pick among each chunk's readings with the whole text in view, the
-// reader's own choices, and Jev's pick of each word's analysis in the sentence.
+// its best readings) is public; for signed-in readers one AI call then reads the whole text: which
+// split is meant, what each word is and means here, prose order and translation.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ScissorsIcon } from 'lucide-react';
 import { radioKeys } from './controls';
-import { JevBadge, JevBar, isJevChoice, jevProbability } from './jev';
+import { AiBadge } from './ai';
+import { useIsSignedIn } from '@/lib/auth-client';
 import {
-  jevAnalysesQuery,
-  jevSplitQuery,
+  aiChedaQuery,
   splitQuery,
+  type AiChunk,
+  type AiWord,
   type ChunkSplit,
-  type JevPick,
-  type Reading,
-  type WordPick
+  type PadaInfo,
+  type Part,
+  type Reading
 } from '@/lib/vidyut/api';
 import { cn } from '@/lib/utils';
 
@@ -29,59 +31,117 @@ export const CHEDA_SAMPLES = [
   { label: 'रामो वनं गच्छति', text: 'रामो वनं गच्छति' }
 ];
 
-export function useReading(q: string) {
-  const split = useQuery({ ...splitQuery(q), enabled: !!q });
-  const chunks = split.data ?? [];
-  const askJev = chunks.some((c) => c.readings.length > 1);
-  const jev = useQuery({ ...jevSplitQuery(q), enabled: !!q && askJev });
-  // The reader's choice of reading per chunk (by label); default: Jev's pick, else the first.
-  const [chosen, setChosen] = useState<Record<string, string>>({});
-  const chunkPick = (i: number): JevPick | undefined => {
-    const p = jev.data?.[i];
-    return p && p.chunk === chunks[i]?.chunk ? (p.pick ?? undefined) : undefined;
+/** A chunk with the AI's reading placed among its candidates. */
+export interface ReadingChunk extends ChunkSplit {
+  /** The reading the AI chose; undefined without an AI answer. */
+  aiIndex?: number;
+  /** That reading is the AI's own split, not one of the grammar's candidates. */
+  aiOverride?: boolean;
+  /** What the AI says of each word of that reading. */
+  aiWords?: (AiWord | undefined)[];
+}
+
+const sameWords = (r: Reading, words: string[]) =>
+  r.parts.length === words.length && r.parts.every((p, i) => p.text === words[i]);
+
+/** The AI's own split as a reading; words the candidates also have keep their analyses. */
+function overrideReading(chunk: ChunkSplit, words: string[]): Reading {
+  const seen = new Map(chunk.readings.flatMap((r) => r.parts).map((p) => [p.text, p]));
+  return {
+    cheda: false,
+    label: `AI: ${words.join(' + ')}`,
+    parts: words.map(
+      (text): Part => seen.get(text) ?? { text, analyses: [], dictionary: false, known: false }
+    )
   };
+}
+
+/** The picked analysis can come from the same word in another reading: list it here too. */
+function withPicked(part: Part, word: AiWord | undefined, chunk: ChunkSplit): Part {
+  const key = word?.analysis_key;
+  if (!key || part.analyses.some((a) => a.key === key)) return part;
+  const found: PadaInfo | undefined = chunk.readings
+    .flatMap((r) => r.parts)
+    .filter((p) => p.text === part.text)
+    .flatMap((p) => p.analyses)
+    .find((a) => a.key === key);
+  return found ? { ...part, analyses: [found, ...part.analyses] } : part;
+}
+
+function withAi(chunk: ChunkSplit, ai: AiChunk | undefined): ReadingChunk {
+  if (!ai || ai.chunk !== chunk.chunk) return chunk;
+  let readings = chunk.readings;
+  let aiIndex = ai.reading_index ?? -1;
+  let aiOverride = false;
+  if (ai.reading_index == null && ai.override_words?.length) {
+    const words = ai.override_words;
+    aiIndex = readings.findIndex((r) => sameWords(r, words));
+    if (aiIndex < 0) {
+      readings = [overrideReading(chunk, words), ...readings];
+      aiIndex = 0;
+      aiOverride = true;
+    }
+  }
+  const reading = readings[aiIndex];
+  if (!reading) return chunk;
+  const aligned = ai.words.length === reading.parts.length;
+  const aiWords = reading.parts.map((p, i) =>
+    aligned ? ai.words[i] : ai.words.find((w) => w.word === p.text)
+  );
+  const parts = reading.parts.map((p, i) => withPicked(p, aiWords[i], chunk));
+  return {
+    ...chunk,
+    readings: readings.map((r, i) => (i === aiIndex ? { ...r, parts } : r)),
+    aiIndex,
+    aiOverride,
+    aiWords
+  };
+}
+
+/** `askAi: false` holds the AI back (a text still being typed). */
+export function useReading(q: string, askAi = true) {
+  const { signedIn, pending: authPending } = useIsSignedIn();
+  const split = useQuery({ ...splitQuery(q), enabled: !!q });
+  const hasChunks = (split.data?.length ?? 0) > 0;
+  const aiQuery = useQuery({
+    ...aiChedaQuery(q),
+    enabled: !!q && signedIn && hasChunks && askAi
+  });
+  const ai = signedIn ? aiQuery.data : undefined;
+  const chunks = (split.data ?? []).map((c, i) => withAi(c, ai?.chunks[i]));
+  // The reader's choice of reading per chunk (by label); default: the AI's, else the first.
+  const [chosen, setChosen] = useState<Record<string, string>>({});
   const selected = chunks.map((c, i) => {
-    const jp = chunkPick(i);
-    const label = chosen[`${i}:${c.chunk}`] ?? (jp ? jp.options[jp.choice] : undefined);
-    return Math.max(0, label ? c.readings.findIndex((r) => r.label === label) : 0);
+    const label = chosen[`${q}\0${i}:${c.chunk}`];
+    const mine = label ? c.readings.findIndex((r) => r.label === label) : -1;
+    return mine >= 0 ? mine : (c.aiIndex ?? 0);
   });
-  // Jev then reads each word of the chosen readings in the context of the whole text.
-  const words = chunks.flatMap((c, i) => c.readings[selected[i]!]?.parts ?? []);
-  const ambiguous = words.some((p) => p.analyses.length > 1);
-  const settled = !askJev || !jev.isFetching;
-  const picks = useQuery({
-    ...jevAnalysesQuery(
-      q,
-      words.map((p) => p.text)
-    ),
-    enabled: !!q && ambiguous && settled
-  });
-  // Where each chunk's words start in `words`; picks only count for the words sent.
-  const sizes = chunks.map((c, i) => c.readings[selected[i]!]?.parts.length ?? 0);
-  const starts = sizes.map((_, i) => sizes.slice(0, i).reduce((a, b) => a + b, 0));
-  const fresh = picks.data?.length === words.length;
   return {
     split,
     chunks,
     selected,
-    chunkPick,
     choose: (i: number, label: string) =>
-      setChosen((m) => ({ ...m, [`${i}:${chunks[i]!.chunk}`]: label })),
-    /** Jev's analysis pick per word of chunk `i`'s selected reading. */
-    wordPicks: (i: number): (WordPick | undefined)[] | undefined =>
-      fresh ? picks.data!.slice(starts[i], starts[i]! + sizes[i]!) : undefined,
-    readingsPending: askJev && jev.isFetching,
-    wordsPending: picks.isFetching && !jev.isFetching,
-    jevFailed: jev.isError || picks.isError
+      setChosen((m) => ({ ...m, [`${q}\0${i}:${chunks[i]!.chunk}`]: label })),
+    /** The AI's words for chunk `i`; none when the reader switched to another reading. */
+    aiWords: (i: number): (AiWord | undefined)[] | undefined =>
+      selected[i] === chunks[i]?.aiIndex ? chunks[i]?.aiWords : undefined,
+    anvaya: ai?.anvaya,
+    translation: ai?.translation,
+    note: ai?.note ?? undefined,
+    aiPending: signedIn && aiQuery.isFetching,
+    aiFailed: signedIn && aiQuery.isError && !aiQuery.isFetching,
+    signedIn,
+    authPending
   };
 }
 
-/** Jev's chosen analysis key and its probability, for a `WordCard`. */
-export function pickOf(p: WordPick | undefined) {
-  const pick = p?.pick;
-  return pick
-    ? { jevKey: pick.options[pick.choice], jevP: pick.probabilities[pick.choice] }
-    : { jevKey: undefined, jevP: undefined };
+/** Marks the AI's reading of a chunk. */
+export function AiReadingBadge({ chunk }: { chunk: ReadingChunk }) {
+  return chunk.aiOverride ? (
+    <AiBadge label="AI split" title="None of the grammar’s splits fit, so the AI split it itself" />
+  ) : (
+    <AiBadge title="AI read the whole text and picked this split" />
+  );
 }
 
 /** Marks the reading vidyut's statistical segmenter chose. */
@@ -97,8 +157,11 @@ export function ChedaBadge() {
   );
 }
 
-/** One reading as plain text: dictionary words bold, grammar-only forms green, unknowns struck. */
-export function ReadingText({ reading }: { reading: Reading }) {
+/**
+ * One reading as plain text: dictionary words bold, grammar-only forms green, unknowns struck
+ * (violet in the reading the AI chose, which it vouches for).
+ */
+export function ReadingText({ reading, byAi }: { reading: Reading; byAi?: boolean }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-1.5 font-devanagari">
       {reading.parts.map((p, i) => (
@@ -110,7 +173,9 @@ export function ReadingText({ reading }: { reading: Reading }) {
                 ? 'font-semibold text-foreground'
                 : p.known
                   ? 'font-semibold text-emerald-700 dark:text-emerald-300'
-                  : 'text-muted-foreground line-through decoration-muted-foreground/40'
+                  : byAi
+                    ? 'font-semibold text-violet-700 dark:text-violet-300'
+                    : 'text-muted-foreground line-through decoration-muted-foreground/40'
             )}
           >
             {p.text}
@@ -121,15 +186,13 @@ export function ReadingText({ reading }: { reading: Reading }) {
   );
 }
 
-/** A chunk's readings as a radio group, with cheda's and Jev's marks. */
+/** A chunk's readings as a radio group, with cheda's and the AI's marks. */
 export function ReadingChoices({
   chunk,
-  jev,
   selected,
   onSelect
 }: {
-  chunk: ChunkSplit;
-  jev?: JevPick;
+  chunk: ReadingChunk;
   selected: number;
   onSelect: (i: number) => void;
 }) {
@@ -142,7 +205,6 @@ export function ReadingChoices({
     >
       {chunk.readings.map((r, i) => {
         const on = i === selected;
-        const p = jevProbability(jev, r.label);
         return (
           <button
             key={r.label}
@@ -165,14 +227,10 @@ export function ReadingChoices({
             >
               {on ? <span className="size-1.5 rounded-full bg-primary-foreground" /> : null}
             </span>
-            <ReadingText reading={r} />
+            <ReadingText reading={r} byAi={i === chunk.aiIndex} />
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {r.cheda ? <ChedaBadge /> : null}
-              {isJevChoice(jev, r.label) ? (
-                <JevBadge p={p} />
-              ) : p !== undefined ? (
-                <JevBar p={p} />
-              ) : null}
+              {i === chunk.aiIndex ? <AiReadingBadge chunk={chunk} /> : null}
             </span>
           </button>
         );

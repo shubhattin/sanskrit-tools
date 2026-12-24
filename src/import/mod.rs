@@ -1,16 +1,17 @@
-//! Data importer: `dict_data/` (StarDict + TSV) → Postgres.
+//! Data importer: `dict_data/` (StarDict, TSV, JSON, Babylon) → Postgres.
 //!
 //! Each work is replaced atomically in its own transaction (delete + COPY),
 //! and skipped when the sha256 of its source files (plus [`IMPORTER_VERSION`])
 //! is unchanged, unless `--force`.
 
+pub mod ashtadhyayi;
 pub mod markup;
 pub mod paradigms;
 pub mod sources;
 pub mod stardict;
 
 use crate::translit::{deva_key, loose_key, nfc};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use sources::{KeyKind, Rec, Source};
 use sqlx::postgres::PgPool;
@@ -20,7 +21,7 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Bump when parsing/normalization changes so every work is re-imported.
-pub const IMPORTER_VERSION: &str = "9";
+pub const IMPORTER_VERSION: &str = "10";
 
 // ------------------------------------------------------------ COPY helpers
 
@@ -106,7 +107,7 @@ fn hash_files(dir: &Path, files: &[&str]) -> Result<String> {
 // ------------------------------------------------------------ reference tables
 
 pub async fn import_sutras(pool: &PgPool, dir: &Path) -> Result<HashMap<String, String>> {
-  let sutras = sources::parse_sutras(dir)?;
+  let sutras = ashtadhyayi::parse_sutras(dir)?;
   let mut tx = pool.begin().await?;
   sqlx::query("update entries set sutra_id = null where sutra_id is not null")
     .execute(&mut *tx)
@@ -138,7 +139,7 @@ pub async fn import_sutras(pool: &PgPool, dir: &Path) -> Result<HashMap<String, 
 
 /// Returns dhatu ids in parse order.
 pub async fn import_dhatus(pool: &PgPool, dir: &Path) -> Result<Vec<i32>> {
-  let dhatus = sources::parse_dhatus(dir)?;
+  let dhatus = ashtadhyayi::parse_dhatus(dir)?;
   let mut tx = pool.begin().await?;
   sqlx::query("update entries set dhatu_id = null where dhatu_id is not null")
     .execute(&mut *tx)
@@ -269,8 +270,8 @@ async fn copy_paradigms(
   Ok(n)
 }
 
-/// Rebuild all inflection tables (Heritage declension / kṛdanta / conjugation
-/// and JNU tiṅanta). One transaction per source.
+/// Rebuild all inflection tables (Heritage declension / kṛdanta /
+/// conjugation). One transaction per source.
 pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
   let mut sources: Vec<(&str, Vec<&str>)> = Vec::new();
   for (src, base) in paradigms::HERITAGE_FILES {
@@ -279,7 +280,6 @@ pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
       None => sources.push((src, vec![base])),
     }
   }
-  sources.push(("jnu_tinanta", vec![]));
   let mut layouts: HashMap<String, i32> = HashMap::new();
   for (source, files) in sources {
     let t0 = Instant::now();
@@ -289,16 +289,10 @@ pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
       .execute(&mut *tx)
       .await?;
     let (mut seq, mut nforms) = (0usize, 0usize);
-    if source == "jnu_tinanta" {
-      let items = paradigms::parse_jnu(dir)?;
+    for base in files {
+      let items = paradigms::parse_heritage_file(dir, base, source == "heritage_conj")?;
       nforms += copy_paradigms(&mut tx, source, seq, &items, &mut layouts).await?;
       seq += items.len();
-    } else {
-      for base in files {
-        let items = paradigms::parse_heritage_file(dir, base, source == "heritage_conj")?;
-        nforms += copy_paradigms(&mut tx, source, seq, &items, &mut layouts).await?;
-        seq += items.len();
-      }
     }
     tx.commit().await?;
     eprintln!(
@@ -313,24 +307,52 @@ pub async fn import_paradigms(pool: &PgPool, dir: &Path) -> Result<()> {
 
 pub struct Ctx {
   pub sutra_text: HashMap<String, String>,
-  pub dhatu_ids: Vec<i32>,
+  /// `dhatus.number` → id
+  pub dhatu_by_number: HashMap<String, i32>,
   /// root SLP1 → dhatu ids
   pub dhatu_by_root: HashMap<String, Vec<i32>>,
 }
 
+/// Works and inflection tables that are no longer imported.
+const RETIRED_WORKS: [&str; 1] = ["mw-heritage"];
+const RETIRED_PARADIGMS: [&str; 1] = ["jnu_tinanta"];
+
+async fn remove_retired(pool: &PgPool) -> Result<()> {
+  let works = sqlx::query("delete from dictionaries where slug = any($1)")
+    .bind(RETIRED_WORKS.map(String::from).to_vec())
+    .execute(pool)
+    .await?
+    .rows_affected();
+  let tables = sqlx::query("delete from paradigms where source = any($1)")
+    .bind(RETIRED_PARADIGMS.map(String::from).to_vec())
+    .execute(pool)
+    .await?
+    .rows_affected();
+  if works + tables > 0 {
+    eprintln!("removed retired data: {works} works, {tables} paradigms");
+  }
+  Ok(())
+}
+
+/// Reference data the works link to. Every import run passes here first, so it
+/// also drops retired works from databases imported by an older version.
 pub async fn load_ctx(pool: &PgPool) -> Result<Ctx> {
+  remove_retired(pool).await?;
   let sutra_text: HashMap<String, String> =
     sqlx::query_as::<_, (String, String)>("select id, text from sutras")
       .fetch_all(pool)
       .await?
       .into_iter()
       .collect();
-  let rows: Vec<(i32, String, String)> =
-    sqlx::query_as("select id, root_slp1, upadesha from dhatus order by seq")
+  let rows: Vec<(i32, String, String, String)> =
+    sqlx::query_as("select id, number, root_slp1, upadesha from dhatus order by seq")
       .fetch_all(pool)
       .await?;
+  if rows.iter().any(|(_, number, ..)| number.len() != 7) {
+    bail!("the sūtra and dhātu tables are from an older importer: run again with --refs");
+  }
   let mut dhatu_by_root: HashMap<String, Vec<i32>> = HashMap::new();
-  for (id, root, up) in &rows {
+  for (id, _, root, up) in &rows {
     for k in crate::translit::root_variants(root, &deva_key(up)) {
       let v = dhatu_by_root.entry(k).or_default();
       if !v.contains(id) {
@@ -340,7 +362,7 @@ pub async fn load_ctx(pool: &PgPool) -> Result<Ctx> {
   }
   Ok(Ctx {
     sutra_text,
-    dhatu_ids: rows.iter().map(|r| r.0).collect(),
+    dhatu_by_number: rows.iter().map(|r| (r.1.clone(), r.0)).collect(),
     dhatu_by_root,
   })
 }
@@ -413,14 +435,14 @@ pub async fn import_source(
   for (seq, rec) in recs.iter_mut().enumerate() {
     if let Some(sid) = &rec.sutra_id {
       match ctx.sutra_text.get(sid) {
-        // Commentaries are headed by the sūtra itself (Kāśikā reading).
+        // Commentaries are headed by the sūtra itself.
         Some(t) if matches!(src.kind, sources::Kind::SutraCommentary) => rec.headword = t.clone(),
         Some(_) => {}
         None => rec.sutra_id = None,
       }
     }
-    let dhatu_id = match (rec.dhatu_index, &rec.dhatu_root_key) {
-      (Some(i), _) => ctx.dhatu_ids.get(i).copied(),
+    let dhatu_id = match (&rec.dhatu_number, &rec.dhatu_root_key) {
+      (Some(n), _) => ctx.dhatu_by_number.get(n).copied(),
       (None, Some(k)) => match ctx.dhatu_by_root.get(k) {
         Some(ids) if ids.len() == 1 => Some(ids[0]),
         _ => None,

@@ -1079,6 +1079,7 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer 0.10.4",
  "crypto-common 0.1.7",
+ "subtle",
 ]
 
 [[package]]
@@ -1544,7 +1545,16 @@ version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
 dependencies = [
- "hmac",
+ "hmac 0.13.0",
+]
+
+[[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -3390,7 +3400,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hkdf",
- "hmac",
+ "hmac 0.13.0",
  "itoa",
  "log",
  "md-5",
@@ -4061,7 +4071,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vidyut-akshara"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "rustc-hash",
 ]
@@ -4069,7 +4079,7 @@ dependencies = [
 [[package]]
 name = "vidyut-chandas"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "console_error_panic_hook",
  "serde",
@@ -4082,7 +4092,7 @@ dependencies = [
 [[package]]
 name = "vidyut-cheda"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "clap",
  "compact_str 0.8.2",
@@ -4101,7 +4111,7 @@ dependencies = [
 [[package]]
 name = "vidyut-kosha"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "clap",
  "env_logger",
@@ -4117,7 +4127,7 @@ dependencies = [
 [[package]]
 name = "vidyut-lipi"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "clap",
  "console_error_panic_hook",
@@ -4130,13 +4140,16 @@ dependencies = [
 [[package]]
 name = "vidyut-prakriya"
 version = "0.2.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
+ "base64 0.22.1",
  "console_error_panic_hook",
  "enumset",
+ "hmac 0.12.1",
  "rustc-hash",
  "serde",
  "serde-wasm-bindgen",
+ "sha2 0.10.9",
  "vidyut-akshara",
  "wasm-bindgen",
 ]
@@ -4144,7 +4157,7 @@ dependencies = [
 [[package]]
 name = "vidyut-sandhi"
 version = "0.1.0"
-source = "git+https://github.com/shubhattin/vidyut.git?rev=6308897dd6b660b2b0cffb2b99df22eaec5b5dce#6308897dd6b660b2b0cffb2b99df22eaec5b5dce"
+source = "git+https://github.com/shubhattin/vidyut.git?rev=6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba#6328b9f1dad29b5c92cbd552f38d3ed8a14a14ba"
 dependencies = [
  "clap",
  "compact_str 0.7.1",

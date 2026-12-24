@@ -3,12 +3,11 @@
 import { queryOptions } from '@tanstack/react-query';
 import { fetchJson } from '@/lib/api/client';
 import type {
-  ChunkPick,
+  AiCheda,
+  AiPick,
   ChunkSplit,
-  JevPick,
   PinnedSplit,
   WordAnalysis,
-  WordPick,
   Conjugation,
   Declension,
   Derivation,
@@ -30,11 +29,12 @@ import type {
 } from '@/lib/api/generated/types.gen';
 
 export type {
-  ChunkPick,
+  AiCheda,
+  AiChunk,
+  AiPick,
+  AiWord,
   ChunkSplit,
-  JevPick,
   WordAnalysis,
-  WordPick,
   PadaInfo,
   Part,
   PinnedSplit,
@@ -225,39 +225,33 @@ export function splitAtQuery(chunk: string, at: number) {
   });
 }
 
-// Jev (TypeSafe's decision model): picks among the candidates the grammar leaves open. Failures
-// (e.g. no key on the server) just hide the pick, so no retries.
-const JEV = { ...FOREVER, retry: false } as const;
+// AI readings: a model picks among the candidates the grammar leaves open. Signed-in users only, so
+// enable these only when `useIsSignedIn` says so. Each answer is a paid call: no retries.
+const AI = { ...FOREVER, retry: false, refetchOnReconnect: false } as const;
 
-export function jevSplitQuery(text: string) {
+/** The text read as a whole: every chunk's split, each word in context, prose order, translation. */
+export function aiChedaQuery(text: string) {
   return queryOptions({
-    queryKey: ['vidyut', 'jev', 'split', text],
-    queryFn: () => post<ChunkPick[]>('/jev/split', { text }),
-    ...JEV
+    queryKey: ['vidyut', 'ai', 'cheda', text],
+    queryFn: () => post<AiCheda>('/ai/cheda', { text }),
+    ...AI
   });
 }
 
-export function jevMeterQuery(text: string) {
+/** Which of several fitting meters the verse is in (null with fewer than two). */
+export function aiMeterQuery(text: string) {
   return queryOptions({
-    queryKey: ['vidyut', 'jev', 'meter', text],
-    queryFn: () => post<JevPick | null>('/jev/meter', { text }),
-    ...JEV
+    queryKey: ['vidyut', 'ai', 'meter', text],
+    queryFn: () => post<AiPick | null>('/ai/meter', { text }),
+    ...AI
   });
 }
 
-export function jevJoinQuery(words: string[]) {
+/** The usual spelling among the variants of a join (null with fewer than two). */
+export function aiJoinQuery(words: string[]) {
   return queryOptions({
-    queryKey: ['vidyut', 'jev', 'join', words],
-    queryFn: () => post<JevPick | null>('/jev/join', { words }),
-    ...JEV
-  });
-}
-
-/** Jev's pick of each word's analysis, in the context of the whole text. */
-export function jevAnalysesQuery(text: string, words: string[]) {
-  return queryOptions({
-    queryKey: ['vidyut', 'jev', 'analyses', text, words],
-    queryFn: () => post<WordPick[]>('/jev/analyses', { text, words }),
-    ...JEV
+    queryKey: ['vidyut', 'ai', 'join', words],
+    queryFn: () => post<AiPick | null>('/ai/join', { words }),
+    ...AI
   });
 }

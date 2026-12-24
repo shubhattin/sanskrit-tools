@@ -2,7 +2,8 @@
 //!
 //! - `/api/*`: read-only JSON API ([`crate::routes`], contract in `docs/api.md`), plus the
 //!   dictionary agent under `/api/agent/*` (`docs/agent.md`, admin-only via
-//!   [`crate::auth::require_admin`]).
+//!   [`crate::auth::require_admin`]) and the AI readings under `/api/vidyut/ai/*` (signed-in users,
+//!   [`crate::auth::require_user`]).
 //! - Everything else: the built frontend from `STATIC_DIR` (SPA fallback to
 //!   its shell HTML) when set; otherwise 404. In dev Vite serves the frontend
 //!   and proxies `/api` here.
@@ -80,20 +81,27 @@ async fn api_not_found(uri: Uri) -> impl IntoResponse {
   )
 }
 
-/// Composed OpenAPI-aware router (used for the OpenAPI document and serving).
+/// Every documented route, for the OpenAPI document only: it has no auth layers. [`router`] serves
+/// the same routes with them.
 pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::with_openapi(crate::openapi::ApiDoc::openapi())
     .merge(crate::routes::openapi_router())
+    .merge(crate::routes::vidyut::ai_openapi_router())
 }
 
 pub fn router(state: AppState) -> Router {
-  let api: Router<AppState> = openapi_router().into();
+  let api: Router<AppState> = crate::routes::openapi_router().into();
+  // Paid model calls: any signed-in user.
+  let vidyut_ai = Router::from(crate::routes::vidyut::ai_openapi_router()).route_layer(
+    middleware::from_fn_with_state(state.clone(), crate::auth::require_user),
+  );
   // The agent searches paid chat models on every turn: admin-only, like tsc-links.
   let agent = crate::routes::agent::router().route_layer(middleware::from_fn_with_state(
     state.clone(),
     crate::auth::require_admin,
   ));
   let api = api
+    .merge(vidyut_ai)
     .merge(agent)
     .route("/api/{*rest}", axum::routing::any(api_not_found))
     .with_state(state);
@@ -109,4 +117,20 @@ pub fn router(state: AppState) -> Router {
     None => api,
   };
   app.layer(CompressionLayer::new())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// The AI routes are documented, but not among the routes served without a login.
+  #[test]
+  fn ai_routes_are_not_public() {
+    let is_ai = |p: &String| p.starts_with("/api/vidyut/ai/");
+    let (_, all) = openapi_router().split_for_parts();
+    let (_, public) = crate::routes::openapi_router().split_for_parts();
+    assert_eq!(all.paths.paths.keys().filter(|p| is_ai(p)).count(), 3);
+    assert_eq!(public.paths.paths.keys().filter(|p| is_ai(p)).count(), 0);
+    assert_eq!(all.paths.paths.len(), public.paths.paths.len() + 3);
+  }
 }

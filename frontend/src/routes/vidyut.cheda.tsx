@@ -1,6 +1,6 @@
-// पदच्छेदः: a verse or sentence segmented into words and each word tagged. The split, Jev's
-// readings (with the whole text in view) and Jev's per-word analyses come from `useReading`;
-// this page lays them out line by line, with other readings of a chunk behind a popover.
+// पदच्छेदः: a verse or sentence segmented into words and each word tagged. The split and the AI's
+// reading of the whole text (signed-in readers) come from `useReading`; this page lays them out
+// line by line, with other readings of a chunk behind a popover, then prose order and translation.
 import { useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import {
@@ -12,20 +12,22 @@ import {
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { Skeleton } from '@/components/ui/skeleton';
 import { DevaTextarea, ErrorNote, LoadingBlock, Segmented } from '@/components/vidyut/controls';
-import { JevPending } from '@/components/vidyut/jev';
+import { AiBadge, AiPending, AiSignInPrompt } from '@/components/vidyut/ai';
 import {
+  AiReadingBadge,
   CHEDA_SAMPLES,
   ChedaBadge,
   ReadingChoices,
-  pickOf,
-  useReading
+  useReading,
+  type ReadingChunk
 } from '@/components/vidyut/reading';
-import { KIND, WordDetails, formsLink } from '@/components/vidyut/words';
+import { KIND, WordDetails, formsLink, shownAnalysis } from '@/components/vidyut/words';
 import { useOpenDerivation } from '@/components/vidyut/derivation';
 import { searchString } from '@/lib/search-params';
 import { padaTags } from '@/lib/vidyut/labels';
-import type { ChunkSplit, JevPick, Part, WordPick } from '@/lib/vidyut/api';
+import type { AiWord, ChunkSplit, Part } from '@/lib/vidyut/api';
 import { cn } from '@/lib/utils';
 
 type View = 'cards' | 'table';
@@ -107,10 +109,10 @@ function ChedaTool() {
       ) : (
         <p className="max-w-2xl text-sm text-muted-foreground">
           The text is split into words (sandhi undone), and each word is tagged with what it is:
-          stem and gender, case and number; or root, tense, person and number. cheda, vidyut’s
-          statistical segmenter, and Jev read the whole text at once, so a word is read in the light
-          of its neighbours. Where a word could be split another way, the other readings are one
-          click away.
+          stem and gender, case and number; or root, tense, person and number. Where a word could be
+          split another way, the other readings are one click away. When you are signed in, AI reads
+          the whole text at once, so each word is read in the light of its neighbours, and adds the
+          meanings, the prose order (anvaya) and an English translation.
         </p>
       )}
     </div>
@@ -181,11 +183,7 @@ function Result({ q, view, onView }: { q: string; view: View; onView: (v: View) 
           {view === 'cards' ? 'Click a word to see how it splits and what it is.' : null}
         </span>
         <span className="ml-auto" aria-live="polite">
-          {r.readingsPending ? (
-            <JevPending what="the readings" />
-          ) : r.wordsPending ? (
-            <JevPending what="what each word is" />
-          ) : null}
+          {r.aiPending ? <AiPending what="the whole text" /> : null}
         </span>
       </div>
       {view === 'cards' ? (
@@ -200,8 +198,7 @@ function Result({ q, view, onView }: { q: string; view: View; onView: (v: View) 
                       text={t.word}
                       chunk={chunks[t.chunk]!}
                       selected={r.selected[t.chunk]!}
-                      jev={r.chunkPick(t.chunk)}
-                      picks={r.wordPicks(t.chunk)}
+                      aiWords={r.aiWords(t.chunk)}
                       onSelect={(k) => r.choose(t.chunk, chunks[t.chunk]!.readings[k]!.label)}
                     />
                     {t.after ? <span className="text-muted-foreground">{t.after}</span> : null}
@@ -214,20 +211,26 @@ function Result({ q, view, onView }: { q: string; view: View; onView: (v: View) 
       ) : (
         <WordTable
           rows={chunks.flatMap((c, i) => {
-            const picks = r.wordPicks(i);
+            const aiWords = r.aiWords(i);
             return (c.readings[r.selected[i]!]?.parts ?? []).map((p, k) => ({
               chunk: c,
               part: p,
-              pick: picks?.[k],
+              aiWord: aiWords?.[k],
               first: k === 0
             }));
           })}
         />
       )}
-      {r.jevFailed ? (
+      {r.translation || r.anvaya ? (
+        <Meaning anvaya={r.anvaya} translation={r.translation} note={r.note} />
+      ) : r.aiPending ? (
+        <MeaningSkeleton />
+      ) : r.aiFailed ? (
         <p className="text-xs text-muted-foreground">
-          Jev did not answer, so the words show the grammar’s and cheda’s likeliest readings.
+          AI did not answer, so the words show the grammar’s likeliest readings.
         </p>
+      ) : !r.signedIn && !r.authPending ? (
+        <AiSignInPrompt feature="AI disambiguation, contextual glosses, anvaya and English translation" />
       ) : null}
       <p className="text-xs text-muted-foreground">
         Want to take a word apart by hand, at the sound you choose?{' '}
@@ -243,6 +246,74 @@ function Result({ q, view, onView }: { q: string; view: View; onView: (v: View) 
   );
 }
 
+const meaningCard =
+  'flex flex-col gap-4 rounded-2xl bg-gradient-to-br ring-1 ring-violet-500/20 from-violet-500/[0.07] via-card to-card px-5 py-5 shadow-sm sm:px-8';
+
+/** The AI's prose order and translation of the text. */
+function Meaning({
+  anvaya,
+  translation,
+  note
+}: {
+  anvaya?: string;
+  translation?: string;
+  note?: string;
+}) {
+  return (
+    <section aria-label="Anvaya and translation" className={meaningCard}>
+      {anvaya ? (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-devanagari text-sm font-semibold text-violet-700 dark:text-violet-300">
+              अन्वयः
+            </h2>
+            <AiBadge title="Written by AI from its reading of the whole text. It can be wrong." />
+          </div>
+          <p className="font-devanagari text-lg leading-relaxed">{anvaya}</p>
+        </div>
+      ) : null}
+      {translation ? (
+        <div className="flex flex-col gap-1">
+          <h2 className="text-sm font-semibold text-violet-700 dark:text-violet-300">
+            Translation
+          </h2>
+          <p className="max-w-prose text-base leading-relaxed">{translation}</p>
+        </div>
+      ) : null}
+      {note ? (
+        <p className="max-w-prose border-t pt-3 text-sm leading-relaxed text-muted-foreground">
+          {note}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function MeaningSkeleton() {
+  return (
+    <div className={meaningCard} aria-hidden>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-16" />
+        <Skeleton className="h-6 w-4/5" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-5 w-full max-w-prose" />
+        <Skeleton className="h-5 w-2/3" />
+      </div>
+    </div>
+  );
+}
+
+/** Keeps an opened word index tied to the reading label so late AI reading switches stay in bounds. */
+function openedWordIndex(
+  opened: { label: string; k: number } | null,
+  reading: ReadingChunk['readings'][number] | undefined
+): number | null {
+  if (!opened || !reading || opened.label !== reading.label) return null;
+  return opened.k < reading.parts.length ? opened.k : null;
+}
+
 /**
  * A written word of the text, dotted-underlined. Its popover: how it splits (the chosen
  * reading's words, other readings below) → one word's analyses, derivation and forms.
@@ -251,26 +322,26 @@ function ChunkWord({
   text,
   chunk,
   selected,
-  jev,
-  picks,
+  aiWords,
   onSelect
 }: {
   text: string;
-  chunk: ChunkSplit;
+  chunk: ReadingChunk;
   selected: number;
-  jev?: JevPick;
-  picks?: (WordPick | undefined)[];
+  aiWords?: (AiWord | undefined)[];
   onSelect: (i: number) => void;
 }) {
   const reading = chunk.readings[selected];
   const parts = reading?.parts ?? [];
   // One word and one way to read it: open straight on the word.
   const direct = parts.length === 1 && chunk.readings.length === 1;
-  const [word, setWord] = useState<number | null>(null);
-  const known = parts.every((p) => p.known);
-  const shown = parts.length === 1 ? parts[0]!.analyses[0] : undefined;
+  const [opened, setOpened] = useState<{ label: string; k: number } | null>(null);
+  const word = openedWordIndex(opened, reading);
+  const activePart = direct ? parts[0] : word !== null ? parts[word] : undefined;
+  const known = parts.every((p, k) => p.known || aiWords?.[k]);
+  const shown = parts.length === 1 ? shownAnalysis(parts[0]!, aiWords?.[0]) : undefined;
   return (
-    <Popover onOpenChange={(o) => !o && setWord(null)}>
+    <Popover onOpenChange={(o) => !o && setOpened(null)}>
       <PopoverTrigger
         aria-label={`${text}: ${parts.map((p) => p.text).join(' + ')}. Show how it splits and what it is`}
         className={cn(
@@ -284,11 +355,11 @@ function ChunkWord({
         {text}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[22rem] max-w-[calc(100vw-1rem)] gap-2 p-2">
-        {direct || word !== null ? (
+        {activePart ? (
           <WordDetails
-            part={parts[word ?? 0]!}
-            {...pickOf(picks?.[word ?? 0])}
-            back={direct ? undefined : { label: chunk.chunk, onClick: () => setWord(null) }}
+            part={activePart}
+            aiWord={aiWords?.[word ?? 0]}
+            back={direct ? undefined : { label: chunk.chunk, onClick: () => setOpened(null) }}
           />
         ) : (
           <>
@@ -296,65 +367,88 @@ function ChunkWord({
               <PopoverTitle className="font-devanagari text-2xl font-bold">
                 {chunk.chunk}
               </PopoverTitle>
-              {reading?.cheda ? <ChedaBadge /> : null}
+              <span className="flex items-center gap-1.5">
+                {reading?.cheda ? <ChedaBadge /> : null}
+                {chunk.aiOverride && selected === chunk.aiIndex ? (
+                  <AiReadingBadge chunk={chunk} />
+                ) : null}
+              </span>
             </div>
             <p className="px-1.5 text-[11px] text-muted-foreground">
               {parts.length > 1 ? `${parts.length} words` : 'One word'} · choose one for what it is
             </p>
             <ul className="flex flex-col gap-0.5">
-              {parts.map((p, k) => {
-                const { jevKey } = pickOf(picks?.[k]);
-                const a = p.analyses.find((x) => x.key === jevKey) ?? p.analyses[0];
-                return (
-                  <li key={k}>
-                    <button
-                      type="button"
-                      onClick={() => setWord(k)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                      <span
-                        className={cn(
-                          'size-2 shrink-0 rounded-full',
-                          a ? KIND[a.kind].dot : 'bg-muted-foreground/40'
-                        )}
-                        aria-hidden
-                      />
-                      <span
-                        className={cn(
-                          'font-devanagari text-lg font-semibold',
-                          !p.known && 'text-muted-foreground'
-                        )}
-                      >
-                        {p.text}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-devanagari text-xs text-muted-foreground">
-                        {a
-                          ? `${a.lemma}${a.dhatu && a.krt ? ` ← ${a.dhatu} + ${a.krt}` : ''} · ${a.kind === 'avyaya' ? KIND.avyaya.label : padaTags(a)}`
-                          : p.dictionary
-                            ? 'in the dictionaries'
-                            : 'unknown'}
-                      </span>
-                      <ChevronRightIcon
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden
-                      />
-                    </button>
-                  </li>
-                );
-              })}
+              {parts.map((p, k) => (
+                <li key={k}>
+                  <PartRow
+                    part={p}
+                    aiWord={aiWords?.[k]}
+                    onClick={() => reading && setOpened({ label: reading.label, k })}
+                  />
+                </li>
+              ))}
             </ul>
             {chunk.readings.length > 1 ? (
               <div className="flex flex-col gap-1 border-t pt-2">
                 <p className="px-1.5 text-[11px] text-muted-foreground">
                   Ways to split it · {chunk.readings.length}
                 </p>
-                <ReadingChoices chunk={chunk} jev={jev} selected={selected} onSelect={onSelect} />
+                <ReadingChoices chunk={chunk} selected={selected} onSelect={onSelect} />
               </div>
             ) : null}
           </>
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** One word of a chunk's reading: what it is, and what it means here. */
+function PartRow({
+  part: p,
+  aiWord,
+  onClick
+}: {
+  part: Part;
+  aiWord?: AiWord;
+  onClick: () => void;
+}) {
+  const a = shownAnalysis(p, aiWord);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <span
+        className={cn(
+          'size-2 shrink-0 rounded-full',
+          a ? KIND[a.kind].dot : aiWord ? 'bg-violet-500' : 'bg-muted-foreground/40'
+        )}
+        aria-hidden
+      />
+      <span
+        className={cn(
+          'font-devanagari text-lg font-semibold',
+          !p.known && !aiWord && 'text-muted-foreground'
+        )}
+      >
+        {p.text}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col text-xs">
+        <span className="truncate font-devanagari text-muted-foreground">
+          {a
+            ? `${a.lemma}${a.dhatu && a.krt ? ` ← ${a.dhatu} + ${a.krt}` : ''} · ${a.kind === 'avyaya' ? KIND.avyaya.label : padaTags(a)}`
+            : aiWord
+              ? `${aiWord.lemma} · ${aiWord.grammar}`
+              : p.dictionary
+                ? 'in the dictionaries'
+                : 'unknown'}
+        </span>
+        {aiWord?.gloss ? <span className="truncate">{aiWord.gloss}</span> : null}
+      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
   );
 }
 
@@ -365,13 +459,14 @@ const KIND_UNDERLINE = {
   avyaya: 'decoration-amber-500/70'
 } as const;
 
-/** The words as a gloss table: form, analysis, tags, and its derivation. */
+/** The words as a gloss table: form, analysis, tags, meaning (from the AI) and derivation. */
 function WordTable({
   rows
 }: {
-  rows: { chunk: ChunkSplit; part: Part; pick?: WordPick; first: boolean }[];
+  rows: { chunk: ChunkSplit; part: Part; aiWord?: AiWord; first: boolean }[];
 }) {
   const open = useOpenDerivation();
+  const glossed = rows.some((r) => r.aiWord);
   return (
     <div className="overflow-x-auto rounded-2xl border bg-card shadow-sm">
       <table className="w-full text-sm">
@@ -389,15 +484,22 @@ function WordTable({
             <th scope="col" className="px-3 py-2 font-semibold">
               Grammar
             </th>
+            {glossed ? (
+              <th scope="col" className="px-3 py-2 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  Meaning{' '}
+                  <AiBadge title="Meanings in this text, by AI" className="tracking-normal" />
+                </span>
+              </th>
+            ) : null}
             <th scope="col" className="px-3 py-2 font-semibold">
               <span className="sr-only">Links</span>
             </th>
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ chunk, part, pick, first }, i) => {
-            const { jevKey, jevP } = pickOf(pick);
-            const a = part.analyses.find((x) => x.key === jevKey) ?? part.analyses[0];
+          {rows.map(({ chunk, part, aiWord, first }, i) => {
+            const a = shownAnalysis(part, aiWord);
             const kind = a ? KIND[a.kind] : null;
             const forms = a ? formsLink(a) : null;
             return (
@@ -408,7 +510,7 @@ function WordTable({
                 <td
                   className={cn(
                     'px-3 py-1.5 font-devanagari text-base font-semibold',
-                    !part.known && 'text-muted-foreground'
+                    !part.known && !aiWord && 'text-muted-foreground'
                   )}
                 >
                   {part.text}
@@ -427,6 +529,14 @@ function WordTable({
                         </span>
                       ) : null}
                     </span>
+                  ) : aiWord ? (
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        className="size-1.5 shrink-0 rounded-full bg-violet-500"
+                        title="Read by AI"
+                      />
+                      {aiWord.lemma}
+                    </span>
                   ) : (
                     <span className="text-muted-foreground">
                       {part.dictionary ? 'in the dictionaries' : 'unknown'}
@@ -434,13 +544,9 @@ function WordTable({
                   )}
                 </td>
                 <td className="px-3 py-1.5 font-devanagari text-muted-foreground">
-                  {a ? (a.kind === 'avyaya' ? kind!.label : padaTags(a)) : null}
-                  {jevP !== undefined && a?.key === jevKey ? (
-                    <span className="ml-1.5 font-sans text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-                      Jev {Math.round(jevP * 100)}%
-                    </span>
-                  ) : null}
+                  {a ? (a.kind === 'avyaya' ? kind!.label : padaTags(a)) : aiWord?.grammar}
                 </td>
+                {glossed ? <td className="min-w-32 px-3 py-1.5">{aiWord?.gloss}</td> : null}
                 <td className="px-3 py-1.5">
                   <span className="flex justify-end gap-1">
                     {a?.word ? (

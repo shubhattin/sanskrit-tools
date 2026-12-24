@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogOutIcon, UserIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { authClient, isAdmin, signInWith } from '@/lib/auth-client';
+import { authClient, isAdmin } from '@/lib/auth-client';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,42 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog';
-import { BrandIcon } from './brand-icon';
-
-function SignInMenuItems({
-  pending,
-  onSignIn
-}: {
-  pending: 'google' | 'github' | null;
-  onSignIn: (provider: 'google' | 'github') => void;
-}) {
-  return (
-    <>
-      <DropdownMenuItem disabled={pending !== null} onClick={() => onSignIn('google')}>
-        {pending === 'google' ? (
-          <span
-            className="size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent"
-            aria-hidden
-          />
-        ) : (
-          <BrandIcon brand="google" className="size-4" />
-        )}{' '}
-        Continue with Google
-      </DropdownMenuItem>
-      <DropdownMenuItem disabled={pending !== null} onClick={() => onSignIn('github')}>
-        {pending === 'github' ? (
-          <span
-            className="size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent"
-            aria-hidden
-          />
-        ) : (
-          <BrandIcon brand="github" className="size-4" />
-        )}{' '}
-        Continue with GitHub
-      </DropdownMenuItem>
-    </>
-  );
-}
+import { SignInMenuItems } from './sign-in';
 
 /**
  * Top-right account button: skeleton until the session resolves, a log-in menu
@@ -68,7 +33,6 @@ function SignInMenuItems({
 export function AccountButton() {
   const queryClient = useQueryClient();
   const { data, isPending } = authClient.useSession();
-  const [signInPending, setSignInPending] = useState<'google' | 'github' | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
@@ -78,19 +42,6 @@ export function AccountButton() {
   }
 
   const user = data?.user ?? null;
-
-  async function signIn(provider: 'google' | 'github') {
-    setSignInPending(provider);
-    try {
-      // Navigates away to the provider on success.
-      await signInWith(provider);
-    } catch (e) {
-      setSignInPending(null);
-      toast.error('Could not start sign-in', {
-        description: e instanceof Error ? e.message : undefined
-      });
-    }
-  }
 
   async function signOut() {
     setSigningOut(true);
@@ -125,7 +76,7 @@ export function AccountButton() {
             <DropdownMenuLabel>Sign in</DropdownMenuLabel>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <SignInMenuItems pending={signInPending} onSignIn={(p) => void signIn(p)} />
+          <SignInMenuItems />
         </DropdownMenuContent>
       </DropdownMenu>
     );
@@ -179,7 +130,7 @@ export function AccountButton() {
           <AlertDialogHeader>
             <AlertDialogTitle>Sign out?</AlertDialogTitle>
             <AlertDialogDescription>
-              You will need to sign in again to use the agent.
+              You will need to sign in again to use the agent and the AI readings.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

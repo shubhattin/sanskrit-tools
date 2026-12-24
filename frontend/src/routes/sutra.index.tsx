@@ -1,21 +1,17 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenTextIcon, LanguagesIcon, SearchIcon, XIcon } from 'lucide-react';
+import { BookOpenTextIcon } from 'lucide-react';
 import { searchString } from '@/lib/search-params';
 import { allSutrasQuery } from '@/lib/api/client';
 import type { Sutra } from '@/lib/api/types';
-import { asciiDigits, devanagariCandidates } from '@/lib/translit';
-import { useLipiInput } from '@/components/lipi/typing';
+import { matchKey, useTextCandidates } from '@/lib/sutra-match';
+import { asciiDigits } from '@/lib/translit';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { Kbd } from '@/components/ui/kbd';
-import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
-import { Spinner } from '@/components/ui/spinner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Empty,
   EmptyDescription,
@@ -24,12 +20,24 @@ import {
   EmptyTitle
 } from '@/components/ui/empty';
 import { SutraText } from '@/components/dict/entry';
+import { SutraFilterInput } from '@/components/sutra/filter-input';
+import { Pratyaharas } from '@/components/sutra/pratyaharas';
+import { Shivasutras } from '@/components/sutra/shivasutras';
+
+/** Absent: the sūtras themselves. */
+type Tab = 'shivasutra' | 'pratyahara';
+
+interface SutraSearch {
+  q?: string;
+  tab?: Tab;
+}
 
 export const Route = createFileRoute('/sutra/')({
-  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
-    q: searchString(search.q)
+  validateSearch: (search: Record<string, unknown>): SutraSearch => ({
+    q: searchString(search.q),
+    tab: search.tab === 'shivasutra' || search.tab === 'pratyahara' ? search.tab : undefined
   }),
-  component: SutraListPage
+  component: SutraPage
 });
 
 const PAGE = 150;
@@ -60,39 +68,6 @@ function parseQuery(raw: string): ParsedQuery {
   return { number, text: rest.join(' ') };
 }
 
-/**
- * Comparison key: no spaces / danda / accents / ZWJ, and no virāma at word
- * ends (इको यण् matches इको यणचि across sandhi).
- */
-function matchKey(text: string, query = false): string {
-  let t = text
-    .normalize('NFC')
-    .replace(/\u200c|\u200d/g, '')
-    .replace(/[\u0951-\u0954\u093d\u0964\u0965'’.,;:-]/g, '');
-  if (query) t = t.replace(/्(?=\s|$)/g, '');
-  return t.replace(/\s+/g, '');
-}
-
-function useTextCandidates(text: string): { keys: string[]; pending: boolean } {
-  const t = text.trim();
-  const q = useQuery({
-    queryKey: ['translit-candidates', t],
-    queryFn: () => devanagariCandidates(t),
-    enabled: t.length > 0,
-    staleTime: Infinity,
-    // Keep the previous match while the next transliteration resolves (no flash of all rows).
-    placeholderData: (prev) => prev
-  });
-  const keys = useMemo(
-    () => [...new Set((q.data ?? []).map((c) => matchKey(c, true)).filter(Boolean))],
-    [q.data]
-  );
-  return {
-    keys: t.length > 0 ? keys : [],
-    pending: t.length > 0 && (q.isPending || q.isPlaceholderData)
-  };
-}
-
 function filterSutras(all: Sutra[], parsed: ParsedQuery, keys: string[]): Sutra[] {
   const n = parsed.number;
   let rows = n
@@ -116,12 +91,45 @@ function filterSutras(all: Sutra[], parsed: ParsedQuery, keys: string[]): Sutra[
   return rows;
 }
 
-function SutraListPage() {
+function SutraPage() {
+  const { tab } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 className="text-2xl font-bold sm:text-3xl">Aṣṭādhyāyī Sūtras</h1>
+      <Tabs
+        value={tab ?? 'sutras'}
+        onValueChange={(t) =>
+          void navigate({
+            search: (prev) => ({ ...prev, tab: t === 'sutras' ? undefined : (t as Tab) })
+          })
+        }
+        className="gap-4"
+      >
+        <TabsList>
+          <TabsTrigger value="sutras">Sūtras</TabsTrigger>
+          <TabsTrigger value="shivasutra">Śivasūtras</TabsTrigger>
+          <TabsTrigger value="pratyahara">Pratyāhāras</TabsTrigger>
+        </TabsList>
+        <TabsContent value="sutras">
+          <SutraList />
+        </TabsContent>
+        <TabsContent value="shivasutra">
+          <Shivasutras />
+        </TabsContent>
+        <TabsContent value="pratyahara">
+          <Pratyaharas />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function SutraList() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [text, setText] = useState(search.q ?? '');
   const [shown, setShown] = useState(PAGE);
-  const { props: lipiProps, enabled, setEnabled } = useLipiInput(text, setText, false);
 
   const all = useQuery(allSutrasQuery());
   const deferred = useDeferredValue(text);
@@ -153,63 +161,14 @@ function SutraListPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-bold sm:text-3xl">Aṣṭādhyāyī Sūtras</h1>
-      <div className="flex flex-wrap items-center gap-3">
-        <form role="search" className="w-full max-w-xl" onSubmit={(e) => e.preventDefault()}>
-          <InputGroup className="h-11 rounded-xl">
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            <InputGroupInput
-              {...lipiProps}
-              placeholder={
-                enabled
-                  ? 'vRddhi, १.१, 1.1.3…'
-                  : 'Number (1.1, १.१) or text (vRddhi, vṛddhi, वृद्धि)…'
-              }
-              aria-label="Filter sūtras"
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              className="font-devanagari text-base"
-            />
-            {pending ? (
-              <InputGroupAddon align="inline-end">
-                <Spinner label="Transliterating" />
-              </InputGroupAddon>
-            ) : null}
-            {text ? (
-              <InputGroupAddon align="inline-end">
-                <button
-                  type="button"
-                  aria-label="Clear"
-                  className="grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-                  onClick={() => setText('')}
-                >
-                  <XIcon className="size-4" aria-hidden />
-                </button>
-              </InputGroupAddon>
-            ) : null}
-            <InputGroupAddon align="inline-end">
-              <Label
-                className="flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-muted"
-                title="Lipi Lekhika typing: Latin → Devanagari as you type (Alt+X)"
-              >
-                <LanguagesIcon className={enabled ? 'size-4 text-primary' : 'size-4'} aria-hidden />
-                <Switch
-                  size="sm"
-                  checked={enabled}
-                  onCheckedChange={setEnabled}
-                  aria-label="Lipi Lekhika typing"
-                />
-              </Label>
-            </InputGroupAddon>
-          </InputGroup>
-        </form>
-        <p className="text-xs text-muted-foreground">
-          Latin text is matched as Devanagari too · <Kbd>Alt</Kbd>+<Kbd>X</Kbd> typing
-        </p>
-      </div>
+      <SutraFilterInput
+        value={text}
+        onChange={setText}
+        label="Filter sūtras"
+        placeholder="Number (1.1, १.१) or text (vRddhi, vṛddhi, वृद्धि)…"
+        typingPlaceholder="vRddhi, १.१, 1.1.3…"
+        pending={pending}
+      />
 
       {all.isPending ? (
         <div

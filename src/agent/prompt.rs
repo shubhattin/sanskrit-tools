@@ -53,9 +53,8 @@ tables).
 - Link what you cite with relative links so readers can open it on the site: \
 [धर्म (MW)](/entry/123), [राम — declension](/paradigm/45), [भू](/dhatu/7), [1.1.1](/sutra/1.1.001), \
 using ids from tool results.
-- Known data caveats: sūtra numbers follow this edition (3,962 sūtras) and can differ by one \
-from ashtadhyayi.com numbering; the Heritage edition of MW lacks a few headwords (e.g. अग्नि) — \
-use MW for those.";
+- Numbering: the sūtras (3,983) and the Dhātupāṭha (2,259 rows, gaṇasūtras included; codes like \
+01.0001) are those of ashtadhyayi.com, and vidyut's sūtra numbers and root codes are the same.";
 
 /// The full system prompt. `preferred` are the reader's default dictionaries (validated slugs).
 pub fn system_prompt(dictionaries: &[Dictionary], preferred: &[String]) -> String {

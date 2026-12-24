@@ -12,8 +12,9 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 use utoipa::ToSchema;
 use vidyut_prakriya::args::{
-  BaseKrt, Dhatu, DhatuPada, Krdanta, Lakara, Linga, Pada, Pratipadika, Prayoga, Purusha, Samasa,
-  SamasaType, Sanadi, Slp1String, Subanta, Taddhita, Taddhitanta, Tinanta, Vacana, Vibhakti,
+  BaseKrt, Dhatu, DhatuPada, Gana, Krdanta, Krt, Lakara, Linga, Pada, Pratipadika, Prayoga,
+  Purusha, Samasa, SamasaType, Sanadi, Slp1String, Subanta, Taddhita, Taddhitanta, Tinanta, Unadi,
+  Vacana, Vibhakti,
 };
 use vidyut_prakriya::dhatupatha::Dhatupatha;
 use vidyut_prakriya::{Decision, Prakriya, Rule, Vyakarana};
@@ -252,7 +253,7 @@ impl RootInfo {
   }
 }
 
-/// `01.0001`, `1.1`, `10.252` → `GG.NNNN` (the site's own Dhātupāṭha numbers use `G.N`).
+/// `01.0001`, `1.1`, `10.252` → `GG.NNNN` (the site's `dhatus.number` uses the same codes).
 pub fn normalize_code(code: &str) -> Option<String> {
   let (g, n) = code.trim().split_once('.')?;
   let g: u8 = g.parse().ok()?;
@@ -367,58 +368,8 @@ pub fn search_roots(q: &str, gana: Option<u8>, limit: usize) -> Result<Vec<RootI
   )
 }
 
-/// A root of the site's own Dhātupāṭha (another edition: its numbering drifts from vidyut's).
-pub struct SiteRoot<'a> {
-  pub gana: u8,
-  pub number: u16,
-  /// Devanagari upadeśa (`डुकृञ्`).
-  pub upadesha: &'a str,
-  /// Plain root in SLP1 (`kf`).
-  pub root_slp1: &'a str,
-}
-
 fn letters(s: &str) -> String {
   s.chars().filter(|c| c.is_ascii_alphabetic()).collect()
-}
-
-/// Same root in both editions: same gaṇa, and the upadeśa or the plain root agrees.
-fn same_root(r: &Root, site: &SiteRoot) -> bool {
-  if r.gana != site.gana {
-    return false;
-  }
-  let up = super::to_slp1(site.upadesha)
-    .map(|s| letters(&s))
-    .unwrap_or_default();
-  (!up.is_empty() && letters(&r.aupadeshika) == up) || r.clean.iter().any(|c| c == site.root_slp1)
-}
-
-/// How far apart two roots of a gaṇa are (0 = same number): ranks candidates.
-fn distance(a: u16, b: u16) -> u16 {
-  a.abs_diff(b)
-}
-
-/// vidyut's root for a root of the site's Dhātupāṭha: the same number if it is the same root,
-/// else the nearest agreeing root of the gaṇa. `None` rather than a wrong root.
-pub fn match_site_root(site: &SiteRoot) -> Option<RootInfo> {
-  engine()
-    .roots
-    .iter()
-    .filter(|r| same_root(r, site))
-    .min_by_key(|r| distance(r.number, site.number))
-    .map(RootInfo::of)
-}
-
-/// The reverse: which of the site's roots (of the root's gaṇa) is this vidyut root.
-pub fn pick_site_root<'a, T>(
-  code: &str,
-  candidates: impl IntoIterator<Item = (T, SiteRoot<'a>)>,
-) -> Option<T> {
-  let r = root_by_code(code)?;
-  candidates
-    .into_iter()
-    .filter(|(_, s)| same_root(r, s))
-    .min_by_key(|(_, s)| distance(r.number, s.number))
-    .map(|(t, _)| t)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -467,18 +418,16 @@ impl DhatuArgs {
   }
 }
 
+fn slp1_string(s: &str) -> Result<Slp1String> {
+  Slp1String::from(s).map_err(|e| super::InputError(e.to_string()))
+}
+
 fn basic(stem: &str) -> Result<Pratipadika> {
-  let s = word_slp1(stem, "stem")?;
-  Ok(Pratipadika::basic(
-    Slp1String::from(s).map_err(|e| super::InputError(e.to_string()))?,
-  ))
+  Ok(Pratipadika::basic(slp1_string(&word_slp1(stem, "stem")?)?))
 }
 
 fn avyaya(stem: &str) -> Result<Pratipadika> {
-  let s = word_slp1(stem, "word")?;
-  Ok(Pratipadika::avyaya(
-    Slp1String::from(s).map_err(|e| super::InputError(e.to_string()))?,
-  ))
+  Ok(Pratipadika::avyaya(slp1_string(&word_slp1(stem, "word")?)?))
 }
 
 fn parse_krt(s: &str) -> Result<BaseKrt> {
@@ -578,7 +527,148 @@ fn samasa(padas: &[SamasaPada], kind: SamasaKind) -> Result<Samasa> {
     .map_err(|e| super::InputError(e.to_string()))
 }
 
+// Many stems do not decline from their bare text: महत् lengthens its vowel because of its uṇādi
+// suffix (6.4.10), भगवत् because of matup (6.4.14), गच्छत् takes num because of śatṛ (7.1.70), धनुस्
+// turns s into ṣ because the s belongs to a suffix, and लता / नदी drop the nominative s only after
+// ṅī / āp (6.1.68). For a typed stem the functions below find that structure.
+
+/// Stems that need their (mostly uṇādi) derivation to decline.
+const DERIVED_STEMS: &[(&str, &str, Gana, Krt)] = &[
+  ("mahat", "maha~", Gana::Bhvadi, Krt::Unadi(Unadi::ati)),
+  ("Bavat", "BA\\", Gana::Adadi, Krt::Unadi(Unadi::qavatu)),
+  ("vidvas", "vida~", Gana::Adadi, Krt::Base(BaseKrt::Satf)),
+  ("ap", "A\\px~", Gana::Svadi, Krt::Unadi(Unadi::kvip)),
+  ("Danus", "Dana~", Gana::Juhotyadi, Krt::Unadi(Unadi::usi)),
+  ("Ayus", "i\\R", Gana::Adadi, Krt::Unadi(Unadi::usi)),
+  ("cakzus", "ca\\kzi~\\N", Gana::Adadi, Krt::Unadi(Unadi::usi)),
+  ("yajus", "ya\\ja~^", Gana::Bhvadi, Krt::Unadi(Unadi::usi)),
+  ("havis", "hu\\", Gana::Juhotyadi, Krt::Unadi(Unadi::isi)),
+  ("sarpis", "sf\\px~", Gana::Bhvadi, Krt::Unadi(Unadi::isi)),
+  ("vapus", "quva\\pa~^", Gana::Bhvadi, Krt::Unadi(Unadi::usi)),
+  ("arcis", "arca~", Gana::Bhvadi, Krt::Unadi(Unadi::isi)),
+  (
+    "jyotis",
+    "dyu\\ta~\\",
+    Gana::Bhvadi,
+    Krt::Unadi(Unadi::isin),
+  ),
+  // Root nouns: iyaṅ / uvaṅ (श्रियौ, भुवौ; 6.4.77) needs the root.
+  ("SrI", "SriY", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
+  ("DI", "DyE\\", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
+  ("hrI", "hrI\\", Gana::Juhotyadi, Krt::Base(BaseKrt::kvip)),
+  ("BI", "YiBI\\", Gana::Juhotyadi, Krt::Base(BaseKrt::kvip)),
+  ("BU", "BU", Gana::Bhvadi, Krt::Base(BaseKrt::kvip)),
+  // Final sounds that come from the root: गीः, पूः, दिक्.
+  ("gir", "gF", Gana::Kryadi, Krt::Base(BaseKrt::kvip)),
+  ("pur", "pF", Gana::Kryadi, Krt::Base(BaseKrt::kvip)),
+  ("diS", "di\\Sa~^", Gana::Tudadi, Krt::Base(BaseKrt::kvin)),
+  ("dfS", "df\\Si~r", Gana::Bhvadi, Krt::Base(BaseKrt::kvin)),
+];
+
+/// Feminines in -ī that are not ṅī-anta: visarga in the nominative (लक्ष्मीः) and / or iyaṅ (श्रियौ).
+const NOT_NI: &[&str] = &[
+  "tantrI",
+  "tarI",
+  "avI",
+  "suDI",
+  "praDI",
+  "senAnI",
+  "vAtapramI",
+];
+/// Polysyllabic root nouns in -ā (विश्वपाः).
+const NOT_AP: &[&str] = &["viSvapA", "SrIpA"];
+/// One-syllable stems in -ā are root nouns, except these.
+const MONOSYLLABLE_AP: &[&str] = &["jyA", "kzmA"];
+
+/// Whether a feminine stem ends in the suffix ṅī or āp (नदी, लता), rather than in a root vowel.
+fn is_nyap(slp1: &str) -> bool {
+  let vowels = slp1
+    .chars()
+    .filter(|&c| "aAiIuUfFxXeEoO".contains(c))
+    .count();
+  match slp1.chars().last() {
+    Some('A') => (vowels > 1 && !NOT_AP.contains(&slp1)) || MONOSYLLABLE_AP.contains(&slp1),
+    Some('I') if slp1 == "strI" => true,
+    Some('I') => {
+      vowels > 1
+        && !NOT_NI.contains(&slp1)
+        // Compounds too: महालक्ष्मीः, राजश्रीः.
+        && !slp1.ends_with("lakzmI")
+        && !slp1.ends_with("SrI")
+    }
+    _ => false,
+  }
+}
+
+fn derived_stem(slp1: &str) -> Option<Pratipadika> {
+  // धनुष् is how the stem often appears in books and dictionaries.
+  let s_final = slp1.strip_suffix('z').map(|x| format!("{x}s"));
+  let key = s_final.as_deref().unwrap_or(slp1);
+  let (_, root, gana, krt) = DERIVED_STEMS.iter().find(|(s, ..)| *s == key)?;
+  let dhatu = Dhatu::mula(Slp1String::from(*root).ok()?, *gana);
+  // The suffix can give other stems as well (विदत् beside विद्वस्).
+  Some(Krdanta::new(dhatu, *krt).with_require(key).into())
+}
+
+/// A possessive in matup (भगवत् = भग + मतुप्), or कियत् / इयत् in vatup (5.2.40).
+fn matup_stem(slp1: &str) -> Option<Pratipadika> {
+  if let Some((_, base)) = [("kiyat", "kim"), ("iyat", "idam")]
+    .iter()
+    .find(|(s, _)| *s == slp1)
+  {
+    let base = Pratipadika::basic(Slp1String::from(*base).ok()?);
+    return Some(Taddhitanta::new(base, Taddhita::vatup).into());
+  }
+  if slp1.len() < 5 {
+    return None;
+  }
+  let base = slp1.strip_suffix("vat").or(slp1.strip_suffix("mat"))?;
+  let base = match derived_stem(base) {
+    Some(p) => p, // आयुष्मत्
+    None => Pratipadika::basic(Slp1String::from(base).ok()?),
+  };
+  let t = Taddhitanta::new(base, Taddhita::matup);
+  let ps = engine().fast.derive_taddhitantas(&t);
+  ps.iter().any(|p| p.text() == slp1).then(|| t.into())
+}
+
+/// The prātipadika a typed stem (SLP1) stands for when declined in this gender.
+fn resolve_stem(slp1: &str, linga: LingaId) -> Result<Pratipadika> {
+  if slp1 == "puMs" {
+    return Ok(Pratipadika::basic(slp1_string("pums")?));
+  }
+  if let Some(p) = derived_stem(slp1) {
+    return Ok(p);
+  }
+  if linga == LingaId::Stri && is_nyap(slp1) {
+    return Ok(Pratipadika::nyap(slp1_string(slp1)?));
+  }
+  if slp1.len() >= 4 && slp1.ends_with("at") {
+    // -avat can be either (धावत् running, not धा + मतुप्): an attested participle comes first. A
+    // possessive in -mat is clear, and doesn't load the kosha.
+    let satr = || super::kosha::satr_stem(slp1);
+    let matup = || matup_stem(slp1);
+    let p = if slp1.ends_with("mat") {
+      matup().or_else(satr)
+    } else {
+      satr().or_else(matup)
+    };
+    if let Some(p) = p {
+      return Ok(p);
+    }
+  }
+  Ok(Pratipadika::basic(slp1_string(slp1)?))
+}
+
 impl StemArgs {
+  /// The prātipadika to inflect in this gender: a typed stem is resolved to its structure.
+  fn build_for(&self, linga: LingaId) -> Result<Pratipadika> {
+    match self {
+      StemArgs::Basic { stem } => resolve_stem(&word_slp1(stem, "stem")?, linga),
+      _ => self.build(),
+    }
+  }
+
   fn build(&self) -> Result<Pratipadika> {
     Ok(match self {
       StemArgs::Basic { stem } => basic(stem)?,
@@ -598,20 +688,10 @@ impl StemArgs {
 
 /// The stem's own forms: the typed stem, or what the derivation produces (`कृ + क्त` → `कृत`).
 fn stem_texts(stem: &StemArgs) -> Result<Vec<String>> {
-  let e = engine();
-  let p = stem.build()?;
-  Ok(match &p {
-    Pratipadika::Basic(_) => vec![to_deva(&word_slp1(
-      match stem {
-        StemArgs::Basic { stem } => stem,
-        _ => "",
-      },
-      "stem",
-    )?)],
-    Pratipadika::Krdanta(k) => texts(&e.fast.derive_krdantas(k)),
-    Pratipadika::Taddhitanta(t) => texts(&e.fast.derive_taddhitantas(t)),
-    Pratipadika::Samasa(s) => texts(&e.fast.derive_samasas(s)),
-  })
+  if let StemArgs::Basic { stem } = stem {
+    return Ok(vec![to_deva(&word_slp1(stem, "stem")?)]);
+  }
+  Ok(texts(&engine().fast.derive_pratipadikas(&stem.build()?)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -706,7 +786,7 @@ pub struct Declension {
 
 pub fn decline(stem: &StemArgs, linga: LingaId) -> Result<Declension> {
   let e = engine();
-  let p = stem.build()?;
+  let p = stem.build_for(linga)?;
   let forms: Vec<Vec<Vec<String>>> = VibhaktiId::ALL
     .iter()
     .map(|&vibhakti| {
@@ -731,8 +811,19 @@ pub fn decline(stem: &StemArgs, linga: LingaId) -> Result<Declension> {
 
 /// Feminine stems of a (masculine) stem: अज → अजा, गौर → गौरी, राजन् → राज्ञी.
 pub fn stryantas(stem: &StemArgs) -> Result<Vec<String>> {
-  let e = engine();
-  Ok(texts(&e.fast.derive_stryantas(&stem.build()?)))
+  Ok(texts(&derive_stryantas(&engine().fast, stem)?))
+}
+
+fn derive_stryantas(v: &Vyakarana, stem: &StemArgs) -> Result<Vec<Prakriya>> {
+  let p = stem.build_for(LingaId::Pum)?;
+  Ok(match &p {
+    // vidyut adds the num of a present participle (गच्छन्ती, 7.1.80–81) only in a declined word.
+    // The nominative singular in ṅī is the bare stem.
+    Pratipadika::Krdanta(k) if k.krt() == Krt::Base(BaseKrt::Satf) => v.derive_subantas(
+      &Subanta::new(p, Linga::Stri, Vibhakti::Prathama, Vacana::Eka),
+    ),
+    _ => v.derive_stryantas(&p),
+  })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1050,8 +1141,13 @@ pub fn join_words(words: &[String]) -> Result<Vec<String>> {
   Ok(dedup(ps.iter().map(|p| spaced(p, &words))))
 }
 
-/// The words in SLP1, with pada-final visarga / anusvāra written as the s / m they come from
-/// (the sandhi rules start from those).
+/// Words whose final visarga is an r (पुनर्, not पुनस्): it stays r before voiced sounds.
+const R_FINAL: &[&str] = &[
+  "punar", "prAtar", "antar", "svar", "catur", "ahar", "mAtar", "pitar", "BrAtar",
+];
+
+/// The words in SLP1, with pada-final visarga / anusvāra written as the s (or r) / m they come
+/// from (the sandhi rules start from those).
 fn vakya_words(words: &[String]) -> Result<Vec<String>> {
   let words: Vec<&String> = words.iter().filter(|w| !w.trim().is_empty()).collect();
   if words.len() < 2 {
@@ -1062,7 +1158,12 @@ fn vakya_words(words: &[String]) -> Result<Vec<String>> {
     .map(|w| {
       let s = word_slp1(w, "word")?;
       Ok(if let Some(x) = s.strip_suffix('H') {
-        format!("{x}s")
+        let r = format!("{x}r");
+        if R_FINAL.contains(&r.as_str()) {
+          r
+        } else {
+          format!("{x}s")
+        }
       } else if let Some(x) = s.strip_suffix('M') {
         format!("{x}m")
       } else {
@@ -1303,13 +1404,13 @@ pub fn derive(spec: &WordSpec) -> Result<Vec<Derivation>> {
       vibhakti,
       vacana,
     } => v.derive_subantas(&Subanta::new(
-      stem.build()?,
+      stem.build_for(*linga)?,
       (*linga).into(),
       (*vibhakti).into(),
       (*vacana).into(),
     )),
     WordSpec::Stem { stem } => v.derive_pratipadikas(&stem.build()?),
-    WordSpec::Stryanta { stem } => v.derive_stryantas(&stem.build()?),
+    WordSpec::Stryanta { stem } => derive_stryantas(v, stem)?,
     WordSpec::Dhatu { dhatu } => v.derive_dhatus(&dhatu.build()?),
     WordSpec::Vakya { words } => {
       let words = vakya_words(words)?;
@@ -1416,5 +1517,136 @@ mod tests {
     assert_eq!(j("तत्", "च"), vec!["तच्च"]);
     assert_eq!(j("ततः", "एव"), vec!["तत एव"]);
     assert_eq!(slp("देवेन्द्रः"), "devendraH");
+  }
+
+  /// Nominatives (eka, dvi, bahu) of a typed stem; variants joined with `/`.
+  fn nominatives(stem: &str, linga: LingaId) -> String {
+    let d = decline(&StemArgs::Basic { stem: stem.into() }, linga).unwrap();
+    assert_eq!(d.stems, vec![stem], "the typed stem is reported as is");
+    let cells: Vec<String> = d.forms[0].iter().map(|c| c.join("/")).collect();
+    cells.join(" ")
+  }
+
+  #[test]
+  fn declines_derived_stems() {
+    for (stem, forms) in [
+      ("पुंस्", "पुमान् पुमांसौ पुमांसः"),
+      ("महत्", "महान् महान्तौ महान्तः"),
+      ("भवत्", "भवान् भवन्तौ भवन्तः"),
+      ("विद्वस्", "विद्वान् विद्वांसौ विद्वांसः"),
+      ("भगवत्", "भगवान् भगवन्तौ भगवन्तः"),
+      ("धीमत्", "धीमान् धीमन्तौ धीमन्तः"),
+      ("हनुमत्", "हनुमान् हनुमन्तौ हनुमन्तः"),
+      ("श्रीमत्", "श्रीमान् श्रीमन्तौ श्रीमन्तः"),
+      ("आयुष्मत्", "आयुष्मान् आयुष्मन्तौ आयुष्मन्तः"),
+      ("कियत्", "कियान् कियन्तौ कियन्तः"),
+      ("गतवत्", "गतवान् गतवन्तौ गतवन्तः"),
+      ("गच्छत्", "गच्छन् गच्छन्तौ गच्छन्तः"),
+      ("पठत्", "पठन् पठन्तौ पठन्तः"),
+      ("कुर्वत्", "कुर्वन् कुर्वन्तौ कुर्वन्तः"),
+      // √धाव्, not धा + मतुप्.
+      ("धावत्", "धावन् धावन्तौ धावन्तः"),
+      // No num after a reduplicated root (7.1.78).
+      ("ददत्", "ददत् ददतौ ददतः"),
+      ("मरुत्", "मरुत् मरुतौ मरुतः"),
+    ] {
+      assert_eq!(nominatives(stem, LingaId::Pum), forms, "{stem}");
+    }
+    for (stem, forms) in [
+      ("धनुस्", "धनुः धनुषी धनूंषि"),
+      ("धनुष्", "धनुः धनुषी धनूंषि"),
+      ("हविस्", "हविः हविषी हवींषि"),
+      ("आयुस्", "आयुः आयुषी आयूंषि"),
+      ("चक्षुस्", "चक्षुः चक्षुषी चक्षूंषि"),
+      ("चक्षुष्", "चक्षुः चक्षुषी चक्षूंषि"),
+      ("ज्योतिस्", "ज्योतिः ज्योतिषी ज्योतींषि"),
+      ("वपुस्", "वपुः वपुषी वपूंषि"),
+      ("मनस्", "मनः मनसी मनांसि"),
+      ("जगत्", "जगत् जगती जगन्ति"),
+    ] {
+      assert_eq!(nominatives(stem, LingaId::Napumsaka), forms, "{stem}");
+    }
+    let pums = StemArgs::Basic {
+      stem: "पुंस्".into()
+    };
+    let d = decline(&pums, LingaId::Pum).unwrap();
+    assert_eq!(d.forms[6][2], vec!["पुंसु"]);
+  }
+
+  #[test]
+  fn declines_feminines() {
+    for (stem, forms) in [
+      ("लता", "लता लते लताः"),
+      ("नदी", "नदी नद्यौ नद्यः"),
+      ("स्त्री", "स्त्री स्त्रियौ स्त्रियः"),
+      ("लक्ष्मी", "लक्ष्मीः लक्ष्म्यौ लक्ष्म्यः"),
+      ("महालक्ष्मी", "महालक्ष्मीः महालक्ष्म्यौ महालक्ष्म्यः"),
+      ("तन्त्री", "तन्त्रीः तन्त्र्यौ तन्त्र्यः"),
+      ("श्री", "श्रीः श्रियौ श्रियः"),
+      ("धी", "धीः धियौ धियः"),
+      ("वधू", "वधूः वध्वौ वध्वः"),
+      ("भ्रू", "भ्रूः भ्रुवौ भ्रुवः"),
+      ("भू", "भूः भुवौ भुवः"),
+      ("दिश्", "दिक् दिशौ दिशः"),
+      ("गिर्", "गीः गिरौ गिरः"),
+      ("मति", "मतिः मती मतयः"),
+      ("मातृ", "माता मातरौ मातरः"),
+      ("महत्", "महती महत्यौ महत्यः"),
+      ("गच्छत्", "गच्छन्ती गच्छन्त्यौ गच्छन्त्यः"),
+    ] {
+      assert_eq!(nominatives(stem, LingaId::Stri), forms, "{stem}");
+    }
+    assert!(nominatives("अप्", LingaId::Stri).ends_with("आपः"));
+    for (stem, stri) in [
+      ("भवत्", "भवती"),
+      ("भगवत्", "भगवती"),
+      ("महत्", "महती"),
+      ("विद्वस्", "विदुषी"),
+      ("गच्छत्", "गच्छन्ती"),
+      ("कुर्वत्", "कुर्वती"),
+      ("राजन्", "राज्ञी"),
+      ("अज", "अजा"),
+    ] {
+      let stem = StemArgs::Basic { stem: stem.into() };
+      assert_eq!(stryantas(&stem).unwrap(), vec![stri]);
+      // The derivation shown for it ends in the same word.
+      let d = derive(&WordSpec::Stryanta { stem }).unwrap();
+      assert!(d.iter().all(|d| d.text == stri));
+    }
+  }
+
+  /// A derivation asked for by typed stem uses the same structure as the table.
+  #[test]
+  fn derives_from_resolved_stems() {
+    let d = |stem: &str, linga, vacana| {
+      let spec = WordSpec::Subanta {
+        stem: StemArgs::Basic { stem: stem.into() },
+        linga,
+        vibhakti: VibhaktiId::Prathama,
+        vacana,
+      };
+      derive(&spec).unwrap()[0].text.clone()
+    };
+    assert_eq!(d("महत्", LingaId::Pum, VacanaId::Eka), "महान्");
+    assert_eq!(d("नदी", LingaId::Stri, VacanaId::Eka), "नदी");
+    assert_eq!(d("भगवत्", LingaId::Pum, VacanaId::Bahu), "भगवन्तः");
+  }
+
+  #[test]
+  fn joins_words_with_special_finals() {
+    let j = |a: &str, b: &str| join_words(&[a.into(), b.into()]).unwrap();
+    // Final r (not s): kept before voiced sounds, lost with lengthening before r.
+    assert_eq!(j("पुनः", "रमते"), vec!["पुना रमते"]);
+    assert_eq!(j("पुनः", "अपि"), vec!["पुनरपि"]);
+    assert_eq!(j("पुनः", "च"), vec!["पुनश्च"]);
+    assert_eq!(j("प्रातः", "गच्छति"), vec!["प्रातर्गच्छति"]);
+    assert_eq!(j("अन्तः", "आत्मा"), vec!["अन्तरात्मा"]);
+    // 6.1.132 एतत्तदोः सुलोपः.
+    assert_eq!(j("सः", "गच्छति"), vec!["स गच्छति"]);
+    assert_eq!(j("एषः", "रामः"), vec!["एष रामः"]);
+    assert_eq!(j("सः", "अपि"), vec!["सोऽपि"]);
+    assert_eq!(j("विष्णो", "अत्र"), vec!["विष्णोऽत्र"]);
+    assert_eq!(j("वाक्", "ईशः"), vec!["वागीशः"]);
+    assert_eq!(j("तान्", "शत्रून्")[0], "ताञ्छत्रून्");
   }
 }

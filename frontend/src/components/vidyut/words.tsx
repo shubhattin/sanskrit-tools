@@ -1,6 +1,6 @@
 // A word of a sandhi reading and everything vidyut knows about it: its analyses (kosha), which
-// one Jev picked in context, and ways on: the derivation, all forms of the stem / root, the
-// dictionary.
+// one the AI picked in context (with its meaning there), and ways on: the derivation, all forms of
+// the stem / root, the dictionary.
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -9,12 +9,12 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   GitBranchIcon,
-  SparklesIcon,
   TableIcon
 } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
+import { AiBadge } from './ai';
 import { useOpenDerivation } from './derivation';
-import { padaQuery, type PadaInfo, type Part, type WordSpec } from '@/lib/vidyut/api';
+import { padaQuery, type AiWord, type PadaInfo, type Part, type WordSpec } from '@/lib/vidyut/api';
 import { padaTags } from '@/lib/vidyut/labels';
 import { cn } from '@/lib/utils';
 
@@ -75,6 +75,14 @@ export function formsLink(a: PadaInfo) {
   }
 }
 
+/**
+ * The analysis to show for a word: the AI's pick, else the likeliest. None when the AI read the
+ * word as something the grammar does not list; its own lemma and grammar stand in then.
+ */
+export function shownAnalysis(part: Part, aiWord?: AiWord): PadaInfo | undefined {
+  return aiWord ? part.analyses.find((a) => a.key === aiWord.analysis_key) : part.analyses[0];
+}
+
 /** `उद्भवन ← उद्भू + ल्युट्` */
 function Lemma({ a, className }: { a: PadaInfo; className?: string }) {
   return (
@@ -93,19 +101,18 @@ function Lemma({ a, className }: { a: PadaInfo; className?: string }) {
 function Analysis({
   a,
   word,
-  jev,
+  chosen,
   first
 }: {
   a: PadaInfo;
   word: string;
-  /** Jev's probability when it picked this analysis. */
-  jev?: number;
+  /** The AI picked this analysis for the word in its sentence. */
+  chosen: boolean;
   first: boolean;
 }) {
   const open = useOpenDerivation();
   const forms = formsLink(a);
   const kind = KIND[a.kind];
-  const chosen = jev !== undefined;
   return (
     <li
       className={cn(
@@ -122,15 +129,7 @@ function Analysis({
             {a.kind !== 'avyaya' ? ` · ${padaTags(a)}` : ''}
           </span>
         </div>
-        {chosen ? (
-          <span
-            className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300"
-            title="Jev's reading of this word in the sentence"
-          >
-            <SparklesIcon className="size-3" aria-hidden />
-            {Math.round(jev * 100)}%
-          </span>
-        ) : null}
+        {chosen ? <AiBadge title="What this word is in this text, as the AI reads it" /> : null}
       </div>
       {a.word || forms ? (
         <div className="flex flex-wrap gap-1 pl-4">
@@ -173,35 +172,39 @@ function sourceOf(part: Part) {
 }
 
 /**
- * A word card: the form, its (Jev-picked, else likeliest) analysis; opens every analysis with
- * its derivation, all forms and the dictionary.
+ * A word card: the form, its (AI-picked, else likeliest) analysis and its meaning in the text;
+ * opens every analysis with its derivation, all forms and the dictionary.
  */
 export function WordCard({
   part,
-  jevKey,
-  jevP
+  aiWord
 }: {
   part: Part;
-  /** `PadaInfo.key` Jev picked for this word in context. */
-  jevKey?: string;
-  jevP?: number;
+  /** The AI's reading of this word in context. */
+  aiWord?: AiWord;
 }) {
-  const shown = part.analyses.find((a) => a.key === jevKey) ?? part.analyses[0];
+  const shown = shownAnalysis(part, aiWord);
   const source = sourceOf(part);
   const kind = shown ? KIND[shown.kind] : null;
+  const known = part.known || !!aiWord;
+  const summary = shown
+    ? `${shown.lemma}, ${kind!.hint}`
+    : aiWord
+      ? `${aiWord.lemma}, ${aiWord.grammar}`
+      : source.label;
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`${part.text}: ${shown ? `${shown.lemma}, ${kind!.hint}` : source.label}. Show its analyses`}
+        aria-label={`${part.text}: ${summary}${aiWord ? `, “${aiWord.gloss}”` : ''}. Show its analyses`}
         className={cn(
           'group flex min-w-20 flex-col items-start gap-0.5 rounded-xl border bg-background px-3 py-2 text-left shadow-xs transition-all hover:-translate-y-px hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:ring-2 data-popup-open:ring-primary/40',
-          part.known ? 'hover:border-primary/40' : 'border-dashed bg-muted/30'
+          known ? 'hover:border-primary/40' : 'border-dashed bg-muted/30'
         )}
       >
         <span
           className={cn(
             'font-devanagari text-xl leading-tight font-semibold',
-            part.known ? 'text-foreground' : 'text-muted-foreground'
+            known ? 'text-foreground' : 'text-muted-foreground'
           )}
         >
           {part.text}
@@ -214,43 +217,87 @@ export function WordCard({
             </span>
             <span className="font-devanagari text-[11px] leading-snug text-muted-foreground">
               {shown.kind === 'avyaya' ? kind!.label : padaTags(shown)}
-              {jevKey && shown.key === jevKey ? (
-                <SparklesIcon
-                  className="ml-1 inline size-3 text-violet-500"
-                  aria-label="picked by Jev"
-                />
-              ) : null}
             </span>
+          </>
+        ) : aiWord ? (
+          <>
+            <span className="flex items-center gap-1.5 text-xs">
+              <span className="size-1.5 shrink-0 rounded-full bg-violet-500" aria-hidden />
+              <span className="font-devanagari text-foreground/80">{aiWord.lemma}</span>
+            </span>
+            <span className="text-[11px] leading-snug text-muted-foreground">{aiWord.grammar}</span>
           </>
         ) : (
           <span className="text-[11px] text-muted-foreground">
             {part.dictionary ? 'in the dictionaries' : 'unknown'}
           </span>
         )}
+        {aiWord?.gloss ? (
+          <span className="max-w-44 text-xs leading-snug text-violet-700 dark:text-violet-300">
+            {aiWord.gloss}
+          </span>
+        ) : null}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[22rem] max-w-[calc(100vw-1rem)] gap-2 p-2">
-        <WordDetails part={part} jevKey={jevKey} jevP={jevP} />
+        <WordDetails part={part} aiWord={aiWord} />
       </PopoverContent>
     </Popover>
   );
 }
 
-/** Everything about one word, for a popover: its source, every analysis (Jev's pick marked)
- * with derivation and forms, and the dictionary. */
+/** Where the word is attested: a pill next to its title. */
+function SourcePill({ part, byAi }: { part: Part; byAi: boolean }) {
+  if (!part.known && byAi)
+    return <AiBadge label="AI reading" title="Not in the dictionaries or the grammar’s forms" />;
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+        part.dictionary
+          ? 'bg-primary/10 text-primary'
+          : part.known
+            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'bg-muted text-muted-foreground'
+      )}
+      title={sourceOf(part).label}
+    >
+      {part.known ? <CheckIcon className="size-3" aria-hidden /> : null}
+      {part.dictionary ? 'Dictionary word' : part.known ? 'Grammar form' : 'Unknown'}
+    </span>
+  );
+}
+
+/** The AI's own analysis, when the grammar lists none that fits. */
+function AiAnalysis({ word }: { word: AiWord }) {
+  return (
+    <div className="flex items-start gap-2 rounded-lg bg-violet-500/8 px-2.5 py-2 ring-1 ring-violet-500/25">
+      <span className="mt-1.5 size-2 shrink-0 rounded-full bg-violet-500" aria-hidden />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="font-devanagari text-sm font-semibold">{word.lemma}</span>
+        <span className="text-xs text-muted-foreground">{word.grammar}</span>
+      </div>
+      <AiBadge title="The grammar lists no analysis that fits here, so this one is the AI’s own" />
+    </div>
+  );
+}
+
+/** Everything about one word, for a popover: its source, its meaning here, every analysis (the
+ * AI's pick marked) with derivation and forms, and the dictionary. */
 export function WordDetails({
   part,
-  jevKey,
-  jevP,
+  aiWord,
   back
 }: {
   part: Part;
-  jevKey?: string;
-  jevP?: number;
+  aiWord?: AiWord;
   /** A way back up (a word opened from its chunk): label and action. */
   back?: { label: string; onClick: () => void };
 }) {
-  const source = sourceOf(part);
-  const lemmas = [...new Set(part.analyses.map((a) => a.lemma))].filter((l) => l !== part.text);
+  const picked = aiWord ? shownAnalysis(part, aiWord) : undefined;
+  const lookups = [
+    ...new Set([part.text, ...(aiWord ? [aiWord.lemma] : []), ...part.analyses.map((a) => a.lemma)])
+  ].filter(Boolean);
+  const count = part.analyses.length;
   return (
     <>
       {back ? (
@@ -265,51 +312,49 @@ export function WordDetails({
       ) : null}
       <div className="flex items-baseline justify-between gap-2 px-1.5 pt-1">
         <PopoverTitle className="font-devanagari text-2xl font-bold">{part.text}</PopoverTitle>
-        <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-            part.dictionary
-              ? 'bg-primary/10 text-primary'
-              : part.known
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-muted text-muted-foreground'
-          )}
-          title={source.label}
-        >
-          {part.known ? <CheckIcon className="size-3" aria-hidden /> : null}
-          {part.dictionary ? 'Dictionary word' : part.known ? 'Grammar form' : 'Unknown'}
-        </span>
+        <SourcePill part={part} byAi={!!aiWord} />
       </div>
-      {part.analyses.length ? (
+      {aiWord?.gloss ? (
+        <p className="px-1.5 text-sm">
+          <span className="text-muted-foreground">Here: </span>
+          {aiWord.gloss}
+        </p>
+      ) : null}
+      {aiWord && !picked ? <AiAnalysis word={aiWord} /> : null}
+      {count ? (
         <>
           <p className="px-1.5 text-[11px] text-muted-foreground">
-            {part.analyses.length === 1
-              ? 'What it is'
-              : `${part.analyses.length} ways to read it${jevKey ? ' · ✦ Jev’s pick in this sentence' : ', likeliest first'}`}
+            {aiWord && !picked
+              ? 'What the grammar lists'
+              : count === 1
+                ? 'What it is'
+                : `${count} ways to read it${picked ? '' : ', likeliest first'}`}
           </p>
-          <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto">
+          <ul className="flex max-h-80 flex-col gap-1 overflow-y-auto p-px">
             {part.analyses.map((a, i) => (
               <Analysis
                 key={a.key}
                 a={a}
                 word={part.text}
-                first={!jevKey && i === 0}
-                jev={a.key === jevKey ? jevP : undefined}
+                first={!aiWord && i === 0}
+                chosen={a === picked}
               />
             ))}
           </ul>
         </>
-      ) : (
+      ) : aiWord ? null : (
         <p className="px-1.5 text-xs text-muted-foreground">
           {part.dictionary
             ? 'A dictionary headword the grammar does not generate (an indeclinable, a name, a phrase).'
             : 'Neither the dictionaries nor the grammar know this form: likely not the intended split.'}
         </p>
       )}
-      {part.known ? (
+      {part.known || aiWord ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-1.5 pt-2 text-xs">
-          <BookOpenIcon className="size-3.5 text-muted-foreground" aria-hidden />
-          {[part.text, ...lemmas].slice(0, 4).map((w) => (
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <BookOpenIcon className="size-3.5" aria-hidden /> Look up
+          </span>
+          {lookups.slice(0, 4).map((w) => (
             <Link
               key={w}
               to="/"
@@ -319,7 +364,6 @@ export function WordDetails({
               {w}
             </Link>
           ))}
-          <span className="text-muted-foreground">in the dictionaries</span>
         </div>
       ) : null}
     </>
