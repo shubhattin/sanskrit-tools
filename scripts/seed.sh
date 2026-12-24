@@ -10,7 +10,7 @@
 #                                        # schema already exists (e.g. created by migrate/push):
 #                                        # empty our tables, load data only, restore the drizzle log
 #
-# Source mode: Cologne downloads (pinned) → drizzle migrations → full import
+# Source mode: Cologne + ashtadhyayi.com downloads (pinned) → drizzle migrations → full import
 # (`--refs --force`) → verify.
 # Dump mode:   pg_restore --clean (schema + data + drizzle migration log) → verify.
 # Data-only:   TRUNCATE our tables → drizzle log (schema `drizzle`) → data of
@@ -85,6 +85,8 @@ if [[ -n "$DUMP" && $DATA_ONLY -eq 1 ]]; then
   [[ -f "$DUMP" ]] || { echo "dump not found: $DUMP" >&2; exit 1; }
   L="$(libpq_url "$URL")"
   echo "==> emptying tables (schema kept)"
+  # Dictionary tables only: agent_* and ai_cache are user data of the target
+  # database (no foreign keys to these tables, so `cascade` cannot reach them).
   psql "$L" -v ON_ERROR_STOP=1 -XAq -c "truncate dictionaries, entries, entry_keys, sutras, dhatus,
     paradigms, paradigm_forms, paradigm_layouts restart identity cascade"
   echo "==> drizzle migration log"
@@ -122,6 +124,8 @@ else
   [[ -d dict_data ]] || { echo "dict_data/ is missing (or use --dump)" >&2; exit 1; }
   echo "==> Cologne English→Sanskrit sources (pinned, checksummed)"
   bash scripts/fetch-cologne.sh
+  echo "==> ashtadhyayi.com sources (pinned, checksummed)"
+  bash scripts/fetch-ashtadhyayi.sh
   echo "==> migrations"
   [[ -d node_modules/drizzle-kit || -d schema/node_modules/drizzle-kit ]] || bun install --frozen-lockfile
   (cd schema && bunx drizzle-kit migrate)

@@ -42,7 +42,7 @@ export const dictKind = pgEnum('dict_kind', [
   'concordance',
 ]);
 
-export const lang = pgEnum('lang', ['sa', 'en', 'hi']);
+export const lang = pgEnum('lang', ['sa', 'en', 'hi', 'kn']);
 
 export const keyKind = pgEnum('key_kind', [
   /** The display headword itself */
@@ -91,8 +91,8 @@ export const sutras = pgTable(
 );
 
 /**
- * Dhātupāṭha roots. `number` (`gaṇa.index`, e.g. `1.1147`) is not unique in
- * the source (a few roots are listed twice), so it is only indexed.
+ * Dhātupāṭha roots (ashtadhyayi.com). `number` is `gg.nnnn` (`01.0001`), the
+ * same code vidyut uses.
  */
 export const dhatus = pgTable(
   'dhatus',
@@ -110,7 +110,7 @@ export const dhatus = pgTable(
     pada: varchar({ length: 1 }),
     /** सेट् / अनिट् / वेट् */
     it: varchar({ length: 8 }),
-    /** Remaining source text (upasarga, variant readings, sūtra refs) */
+    /** Summary line: English / Hindi meaning, transitivity, SK / LSK numbers */
     extra: text(),
     seq: integer().notNull(),
   },
@@ -202,7 +202,7 @@ export const paradigms = pgTable(
   'paradigms',
   {
     id: integer().primaryKey().generatedAlwaysAsIdentity(),
-    /** `heritage_decl` | `heritage_kridanta` | `heritage_conj` | `jnu_tinanta` */
+    /** `heritage_decl` | `heritage_kridanta` | `heritage_conj` */
     source: varchar({ length: 32 }).notNull(),
     /** Order within the source */
     seq: integer().notNull(),
@@ -211,7 +211,7 @@ export const paradigms = pgTable(
     /** Verbal root for kṛdanta stems */
     root: text(),
     rootSlp1: textC(),
-    /** Gender (पुमान् / स्त्री / नपुंसकम्), gaṇa (गणः १) or JNU analysis */
+    /** Gender (पुमान् / स्त्री / नपुंसकम्) or gaṇa (गणः १) */
     label: text(),
     /** Full display structure (when not layout-based) */
     tables: jsonb(),
@@ -286,4 +286,20 @@ export const agentMessages = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('agent_messages_chat_id_position_idx').on(t.chatId, t.position)],
+);
+
+/**
+ * AI replies cached by request hash (`key`). User-generated on each database:
+ * excluded from dumps and never touched by seeding.
+ */
+export const aiCache = pgTable(
+  'ai_cache',
+  {
+    key: text().primaryKey(),
+    kind: varchar({ length: 32 }).notNull(),
+    model: text().notNull(),
+    response: jsonb().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ai_cache_created_at_idx').on(t.createdAt)],
 );

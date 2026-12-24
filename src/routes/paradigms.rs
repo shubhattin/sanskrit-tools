@@ -90,13 +90,12 @@ pub async fn list(
         )
         .add(
           Condition::all()
-            .add(C::Source.is_in(["heritage_conj", "jnu_tinanta"]))
+            .add(C::Source.eq("heritage_conj"))
             .add(C::LemmaSlp1.is_in(root_keys)),
         ),
     )
     .order_by_asc(Expr::cust(
-      "case source when 'heritage_decl' then 0 when 'heritage_conj' then 1 \
-       when 'jnu_tinanta' then 2 else 3 end",
+      "case source when 'heritage_decl' then 0 when 'heritage_conj' then 1 else 2 end",
     ))
     .order_by_asc(C::LemmaSlp1)
     .order_by_asc(C::Seq)

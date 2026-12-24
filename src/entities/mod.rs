@@ -6,6 +6,7 @@
 
 pub mod agent_chats;
 pub mod agent_messages;
+pub mod ai_cache;
 pub mod dhatus;
 pub mod dictionaries;
 pub mod entries;
