@@ -16,7 +16,7 @@ export const TOOLS = [
     icon: ScanTextIcon,
     short: 'Segment a verse or sentence into words and tag each one',
     blurb:
-      'Paste a śloka or a sentence: its sandhi undone and every word tagged (stem or root, case or tense, number), read as a whole by cheda and Jev, with each word’s derivation and forms one click away.'
+      'Paste a śloka or a sentence: its sandhi undone and every word tagged (stem or root, case or tense, number), with each word’s derivation and forms one click away. Sign in and AI reads it as a whole: meanings, prose order and translation.'
   },
   {
     to: '/vidyut/dhatu',

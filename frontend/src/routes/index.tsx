@@ -7,9 +7,12 @@ import {
   CheckIcon,
   LibraryBigIcon,
   PlusIcon,
+  ScrollTextIcon,
   SearchXIcon,
   SparklesIcon,
-  TableIcon
+  SproutIcon,
+  TableIcon,
+  ZapIcon
 } from 'lucide-react';
 import { searchString } from '@/lib/search-params';
 import { dictionariesQuery, searchQuery } from '@/lib/api/client';
@@ -22,8 +25,13 @@ import type {
 } from '@/lib/api/types';
 import { DICT_KIND_LABELS, DICT_KIND_ORDER } from '@/lib/api/types';
 import {
+  isConcordance,
+  isEveryPrimary,
+  isPrimaryDictionary,
   resolveSelectedSlugs,
+  selectAllPrimary,
   setSearchPrefs,
+  toggleDict,
   useSearchPrefs,
   type SearchPrefs
 } from '@/lib/search-prefs';
@@ -72,17 +80,18 @@ function SearchPage() {
     : prefs.dicts === 'all'
       ? []
       : prefs.dicts;
-  const isAll =
-    prefs.dicts === 'all' || (dictionaries.length > 0 && selected.length === dictionaries.length);
+  const isAll = prefs.dicts === 'all' || isEveryPrimary(selected, dictionaries);
 
   const result = useQuery({
     ...searchQuery({
       q,
       mode,
-      dicts: isAll ? undefined : selected.join(','),
+      // Always named: without `dicts` the API also searches sūtra commentaries and dhātu works.
+      dicts: selected.join(',') || undefined,
       forms: prefs.forms
     }),
-    enabled: q.length > 0
+    // 'all' needs the list to know which works are dictionaries (unless it failed to load).
+    enabled: q.length > 0 && (selected.length > 0 || dictsQuery.isError)
   });
 
   const go = (next: { q: string; mode: SearchMode }) =>
@@ -122,6 +131,7 @@ function SearchPage() {
           data={result.data}
           prefs={prefs}
           isAll={isAll}
+          onSearchAll={() => selectAllPrimary(selected, dictionaries)}
           onPick={(chip) => go({ q: chip, mode: 'sa' })}
         />
       )}
@@ -142,6 +152,11 @@ function Landing({
   selected: string[];
   isAll: boolean;
 }) {
+  const primary = dictionaries?.filter(isPrimaryDictionary) ?? [];
+  const on = new Set(selected);
+  const primaryOn = primary.filter((d) => on.has(d.slug)).length;
+  const indexesOn = dictionaries?.filter((d) => isConcordance(d) && on.has(d.slug)).length ?? 0;
+  const indexes = indexesOn ? ` and ${indexesOn} concordance${indexesOn > 1 ? 's' : ''}` : '';
   return (
     <div className="flex flex-col gap-12 sm:gap-16">
       <section className="flex flex-col items-center gap-6 pt-6 text-center sm:pt-14">
@@ -150,7 +165,8 @@ function Landing({
             शब्दकोशः
           </h1>
           <p className="max-w-xl text-sm leading-relaxed text-pretty text-muted-foreground sm:text-base">
-            Search Sanskrit lexicons, thesauri, dhātu works and sūtra commentaries.
+            Sanskrit dictionaries in Sanskrit, English, Hindi and Kannada, with sūtras, dhātus and
+            grammar tools alongside.
           </p>
         </div>
         <div className="relative z-[35] w-full max-w-3xl animate-in text-left delay-150 duration-700 fade-in-0 fill-mode-both slide-in-from-bottom-4">
@@ -167,8 +183,8 @@ function Landing({
             <p className="text-sm text-muted-foreground">
               {dictionaries
                 ? isAll
-                  ? 'Searching every work.'
-                  : `Searching ${selected.length} of ${dictionaries.length} works — add more below or from “Dictionaries”.`
+                  ? `Searching every dictionary${indexes}.`
+                  : `Searching ${primaryOn} of ${primary.length} dictionaries${indexes}. Add more below or from “Dictionaries”.`
                 : 'Loading…'}
             </p>
           </div>
@@ -183,7 +199,75 @@ function Landing({
           <DictionaryCatalog dictionaries={dictionaries} selected={selected} />
         )}
       </section>
+
+      <Collections />
     </div>
+  );
+}
+
+const COLLECTIONS = [
+  {
+    to: '/sutra',
+    title: 'Aṣṭādhyāyī Sūtras & Commentaries',
+    deva: 'अष्टाध्यायी',
+    text: 'Every sūtra with its commentaries and chant, the Śivasūtras and the pratyāhāras.',
+    icon: ScrollTextIcon,
+    tile: 'bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300'
+  },
+  {
+    to: '/dhatu',
+    title: 'Dhātupāṭha & Dhātu Works',
+    deva: 'धातुपाठः',
+    text: 'Every root by gaṇa, with what the dhātu works say about it.',
+    icon: SproutIcon,
+    tile: 'bg-amber-500/12 text-amber-700 ring-amber-500/25 dark:text-amber-300'
+  },
+  {
+    to: '/vidyut',
+    title: 'Grammar & Reading Tools',
+    deva: 'व्याकरणम्',
+    text: 'Read a verse word by word, conjugate, decline, scan meters, join and split sandhi.',
+    icon: ZapIcon,
+    tile: 'bg-orange-500/12 text-orange-700 ring-orange-500/25 dark:text-orange-300'
+  }
+] as const;
+
+/** The works and tools that are not dictionaries: each has its own page. */
+function Collections() {
+  return (
+    <section aria-labelledby="collections-heading" className="flex flex-col gap-3">
+      <h2 id="collections-heading" className="text-lg font-semibold">
+        Grammar
+      </h2>
+      <ul className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {COLLECTIONS.map((c) => (
+          <li key={c.to}>
+            <Link
+              to={c.to}
+              search={{}}
+              className="group flex h-full items-start gap-3 rounded-2xl border bg-card/80 p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <span
+                className={cn('grid size-9 shrink-0 place-items-center rounded-xl ring-1', c.tile)}
+              >
+                <c.icon className="size-4.5" aria-hidden />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm leading-snug font-semibold group-hover:text-primary">
+                  {c.title}
+                </span>
+                <span className="font-devanagari text-xs text-muted-foreground">{c.deva}</span>
+                <span className="mt-1 text-xs leading-relaxed text-muted-foreground">{c.text}</span>
+              </span>
+              <ArrowRightIcon
+                className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                aria-hidden
+              />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -194,15 +278,8 @@ function DictionaryCatalog({
   dictionaries: Dictionary[];
   selected: string[];
 }) {
-  const byKind = groupByKind(dictionaries);
+  const byKind = groupByKind(dictionaries.filter(isPrimaryDictionary));
   const selectedSet = new Set(selected);
-  const toggle = (slug: string) => {
-    const next = selectedSet.has(slug)
-      ? selected.filter((s) => s !== slug)
-      : dictionaries.filter((d) => d.slug === slug || selectedSet.has(d.slug)).map((d) => d.slug);
-    if (next.length === 0) return;
-    setSearchPrefs({ dicts: next.length === dictionaries.length ? 'all' : next });
-  };
   // Global numbering in catalogue order (kind, then sort order).
   const ordinal = new Map(
     DICT_KIND_ORDER.flatMap((k) => byKind.get(k) ?? []).map((d, i) => [d.slug, i + 1])
@@ -227,7 +304,7 @@ function DictionaryCatalog({
                     index={ordinal.get(d.slug) ?? 0}
                     on={selectedSet.has(d.slug)}
                     last={selectedSet.has(d.slug) && selected.length === 1}
-                    onToggle={() => toggle(d.slug)}
+                    onToggle={() => toggleDict(d.slug, selected, dictionaries)}
                   />
                 );
               })}
@@ -373,6 +450,7 @@ function Results({
   data,
   prefs,
   isAll,
+  onSearchAll,
   onPick
 }: {
   q: string;
@@ -380,6 +458,7 @@ function Results({
   data: SearchResponse;
   prefs: SearchPrefs;
   isAll: boolean;
+  onSearchAll: () => void;
   onPick: (chip: string) => void;
 }) {
   const groups = data.groups as DictionaryHits[];
@@ -484,11 +563,7 @@ function Results({
                 </Button>
               ) : null}
               {!isAll ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setSearchPrefs({ dicts: 'all' })}
-                >
+                <Button size="sm" variant="secondary" onClick={onSearchAll}>
                   <LibraryBigIcon aria-hidden /> Search all dictionaries
                 </Button>
               ) : null}

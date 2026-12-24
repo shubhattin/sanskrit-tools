@@ -234,14 +234,16 @@
     color: var(--muted-foreground);
     font-size: 0.85em;
   }
-  .sense-html a[data-q] {
+  .sense-html a[data-q],
+  .sense-html a[href] {
     color: var(--primary);
     cursor: pointer;
     text-decoration: underline;
     text-decoration-color: oklch(from var(--primary) l c h / 0.4);
     text-underline-offset: 3px;
   }
-  .sense-html a[data-q]:hover {
+  .sense-html a[data-q]:hover,
+  .sense-html a[href]:hover {
     text-decoration-color: currentColor;
   }
   .sense-html mark {

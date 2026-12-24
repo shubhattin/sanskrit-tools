@@ -25,7 +25,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         name: 'description',
         content:
-          'Search Sanskrit dictionaries: lexicons, thesauri, dhātu works and sūtra commentaries.'
+          'Search Sanskrit dictionaries in Sanskrit, English, Hindi and Kannada, with sūtras, dhātus and grammar tools.'
       }
     ],
     links: [
@@ -88,7 +88,7 @@ function RootProviders({ children }: { children: React.ReactNode }) {
             {children}
           </main>
           <footer className="border-t border-border/60 py-5 text-center text-xs text-muted-foreground">
-            Data: Arsha Drishti StarDict bundle · Cologne CDSL · Sanskrit Heritage · JNU
+            Data: Arsha Drishti StarDict bundle · Cologne CDSL · Sanskrit Heritage · ashtadhyayi.com
           </footer>
         </div>
         <Toaster richColors={true} />

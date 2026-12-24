@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import type { Dictionary } from '@/lib/api/types';
 
 /**
  * Search preferences persisted in localStorage: which dictionaries to search
@@ -16,7 +17,7 @@ const STORAGE_KEY = 'sans-dict-search-prefs';
 export const DEFAULT_DICTS: readonly string[] = ['mw', 'apte', 'mw-en', 'apte-en'];
 
 export interface SearchPrefs {
-  /** Selected dictionary slugs, or 'all'. Never an empty list. */
+  /** Selected dictionary slugs, or 'all' (every primary dictionary). Never an empty list. */
   dicts: string[] | 'all';
   /** Look up inflected forms (रामेण → राम, गतेन → गम्). */
   forms: boolean;
@@ -98,19 +99,79 @@ export function useSearchPrefs(): SearchPrefs {
   return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULT_PREFS);
 }
 
+type KindOf = Pick<Dictionary, 'slug' | 'kind'>;
+
+/** Lexicons and thesauri (the Gaṇapāṭha is grammar, not a thesaurus to look words up in). */
+export function isPrimaryDictionary(d: KindOf): boolean {
+  return d.kind === 'lexicon' || (d.kind === 'thesaurus' && d.slug !== 'ganapatha');
+}
+
+/** Vedic indexes: searchable, but only when the reader opts in. */
+export function isConcordance(d: KindOf): boolean {
+  return d.kind === 'concordance';
+}
+
 /**
- * Resolve stored slugs against the live dictionary list: unknown slugs are
- * dropped; if nothing survives, the defaults (or every dictionary) are used.
+ * Works the dictionary search covers. The rest (sūtra commentaries, dhātu works, the Gaṇapāṭha)
+ * have their own pages: `/sutra`, `/dhatu`, `/dict/$slug`.
  */
-export function resolveSelectedSlugs(
-  prefs: SearchPrefs,
-  available: readonly { slug: string }[]
-): string[] {
-  const all = available.map((d) => d.slug);
-  if (prefs.dicts === 'all') return all;
-  const known = new Set(all);
+export function isSearchableDictionary(d: KindOf): boolean {
+  return isPrimaryDictionary(d) || isConcordance(d);
+}
+
+/**
+ * Resolve stored slugs against the live dictionary list: unknown slugs and works outside the
+ * dictionary search are dropped; if nothing survives, the defaults (or every primary dictionary)
+ * are used. Always pass the result to the API: no `dicts` there means every work, commentaries
+ * included.
+ */
+export function resolveSelectedSlugs(prefs: SearchPrefs, available: readonly KindOf[]): string[] {
+  const primary = available.filter(isPrimaryDictionary).map((d) => d.slug);
+  if (prefs.dicts === 'all') return primary;
+  const known = new Set(available.filter(isSearchableDictionary).map((d) => d.slug));
   const picked = prefs.dicts.filter((s) => known.has(s));
   if (picked.length > 0) return picked;
   const defaults = DEFAULT_DICTS.filter((s) => known.has(s));
-  return defaults.length > 0 ? defaults : all;
+  return defaults.length > 0 ? defaults : primary;
+}
+
+/** Every primary dictionary is selected (concordances or not). */
+export function isEveryPrimary(selected: readonly string[], available: readonly KindOf[]): boolean {
+  const on = new Set(selected);
+  const primary = available.filter(isPrimaryDictionary);
+  return primary.length > 0 && primary.every((d) => on.has(d.slug));
+}
+
+/** Save a selection, in library order. An empty one is ignored: one work always stays selected. */
+export function saveSelectedDicts(next: Iterable<string>, available: readonly KindOf[]): void {
+  const on = new Set(next);
+  const works = available.filter((d) => isSearchableDictionary(d) && on.has(d.slug));
+  if (works.length === 0) return;
+  // Exactly the primary ones: 'all', so dictionaries added later are searched too.
+  const slugs = works.map((d) => d.slug);
+  const all = isEveryPrimary(slugs, available) && works.every(isPrimaryDictionary);
+  setSearchPrefs({ dicts: all ? 'all' : slugs });
+}
+
+/** Select every primary dictionary, keeping the concordances the reader opted into. */
+export function selectAllPrimary(selected: readonly string[], available: readonly KindOf[]): void {
+  const primary = available.filter(isPrimaryDictionary).map((d) => d.slug);
+  if (primary.length === 0) setSearchPrefs({ dicts: 'all' });
+  else {
+    const on = new Set(selected);
+    const kept = available.filter((d) => isConcordance(d) && on.has(d.slug)).map((d) => d.slug);
+    saveSelectedDicts([...primary, ...kept], available);
+  }
+}
+
+/** Switch one work on or off. */
+export function toggleDict(
+  slug: string,
+  selected: readonly string[],
+  available: readonly KindOf[]
+): void {
+  saveSelectedDicts(
+    selected.includes(slug) ? selected.filter((s) => s !== slug) : [...selected, slug],
+    available
+  );
 }
