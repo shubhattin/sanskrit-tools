@@ -165,8 +165,8 @@ function Landing({
             शब्दकोशः
           </h1>
           <p className="max-w-xl text-sm leading-relaxed text-pretty text-muted-foreground sm:text-base">
-            Sanskrit dictionaries in Sanskrit, English, Hindi and Kannada, with sūtras, dhātus and
-            grammar tools alongside.
+            Sanskrit dictionaries in Sanskrit, English, Hindi, Kannada and Tamil, with sūtras,
+            dhātus and grammar tools alongside.
           </p>
         </div>
         <div className="relative z-[35] w-full max-w-3xl animate-in text-left delay-150 duration-700 fade-in-0 fill-mode-both slide-in-from-bottom-4">

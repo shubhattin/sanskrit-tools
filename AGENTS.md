@@ -3,12 +3,12 @@
 - Rust JSON API at the repo root (axum + SeaORM 2, entities in `src/entities/`); data importer in the same crate (bulk COPY via sqlx 0.9, the same sqlx SeaORM runs on).
 - Drizzle schema (source of truth for the DB) in `schema/`; Postgres database `sans_dict`.
 - TanStack Start (React 19, React Compiler, shadcn base-nova, Tailwind 4) SPA in `frontend/`.
-- Raw data: `dict_data/` (StarDict + TSV, git-ignored). Analysis of every source: `docs/data.md`.
+- Raw data (git-ignored): `dict_data/v2/` (`cologne/`, `ashtadhyayi/`, `indic-dict/`, `iwn/`): pinned, sha256-verified upstream sources, archived by `bun run data:backup`. The older StarDict bundle in the rest of `dict_data/` is read only for the Heritage inflection tables (until Phase 5). Analysis of every source: `docs/data.md`.
 
 # Structure
 
 - `src/translit.rs` – SLP1 / loose search keys (vidyut-lipi, lipilekhika "Normal" input).
-- `src/import/` – `sources.rs` (registry + per-work parsers), `ashtadhyayi.rs` (ashtadhyayi.com sūtras, commentaries, vārttikas, kāvya prayogas, Dhātupāṭha), `paradigms.rs` (Heritage inflection tables), `markup.rs` (source text → sanitized HTML), `stardict.rs`, `mod.rs` (COPY loader).
+- `src/import/` – `sources.rs` (registry of the 42 works + indic-dict Babylon / CSV parsers), `cologne.rs` (Cologne csl-orig text: MW, Apte, Macdonell, BHSD, Vācaspatyam, the English→Sanskrit works …), `indowordnet.rs` (Sanskrit–Hindi–English synsets), `ashtadhyayi.rs` (ashtadhyayi.com sūtras, commentaries, vārttikas, kāvya prayogas, Dhātupāṭha), `paradigms.rs` (Heritage inflection tables), `markup.rs` (source text → sanitized HTML), `stardict.rs` (reader for the Heritage files), `mod.rs` (COPY loader). A new `data` field that `senses` already prints goes in `IN_SENSES` of `frontend/src/components/dict/entry-data.tsx`.
 - `src/entities/` – SeaORM entities mirroring `schema/schema.ts` (drizzle stays the only migration system; update both together).
 - `src/auth.rs` – Better Auth session-cookie gates (same pattern as `tsc-links`): forwards `Cookie` to `${VITE_BETTER_AUTH_URL}/api/auth/get-session` and blocks cross-site writes. `require_user` allows any signed-in user (`/api/vidyut/ai/*`); `require_admin` requires the admin role (`/api/agent/*`).
 - `src/agent/` – dictionary agent (`/agent`): aisdk (git rev) tool loop over our OpenRouter Responses-API model (`openrouter.rs`: reasoning-item replay, top-level `cache_control` for Anthropic, cost), dictionary tools calling the API handlers (`tools.rs`), web search through OpenAI's native `web_search` tool (`web_search.rs`), AI SDK UI stream encoder (`ui_stream.rs`), storage (`store.rs`). Routes in `src/routes/agent.rs` (outside OpenAPI, behind `require_admin`); contract `docs/agent.md` (keep in sync with `frontend/src/lib/agent/`).
@@ -22,6 +22,8 @@
 - `bun run db:push` exists (installs pg_trgm first) but **use `migrate` for production**: drizzle-kit cannot introspect `text COLLATE "C"`, so every push re-issues `ALTER COLUMN … TYPE` on 7 columns and rebuilds the `paradigm_forms` primary key (table rewrites + locks on a populated DB).
 - Production roles (PlanetScale): migrations / seeding / `pg_restore` need a role inheriting `postgres` (DDL, CREATE EXTENSION, `drizzle` schema); the API role needs `pg_read_all_data` plus `SELECT, INSERT, UPDATE, DELETE` on `agent_chats`, `agent_messages`, and `SELECT, INSERT, UPDATE` on `ai_cache`; `pg_dump` works with `pg_read_all_data`.
 - `bun run import [-- --force] [slug ...]` – (re)import works; unchanged sources are skipped by hash. Bump `IMPORTER_VERSION` in `src/import/mod.rs` when parsing changes.
+- `bash scripts/fetch-cologne.sh`, `scripts/fetch-ashtadhyayi.sh`, `scripts/fetch-indic-dict.sh` – download the pinned sources into `dict_data/v2/` (verified files are skipped; `bun run seed` runs all three). IndoWordNet has no pinned download: `fetch-indic-dict.sh` copies it from `dict_data/iwn-en/`, else restore it from a backup.
+- `bun run data:backup [output]` – fetch + verify, then archive `dict_data/v2/` to `db/dict_data_v2.tar.gz` (reproducible); restore with `tar -xzf db/dict_data_v2.tar.gz -C dict_data`.
 - `bun run seed` – reproducible full seed of `PG_DATABASE_URL` (migrations + import + count check against `scripts/expected-counts.tsv`); `--url <db>` for another database, `--dump <file>` to restore a `bun run db:dump` file instead (no `dict_data` needed). After an intentional data change: `bash scripts/seed.sh --write-expected`.
 - `bun run dev:api` (axum on :5780), `bun run dev` (Vite on :3010, proxies `/api`).
 - `cargo test --lib`, `cargo fmt`, `bun run check`, `bun run lint`, `bun run format`.

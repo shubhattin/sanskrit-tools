@@ -128,7 +128,8 @@ export const zLang = z.enum([
     'sa',
     'en',
     'hi',
-    'kn'
+    'kn',
+    'ta'
 ]);
 
 export const zDictionary = z.object({

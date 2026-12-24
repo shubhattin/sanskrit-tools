@@ -59,19 +59,41 @@ const LANG_TAGS = {
     label: 'Kannada',
     title: 'Sanskrit headwords explained in Kannada',
     className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+  },
+  ta: {
+    label: 'Tamil',
+    title: 'Sanskrit headwords explained in Tamil',
+    className: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+  },
+  multi: {
+    label: 'EN·HI·SA',
+    title: 'Sanskrit, Hindi and English: found in both Sanskrit and English mode',
+    className: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300'
   }
 } as const;
 
-/** Small language tag: English→Sanskrit works, and those that explain in Hindi or Kannada. */
+function langTag(d: Dictionary) {
+  if (d.slug === 'indowordnet') return LANG_TAGS.multi;
+  if (d.src_lang === 'en') return LANG_TAGS.en;
+  return d.tgt_lang === 'hi' || d.tgt_lang === 'kn' || d.tgt_lang === 'ta'
+    ? LANG_TAGS[d.tgt_lang]
+    : null;
+}
+
+/**
+ * Small language tag: English→Sanskrit works, those that explain in Hindi, Kannada or Tamil,
+ * and the trilingual IndoWordNet.
+ */
 export function DirectionTag({ dictionary: d }: { dictionary: Dictionary }) {
-  const lang =
-    d.src_lang === 'en' ? 'en' : d.tgt_lang === 'hi' || d.tgt_lang === 'kn' ? d.tgt_lang : null;
-  if (!lang) return null;
-  const tag = LANG_TAGS[lang];
+  const tag = langTag(d);
+  if (!tag) return null;
   return (
     <span
       title={tag.title}
-      className={cn('shrink-0 rounded border px-1 text-[10px] font-semibold', tag.className)}
+      className={cn(
+        'shrink-0 rounded border px-1 text-[10px] font-semibold whitespace-nowrap',
+        tag.className
+      )}
     >
       {tag.label}
     </span>
@@ -245,7 +267,8 @@ export function DictionaryPicker({
     !f ||
     d.name.toLowerCase().includes(f) ||
     d.short_name.toLowerCase().includes(f) ||
-    d.slug.includes(f);
+    d.slug.includes(f) ||
+    (langTag(d)?.label.toLowerCase().includes(f) ?? false);
   const byKind = groupByKind(primary.filter(matches));
   const shownIndexes = concordances.filter(matches).sort((a, b) => a.sort_order - b.sort_order);
 

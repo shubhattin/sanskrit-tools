@@ -13,7 +13,9 @@ import {
   EmptyMedia,
   EmptyTitle
 } from '@/components/ui/empty';
-import { EntryHeadword, EntrySenses } from '@/components/dict/entry';
+import { EntryHeadword, EntrySenses, SutraDhatuLinks } from '@/components/dict/entry';
+import { DataList } from '@/components/dict/entry-data';
+import { DirectionTag } from '@/components/dict/filter';
 import { InflectionSection } from '@/components/dict/paradigm';
 
 export const Route = createFileRoute('/entry/$id')({
@@ -89,9 +91,10 @@ function EntryPage() {
       </nav>
       <Card>
         <CardHeader className="flex flex-row items-center gap-2 border-b">
-          <Badge variant="secondary" className="font-bold">
+          <Badge variant="secondary" className="font-devanagari font-bold">
             {dictionary.short_name}
           </Badge>
+          <DirectionTag dictionary={dictionary} />
           <span className="text-sm text-muted-foreground">{dictionary.name}</span>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 p-4 sm:p-5">
@@ -99,39 +102,12 @@ function EntryPage() {
             <EntryHeadword headword={entry.headword} />
           </h1>
           <EntrySenses senses={entry.senses} />
-          {entry.data ? (
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg bg-muted/60 p-3 text-sm sm:grid-cols-2">
-              {Object.entries(entry.data).map(([k, v]) => (
-                <div key={k} className="flex gap-2">
-                  <dt className="shrink-0 font-semibold text-muted-foreground">{k}</dt>
-                  <dd className="min-w-0 break-words">{String(v)}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-          <div className="flex flex-wrap gap-2 text-sm">
-            {entry.sutra_id ? (
-              <Link
-                to="/sutra/$id"
-                params={{ id: entry.sutra_id }}
-                className="text-primary underline underline-offset-2"
-              >
-                Sūtra {entry.sutra_id}
-              </Link>
-            ) : null}
-            {entry.dhatu_id ? (
-              <Link
-                to="/dhatu/$id"
-                params={{ id: String(entry.dhatu_id) }}
-                className="text-primary underline underline-offset-2"
-              >
-                Dhātu #{entry.dhatu_id}
-              </Link>
-            ) : null}
-          </div>
+          <DataList slug={dictionary.slug} data={entry.data} />
+          <SutraDhatuLinks entry={entry} />
         </CardContent>
       </Card>
-      <InflectionSection query={entry.headword} />
+      {/* English headwords do not inflect. */}
+      {dictionary.src_lang === 'en' ? null : <InflectionSection query={entry.headword} />}
       <BrowseNearby slug={dictionary.slug} seq={entry.seq} currentId={entry.id} />
     </div>
   );

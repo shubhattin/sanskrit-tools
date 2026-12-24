@@ -3,13 +3,15 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router';
 import { searchInt, searchString } from '@/lib/search-params';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeftIcon, ArrowRightIcon, SearchIcon } from 'lucide-react';
-import { browseQuery } from '@/lib/api/client';
+import { browseQuery, dictionariesQuery } from '@/lib/api/client';
+import type { Dictionary } from '@/lib/api/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { DirectionTag } from '@/components/dict/filter';
 import { useLipiInput } from '@/components/lipi/typing';
 
 export const Route = createFileRoute('/dict/$slug')({
@@ -83,6 +85,37 @@ function Pager({ center, onGo }: { center: number; onGo: (seq: number) => void }
   );
 }
 
+/** Name, language, size and description of the work (a skeleton until the list loads). */
+function DictHeader({ dictionary }: { dictionary: Dictionary | undefined }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {dictionary ? (
+          <Badge variant="secondary" className="font-devanagari font-bold">
+            {dictionary.short_name}
+          </Badge>
+        ) : null}
+        <h1 className="text-xl font-bold sm:text-2xl">
+          {dictionary?.name ?? <Skeleton className="inline-block h-6 w-48" />}
+        </h1>
+        {dictionary ? (
+          <>
+            <DirectionTag dictionary={dictionary} />
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {dictionary.entry_count.toLocaleString('en-IN')} entries
+            </span>
+          </>
+        ) : null}
+      </div>
+      {dictionary?.description ? (
+        <p className="-mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+          {dictionary.description}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 function DictBrowsePage() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
@@ -106,7 +139,9 @@ function DictBrowsePage() {
     });
 
   const items = browse.data?.items ?? [];
-  const dictionary = browse.data?.dictionary;
+  // From the list, not the window: a failed jump keeps the title and the jump form.
+  const dicts = useQuery(dictionariesQuery());
+  const dictionary = browse.data?.dictionary ?? dicts.data?.find((d) => d.slug === slug);
 
   return (
     <div className="flex flex-col gap-4">
@@ -118,32 +153,31 @@ function DictBrowsePage() {
         <span>{dictionary?.name ?? slug}</span>
       </nav>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {dictionary ? (
-          <Badge variant="secondary" className="font-bold">
-            {dictionary.short_name}
-          </Badge>
-        ) : null}
-        <h1 className="text-xl font-bold sm:text-2xl">
-          {dictionary?.name ?? <Skeleton className="inline-block h-6 w-48" />}
-        </h1>
-        {dictionary ? (
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {dictionary.entry_count.toLocaleString('en-IN')} entries
-          </span>
-        ) : null}
-      </div>
+      <DictHeader dictionary={dictionary} />
 
-      <JumpForm
-        initial={search.q}
-        onJump={(q) =>
-          void navigate({
-            to: '/dict/$slug',
-            params: { slug },
-            search: q ? { q, seq: undefined } : { seq: 0, q: undefined }
-          })
-        }
-      />
+      {/* Headwords are looked up by their Sanskrit keys, which English ones do not have. */}
+      {dictionary?.src_lang === 'en' ? (
+        <p className="text-sm">
+          <Link
+            to="/"
+            search={{ mode: 'en' }}
+            className="font-medium text-primary underline-offset-2 hover:underline"
+          >
+            Look up an English word
+          </Link>
+        </p>
+      ) : (
+        <JumpForm
+          initial={search.q}
+          onJump={(q) =>
+            void navigate({
+              to: '/dict/$slug',
+              params: { slug },
+              search: q ? { q, seq: undefined } : { seq: 0, q: undefined }
+            })
+          }
+        />
+      )}
 
       {browse.isPending ? (
         <div className="flex flex-col gap-2" aria-label="Loading entries">

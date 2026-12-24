@@ -3,7 +3,8 @@ import { Link } from '@tanstack/react-router';
 import { ChevronDownIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { Dictionary, EntryHit } from '@/lib/api/types';
+import type { Dictionary, Entry, EntryHit } from '@/lib/api/types';
+import { DataList } from './entry-data';
 import { KIND_ACCENT } from './kind';
 import { DictionaryInfo, DirectionTag } from './filter';
 import { MatchBadge, SenseHtml } from './sense';
@@ -11,32 +12,7 @@ import { MatchBadge, SenseHtml } from './sense';
 /** Entries longer than this (HTML chars) start collapsed. */
 const COLLAPSE_CHARS = 1400;
 
-function DataList({ data }: { data: Record<string, unknown> }) {
-  const rows = Object.entries(data);
-  if (rows.length === 0) return null;
-  return (
-    <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg bg-muted/60 p-3 text-sm sm:grid-cols-2">
-      {rows.map(([k, v]) => (
-        <div key={k} className="flex gap-2">
-          <dt className="shrink-0 font-semibold text-muted-foreground">{k}</dt>
-          <dd className="min-w-0 break-words">{formatDataValue(v)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function formatDataValue(v: unknown): string {
-  if (v === null || v === undefined) return '—';
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
-  try {
-    return JSON.stringify(v);
-  } catch {
-    return String(v);
-  }
-}
-
-function SutraDhatuLinks({ entry }: { entry: EntryHit | import('@/lib/api/types').Entry }) {
+export function SutraDhatuLinks({ entry }: { entry: Entry }) {
   if (!entry.sutra_id && !entry.dhatu_id) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-2 text-sm">
@@ -197,7 +173,7 @@ export function DictionaryGroupCard({
                 <SenseHtml html={entry.snippet} className="text-sm text-muted-foreground" />
               ) : null}
               <EntrySenses senses={entry.senses} />
-              {entry.data ? <DataList data={entry.data} /> : null}
+              <DataList slug={dictionary.slug} data={entry.data} />
               <SutraDhatuLinks entry={entry} />
             </article>
           ))}
