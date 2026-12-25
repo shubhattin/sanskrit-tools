@@ -1,3 +1,5 @@
+import type { AgentModelId } from '@/lib/agent/models';
+
 /**
  * The first message of a chat started from the New chat screen. The chat row is
  * created server-side on the first `/api/agent/chat` send, so the message is
@@ -8,6 +10,8 @@
  */
 export interface PendingAgentMessage {
   text: string;
+  /** The model picked on the New chat screen, for this chat only. */
+  model?: AgentModelId;
 }
 
 const pending = new Map<string, PendingAgentMessage>();
@@ -47,11 +51,10 @@ export function takePendingMessage(chatId: string): PendingAgentMessage | undefi
 }
 
 /** Peek without consuming: the AgentChat mount takes (and sends) the pending message. */
+export function peekPendingMessage(chatId: string): PendingAgentMessage | undefined {
+  return pending.get(chatId) ?? readStored(chatId);
+}
+
 export function hasPendingMessage(chatId: string): boolean {
-  if (pending.has(chatId)) return true;
-  try {
-    return sessionStorage.getItem(storageKey(chatId)) !== null;
-  } catch {
-    return false;
-  }
+  return peekPendingMessage(chatId) !== undefined;
 }

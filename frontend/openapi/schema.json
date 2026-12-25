@@ -2146,6 +2146,17 @@
             "$ref": "#/components/schemas/GlossLang",
             "description": "Language of the meanings."
           },
+          "model": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AiModel",
+                "description": "Which model reads. Each has its own readings; none named: the server's default."
+              }
+            ]
+          },
           "passages": {
             "type": "array",
             "items": {
@@ -2340,6 +2351,15 @@
         ],
         "description": "What the AI streams send (server-sent events, one JSON object each)."
       },
+      "AiModel": {
+        "type": "string",
+        "description": "The models a Cheda reader can choose. Each has its own answers in the cache (its gateway ID is\npart of the key).",
+        "enum": [
+          "gpt-6.1-sol",
+          "gemini-helium",
+          "gemini-4-neon"
+        ]
+      },
       "AiOutline": {
         "type": "object",
         "required": [
@@ -2378,6 +2398,17 @@
           "lang": {
             "$ref": "#/components/schemas/GlossLang",
             "description": "Language they were read in: the outline is of that reading's words."
+          },
+          "model": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AiModel",
+                "description": "Which model lays them out: also the one that read them. Each has its own outlines."
+              }
+            ]
           },
           "passages": {
             "type": "array",
@@ -2459,6 +2490,17 @@
           },
           "lang": {
             "$ref": "#/components/schemas/GlossLang"
+          },
+          "model": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AiModel",
+                "description": "Which model translates. Each has its own translations; none named: the server's default."
+              }
+            ]
           },
           "passages": {
             "type": "array",

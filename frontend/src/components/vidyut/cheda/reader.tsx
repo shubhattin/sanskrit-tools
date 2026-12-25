@@ -7,6 +7,7 @@ import {
   BrainIcon,
   CheckIcon,
   CopyIcon,
+  CpuIcon,
   DownloadIcon,
   LanguagesIcon,
   ListIcon,
@@ -36,7 +37,14 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { AI_EFFORTS, GLOSS_LANGS, type AiEffort, type GlossLang } from '@/lib/vidyut/cheda';
+import {
+  AI_EFFORTS,
+  AI_MODELS,
+  GLOSS_LANGS,
+  type AiEffort,
+  type AiModel,
+  type GlossLang
+} from '@/lib/vidyut/cheda';
 import {
   toCsv,
   toMarkdown,
@@ -90,13 +98,13 @@ export function Reader({
   onView: (v: View) => void;
 }) {
   const passages = useMemo(() => toPassages(text), [text]);
-  const { lang, effort, order } = useChedaPrefs();
+  const { lang, model, effort, order } = useChedaPrefs();
   const display = useDisplay();
   const splits = useSplits(passages);
-  const ai = useAiReading(passages, lang, effort, account.signedIn);
+  const ai = useAiReading(passages, lang, model, effort, account.signedIn);
   // A breakdown is made of the words as the AI read them.
   const readable = passages.map((p) => p.index).filter((p) => ai.passages[p]?.status === 'done');
-  const outlines = useOutlines(passages, lang, effort, readable, view === 'outline');
+  const outlines = useOutlines(passages, lang, model, effort, readable, view === 'outline');
   const [open, setOpen] = useState<Place | null>(null);
   const [translating, setTranslating] = useState(false);
   /** What is open under each passage of the text as written. */
@@ -609,6 +617,7 @@ function Toolbar({
       <span className="ml-auto flex items-center gap-1">
         {account.signedIn ? (
           <>
+            <ModelSelect />
             <EffortSelect />
             <LangSelect onLang={onLang} />
             <Button
@@ -682,6 +691,38 @@ function Progress({ ai, total }: { ai: AiReading; total: number }) {
         style={{ width: `${Math.max(3, ((done + begun) / 2 / total) * 100)}%` }}
       />
     </span>
+  );
+}
+
+function ModelSelect() {
+  const { model } = useChedaPrefs();
+  return (
+    <Select
+      value={model}
+      onValueChange={(v) => v && setChedaPrefs({ model: v as AiModel })}
+      items={AI_MODELS.map((m) => ({ value: m.id, label: m.label }))}
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label="Which AI model reads"
+        title="AI model: each reads the text its own way. A change reads the text anew."
+        className="border-transparent bg-transparent hover:bg-muted dark:bg-transparent"
+      >
+        <CpuIcon className="size-3.5 text-muted-foreground max-sm:hidden" aria-hidden />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end" alignItemWithTrigger={false} className="min-w-64">
+        <SelectGroup>
+          <SelectLabel>Model</SelectLabel>
+          {AI_MODELS.map((m) => (
+            <SelectItem key={m.id} value={m.id}>
+              <span>{m.label}</span>
+              <span className="text-muted-foreground">{m.hint}</span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
 

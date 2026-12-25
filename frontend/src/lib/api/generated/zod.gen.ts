@@ -2,6 +2,16 @@
 
 import * as z from 'zod';
 
+/**
+ * The models a Cheda reader can choose. Each has its own answers in the cache (its gateway ID is
+ * part of the key).
+ */
+export const zAiModel = z.enum([
+    'gpt-6.1-sol',
+    'gemini-helium',
+    'gemini-4-neon'
+]);
+
 export const zAiPick = z.object({
     choice: z.string(),
     index: z.int().gte(0),
@@ -131,6 +141,7 @@ export const zAiChedaRequest = z.object({
     effort: zEffort.optional(),
     force: z.boolean().optional(),
     lang: zGlossLang.optional(),
+    model: zAiModel.nullish(),
     passages: z.array(z.string())
 });
 
@@ -138,6 +149,7 @@ export const zAiOutlineRequest = z.object({
     cached_only: z.boolean().optional(),
     effort: zEffort.optional(),
     lang: zGlossLang.optional(),
+    model: zAiModel.nullish(),
     passages: z.array(z.string())
 });
 
@@ -145,6 +157,7 @@ export const zAiTranslateRequest = z.object({
     before: z.array(z.string()).optional(),
     effort: zEffort.optional(),
     lang: zGlossLang.optional(),
+    model: zAiModel.nullish(),
     passages: z.array(z.string())
 });
 

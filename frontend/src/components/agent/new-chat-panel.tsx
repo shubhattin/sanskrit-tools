@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { nanoid } from 'nanoid';
 import { SparklesIcon } from 'lucide-react';
-import { loadStoredModel, storeModel, type AgentModelId } from '@/lib/agent/models';
+import { DEFAULT_AGENT_MODEL, type AgentModelId } from '@/lib/agent/models';
 import { Button } from '@/components/ui/button';
 import { ChatComposer, type ComposerDraft } from './chat-composer';
 import { ModelPicker } from './model-picker';
@@ -19,17 +19,14 @@ const SUGGESTIONS = [
 /** Empty state: hero, composer, and starter prompts. Sending navigates to the new chat. */
 export function NewChatPanel() {
   const navigate = useNavigate();
-  const [model, setModelState] = useState<AgentModelId>(() => loadStoredModel());
-  const setModel = (next: AgentModelId) => {
-    setModelState(next);
-    storeModel(next);
-  };
+  // Not remembered: every new chat starts on the default; a pick here goes with this chat only.
+  const [model, setModel] = useState<AgentModelId>(DEFAULT_AGENT_MODEL);
 
   const start = (draft: ComposerDraft) => {
     const text = draft.text.trim();
     if (!text) return;
     const id = nanoid();
-    setPendingMessage(id, { text });
+    setPendingMessage(id, { text, model });
     void navigate({ to: '/agent/$chatId', params: { chatId: id } });
   };
 

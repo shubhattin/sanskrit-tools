@@ -2,20 +2,20 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { agentChatQuery } from '@/lib/agent/client';
-import { loadStoredModel } from '@/lib/agent/models';
+import { DEFAULT_AGENT_MODEL } from '@/lib/agent/models';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AgentChat, type AgentChatData } from './agent-chat';
-import { hasPendingMessage } from './pending-message';
+import { peekPendingMessage } from './pending-message';
 
 /** A brand-new chat has no row yet (404 until the first reply saves). */
-function freshChatData(chatId: string): AgentChatData {
+function freshChatData(chatId: string, model: string): AgentChatData {
   const now = new Date().toISOString();
   return {
     chat: {
       id: chatId,
       title: '',
-      model: loadStoredModel(),
+      model,
       streaming: false,
       created_at: now,
       updated_at: now,
@@ -30,9 +30,10 @@ export function ChatPage({ chatId }: { chatId: string }) {
   // view never flips to "not found" while the first reply streams. The detail query
   // stays enabled throughout: once the reply saves, the real chat flows into the same
   // AgentChat instance (no remount, queue and stream state intact).
-  const [freshData] = useState<AgentChatData | null>(() =>
-    hasPendingMessage(chatId) ? freshChatData(chatId) : null
-  );
+  const [freshData] = useState<AgentChatData | null>(() => {
+    const pending = peekPendingMessage(chatId);
+    return pending ? freshChatData(chatId, pending.model ?? DEFAULT_AGENT_MODEL) : null;
+  });
   const chatQuery = useQuery({
     ...agentChatQuery(chatId),
     // While a reply streams in the background, poll so it appears when it lands.

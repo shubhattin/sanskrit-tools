@@ -2,7 +2,16 @@
 // page keeps it; it is never in the address) and how the reader likes to read.
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { AI_EFFORTS, DEFAULT_EFFORT, GLOSS_LANGS, type AiEffort, type GlossLang } from './cheda';
+import {
+  AI_EFFORTS,
+  AI_MODELS,
+  DEFAULT_AI_MODEL,
+  DEFAULT_EFFORT,
+  GLOSS_LANGS,
+  type AiEffort,
+  type AiModel,
+  type GlossLang
+} from './cheda';
 
 function store<T>(key: string, parse: (raw: unknown) => T) {
   let raw: string | null | undefined;
@@ -92,6 +101,8 @@ export interface DisplayPrefs {
 
 interface ChedaPrefs extends DisplayPrefs {
   lang: GlossLang;
+  /** Which model reads. */
+  model: AiModel;
   /** How long the AI thinks. */
   effort: AiEffort;
   order: WordOrder;
@@ -101,6 +112,7 @@ interface ChedaPrefs extends DisplayPrefs {
 
 const prefs = z.object({
   lang: z.enum(GLOSS_LANGS.map((l) => l.id) as [GlossLang, ...GlossLang[]]).catch('en'),
+  model: z.enum(AI_MODELS.map((m) => m.id) as [AiModel, ...AiModel[]]).catch(DEFAULT_AI_MODEL),
   effort: z.enum(AI_EFFORTS.map((e) => e.id) as [AiEffort, ...AiEffort[]]).catch(DEFAULT_EFFORT),
   order: z.enum(['text', 'prose']).catch('text'),
   dict: z.string().catch(''),

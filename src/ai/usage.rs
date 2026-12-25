@@ -195,7 +195,7 @@ impl Call {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::ai::GEMINI_HELIUM;
+  use crate::ai::{GEMINI_4_NEON, GEMINI_HELIUM, GPT_6_1_SOL};
   use sea_orm::ActiveValue::Set;
   use serde_json::json;
 
@@ -281,6 +281,19 @@ mod tests {
     };
     assert!((cost - 0.00243).abs() < 1e-9, "{cost}");
     assert_eq!(row.cost_source, Set(Some("estimate".into())));
+    // The other models a reader can choose, and those of older rows (`VIDYUT_AI_MODEL`).
+    for (model, expected) in [
+      (GPT_6_1_SOL, 0.00324),
+      (GEMINI_4_NEON, 0.00486),
+      ("openai/gpt-6-luna", 0.000164),
+      ("anthropic/claude-sonnet-5.5", 0.00324),
+    ] {
+      let row = read(model, std::slice::from_ref(&reply), true).await;
+      let Set(Some(cost)) = row.cost_usd else {
+        panic!("{model}: {row:?}")
+      };
+      assert!((cost - expected).abs() < 1e-9, "{model}: {cost}");
+    }
     // No prices for the model; no tokens counted, as the reader left.
     for row in [
       read("some/model", &[reply], true).await,

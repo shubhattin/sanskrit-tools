@@ -26,6 +26,7 @@ export type AiChedaRequest = {
      * Language of the meanings.
      */
     lang?: GlossLang;
+    model?: null | AiModel;
     /**
      * The passages as sent to `/api/vidyut/cheda`, up to 12 (60 with `cached_only`).
      */
@@ -78,6 +79,12 @@ export type AiEvent = {
     type: 'done';
 };
 
+/**
+ * The models a Cheda reader can choose. Each has its own answers in the cache (its gateway ID is
+ * part of the key).
+ */
+export type AiModel = 'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon';
+
 export type AiOutline = {
     lines: Array<OutlineLine>;
     misprints: Array<Misprint>;
@@ -96,6 +103,7 @@ export type AiOutlineRequest = {
      * Language they were read in: the outline is of that reading's words.
      */
     lang?: GlossLang;
+    model?: null | AiModel;
     /**
      * Passages the AI has read, as sent to `/api/vidyut/ai/cheda`, up to 12 (60 with `cached_only`).
      */
@@ -135,6 +143,7 @@ export type AiTranslateRequest = {
      */
     effort?: Effort;
     lang?: GlossLang;
+    model?: null | AiModel;
     /**
      * The passages as sent to `/api/vidyut/cheda`, up to 12.
      */

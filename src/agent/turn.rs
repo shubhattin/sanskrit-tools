@@ -143,7 +143,7 @@ pub async fn context(state: &AppState, dicts: Vec<String>) -> Result<Value, DbEr
     "tools": specs,
     "server_tools": Vec::<Value>::new(),
     "max_tool_calls": MAX_TOOL_CALLS,
-    "models": AgentModel::ALL
+    "models": AgentModel::SELECTABLE
       .iter()
       .map(|m| json!({ "id": m.id(), "provider_id": m.provider_id() }))
       .collect::<Vec<_>>(),
