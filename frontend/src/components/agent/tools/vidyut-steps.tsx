@@ -1,16 +1,19 @@
-import type { MouseEvent, ReactNode } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import {
   AudioWaveformIcon,
   CombineIcon,
+  ExternalLinkIcon,
   GitBranchIcon,
   ScanSearchIcon,
+  ScanTextIcon,
   ShapesIcon,
   SproutIcon,
   ZapIcon,
   type LucideIcon
 } from 'lucide-react';
+import { parseSiteHref } from '@/lib/site-links';
 import type { VidyutToolPart } from '../message-parts';
+import { SiteLink } from '../preview/site-preview';
 import { ToolShell, toolStepStatus } from './tool-shell';
 
 const LAKARA: Record<string, string> = {
@@ -75,22 +78,19 @@ const META: Record<
   }
 };
 
-/** A site path from a tool's `page` field, navigated inside the app. */
+/** A tool's `page`: its tables over the chat where they can be shown there, else the tool in a new
+ * tab. */
 function PageLink({ href, children }: { href: string; children: ReactNode }) {
-  const navigate = useNavigate();
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    e.preventDefault();
-    void navigate({ href });
-  };
+  const kind = parseSiteHref(href)?.kind;
+  const Icon =
+    kind === 'page' || !kind ? ExternalLinkIcon : kind === 'cheda' ? ScanTextIcon : ZapIcon;
   return (
-    <a
-      href={href}
-      onClick={onClick}
+    <SiteLink
+      to={href}
       className="inline-flex items-center gap-1 self-start text-xs font-medium text-primary hover:underline"
     >
-      <ZapIcon className="size-3" aria-hidden /> {children}
-    </a>
+      <Icon className="size-3" aria-hidden /> {children}
+    </SiteLink>
   );
 }
 
@@ -154,7 +154,7 @@ function Body({ part }: { part: VidyutToolPart }) {
       return (
         <>
           <Rows rows={part.output.rows} />
-          <PageLink href={part.output.page}>Open in Nāma tool</PageLink>
+          <PageLink href={part.output.page}>Full declension</PageLink>
         </>
       );
     case 'tool-vidyut_krdantas':
@@ -166,7 +166,7 @@ function Body({ part }: { part: VidyutToolPart }) {
               <Rows rows={g.items} />
             </div>
           ))}
-          <PageLink href={part.output.page}>Open in Dhātu tool</PageLink>
+          <PageLink href={part.output.page}>All kṛdantas</PageLink>
         </>
       );
     case 'tool-vidyut_derivation':
@@ -175,13 +175,12 @@ function Body({ part }: { part: VidyutToolPart }) {
           {part.output.steps.map((s, i) => (
             <li key={i} className="flex gap-2">
               {s.sutra_id ? (
-                <Link
-                  to="/sutra/$id"
-                  params={{ id: s.sutra_id }}
+                <SiteLink
+                  to={{ kind: 'sutra', id: s.sutra_id }}
                   className="w-14 shrink-0 font-mono text-primary hover:underline"
                 >
                   {s.rule}
-                </Link>
+                </SiteLink>
               ) : (
                 <span className="w-14 shrink-0 font-mono text-muted-foreground">{s.rule}</span>
               )}
@@ -204,7 +203,7 @@ function Body({ part }: { part: VidyutToolPart }) {
               </div>
             ))
           )}
-          <PageLink href={o.page}>Open in Sandhi tool</PageLink>
+          <PageLink href={o.page}>Read word by word (Cheda)</PageLink>
         </>
       );
     }

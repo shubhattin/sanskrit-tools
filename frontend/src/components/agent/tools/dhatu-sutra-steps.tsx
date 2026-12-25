@@ -1,8 +1,8 @@
-import { Link } from '@tanstack/react-router';
 import { ScrollTextIcon, SearchIcon, SproutIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import type { AgentToolPart } from '../message-parts';
 import { ClampedText, ToolShell, toolStepStatus } from './tool-shell';
+import { SiteLink } from '../preview/site-preview';
 
 export function SearchDhatusStep({
   part,
@@ -33,13 +33,12 @@ export function SearchDhatusStep({
           {part.output.dhatus.map((dhatu) => (
             <li key={dhatu.id} className="min-w-0 text-xs">
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <Link
-                  to="/dhatu/$id"
-                  params={{ id: String(dhatu.id) }}
+                <SiteLink
+                  to={{ kind: 'dhatu', id: dhatu.id }}
                   className="font-devanagari text-sm font-semibold text-foreground hover:text-primary hover:underline"
                 >
                   {dhatu.root}
-                </Link>
+                </SiteLink>
                 <span className="text-muted-foreground tabular-nums">{dhatu.number}</span>
                 <span className="text-muted-foreground">gaṇa {dhatu.gana}</span>
               </div>
@@ -89,13 +88,12 @@ function GetDhatuOutput({ part }: { part: AgentToolPart<'get_dhatu'> }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <Link
-          to="/dhatu/$id"
-          params={{ id: String(dhatu.id) }}
+        <SiteLink
+          to={{ kind: 'dhatu', id: dhatu.id }}
           className="font-devanagari text-base font-semibold text-foreground hover:text-primary hover:underline"
         >
           {dhatu.root}
-        </Link>
+        </SiteLink>
         <span className="text-muted-foreground tabular-nums">{dhatu.number}</span>
         <span className="text-muted-foreground">
           gaṇa {dhatu.gana}
@@ -112,13 +110,12 @@ function GetDhatuOutput({ part }: { part: AgentToolPart<'get_dhatu'> }) {
           <ul className="flex min-w-0 flex-col gap-1.5">
             {work.entries.map((entry) => (
               <li key={entry.id} className="min-w-0">
-                <Link
-                  to="/entry/$id"
-                  params={{ id: String(entry.id) }}
+                <SiteLink
+                  to={{ kind: 'entry', id: entry.id }}
                   className="font-devanagari text-xs font-semibold text-foreground hover:text-primary hover:underline"
                 >
                   {entry.headword}
-                </Link>
+                </SiteLink>
                 <ClampedText text={entry.text} lines={3} />
               </li>
             ))}
@@ -155,13 +152,12 @@ export function SearchSutrasStep({
         <ul className="flex min-w-0 flex-col gap-1">
           {part.output.sutras.map((sutra) => (
             <li key={sutra.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
-              <Link
-                to="/sutra/$id"
-                params={{ id: sutra.id }}
+              <SiteLink
+                to={{ kind: 'sutra', id: sutra.id }}
                 className="shrink-0 font-mono font-semibold text-primary tabular-nums hover:underline"
               >
                 {sutra.id}
-              </Link>
+              </SiteLink>
               <span className="min-w-0 flex-1 font-devanagari text-foreground">{sutra.text}</span>
             </li>
           ))}
@@ -208,34 +204,31 @@ function GetSutraOutput({ part }: { part: AgentToolPart<'get_sutra'> }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <Link
-          to="/sutra/$id"
-          params={{ id: sutra.id }}
+        <SiteLink
+          to={{ kind: 'sutra', id: sutra.id }}
           className="font-mono font-semibold text-primary tabular-nums hover:underline"
         >
           {sutra.id}
-        </Link>
+        </SiteLink>
         <span className="min-w-0 flex-1 font-devanagari text-sm text-foreground">{sutra.text}</span>
       </div>
       {prev || next ? (
         <p className="flex gap-3 text-xs text-muted-foreground">
           {prev ? (
-            <Link
-              to="/sutra/$id"
-              params={{ id: prev }}
+            <SiteLink
+              to={{ kind: 'sutra', id: prev }}
               className="hover:text-primary hover:underline"
             >
               ← {prev}
-            </Link>
+            </SiteLink>
           ) : null}
           {next ? (
-            <Link
-              to="/sutra/$id"
-              params={{ id: next }}
+            <SiteLink
+              to={{ kind: 'sutra', id: next }}
               className="hover:text-primary hover:underline"
             >
               {next} →
-            </Link>
+            </SiteLink>
           ) : null}
         </p>
       ) : null}

@@ -1,11 +1,13 @@
 import { isToolUIPart } from 'ai';
 import { BotIcon } from 'lucide-react';
 import type { AgentUIMessage } from '@/lib/agent/types';
+import { sanskritOf, sanskritWords } from '@/lib/site-links';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { AgentMarkdown } from './agent-markdown';
 import { CopyReplyButton, ReplyCost } from './chat-cost';
 import { groupParts, messageText, type AgentPart } from './message-parts';
 import { PoetryProposalCard } from './poetry/poetry-proposal-card';
+import { ChedaButton } from './preview/site-preview';
 import { ReasoningStep } from './tools/reasoning-step';
 import {
   BrowseDictionaryStep,
@@ -105,11 +107,20 @@ export function ThinkingLine() {
 }
 
 export function UserMessage({ message }: { message: AgentUIMessage }) {
+  const text = messageText(message);
+  const sanskrit = sanskritOf(text);
   return (
-    <div className="flex justify-end">
+    <div className="group/user flex flex-col items-end gap-0.5">
       <div className="max-w-[85%] rounded-2xl rounded-br-md border border-border/60 bg-muted px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground">
-        {messageText(message)}
+        {text}
       </div>
+      {sanskritWords(sanskrit) >= 2 ? (
+        <ChedaButton
+          text={sanskrit}
+          label="Read its Sanskrit word by word (Cheda)"
+          className="[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within/user:opacity-100 [@media(hover:hover)]:group-hover/user:opacity-100"
+        />
+      ) : null}
     </div>
   );
 }

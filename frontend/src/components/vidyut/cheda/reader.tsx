@@ -39,6 +39,7 @@ import {
   SelectValue
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { authClient, isAdmin } from '@/lib/auth-client';
 import {
   AI_EFFORTS,
   AI_MODELS,
@@ -81,6 +82,12 @@ export interface Account {
   admin: boolean;
 }
 
+/** Who is reading: what the AI may be asked, and whether passages may be read anew. */
+export function useReaderAccount(): Account {
+  const { data, isPending } = authClient.useSession();
+  return { signedIn: !!data?.user, pending: isPending && !data, admin: isAdmin(data?.user) };
+}
+
 export function Reader({
   text,
   choices,
@@ -88,7 +95,8 @@ export function Reader({
   onLang,
   account,
   view,
-  onView
+  onView,
+  embedded
 }: {
   text: string;
   choices: Choices;
@@ -98,6 +106,8 @@ export function Reader({
   account: Account;
   view: View;
   onView: (v: View) => void;
+  /** In a dialog over another page: the bar sticks to the dialog's top, and nothing leads away. */
+  embedded?: boolean;
 }) {
   const passages = useMemo(() => toPassages(text), [text]);
   const { lang, model, effort, order } = useChedaPrefs();
@@ -287,6 +297,7 @@ export function Reader({
   return (
     <section aria-label="Words of the text" className="flex flex-col gap-3">
       <Toolbar
+        embedded={embedded}
         view={view}
         onView={onView}
         onLang={onLang}
@@ -321,16 +332,7 @@ export function Reader({
           grammar’s likeliest readings.
         </p>
       ) : null}
-      <p className="text-xs text-muted-foreground">
-        Want to take a word apart by hand, at the sound you choose?{' '}
-        <Link
-          to="/vidyut/sandhi"
-          search={{ tab: 'split' }}
-          className="font-medium text-primary underline-offset-4 hover:underline"
-        >
-          Sandhi split
-        </Link>
-      </p>
+      <SplitByHand hidden={embedded} />
       <WordPanel
         at={open}
         chunk={open && shown ? (shown[open.chunk] ?? null) : null}
@@ -347,6 +349,23 @@ export function Reader({
         onClose={() => setOpen(null)}
       />
     </section>
+  );
+}
+
+/** The Sandhi tool's split, for taking a word apart at a sound of one's choosing. */
+function SplitByHand({ hidden }: { hidden?: boolean }) {
+  if (hidden) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      Want to take a word apart by hand, at the sound you choose?{' '}
+      <Link
+        to="/vidyut/sandhi"
+        search={{ tab: 'split' }}
+        className="font-medium text-primary underline-offset-4 hover:underline"
+      >
+        Sandhi split
+      </Link>
+    </p>
   );
 }
 
@@ -657,6 +676,7 @@ const icon = (Icon: typeof ListIcon, label: ReactNode) => (
 );
 
 function Toolbar({
+  embedded,
   view,
   onView,
   onLang,
@@ -667,6 +687,7 @@ function Toolbar({
   onTranslation,
   read
 }: {
+  embedded?: boolean;
   view: View;
   onView: (v: View) => void;
   onLang: (lang: GlossLang) => void;
@@ -679,7 +700,12 @@ function Toolbar({
 }) {
   const { order } = useChedaPrefs();
   return (
-    <div className="glass-surface sticky top-14 z-30 -mx-1 flex flex-wrap items-center gap-x-2 gap-y-2 overflow-hidden rounded-2xl border px-2 py-2 shadow-sm">
+    <div
+      className={cn(
+        'glass-surface sticky z-30 -mx-1 flex flex-wrap items-center gap-x-2 gap-y-2 overflow-hidden rounded-2xl border px-2 py-2 shadow-sm',
+        embedded ? 'top-0' : 'top-14'
+      )}
+    >
       <Segmented
         size="sm"
         label="View"

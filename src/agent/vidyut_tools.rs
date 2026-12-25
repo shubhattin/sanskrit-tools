@@ -519,7 +519,8 @@ pub(super) struct MeterInput {
 }
 
 pub(super) async fn meter(_: ToolCtx, input: MeterInput) -> Result<Value, String> {
-  let s = chandas::identify(&deva(&input.verse)).map_err(|e| e.0)?;
+  let verse = deva(&input.verse);
+  let s = chandas::identify(&verse).map_err(|e| e.0)?;
   let lines: Vec<Value> = s
     .lines
     .iter()
@@ -533,7 +534,7 @@ pub(super) async fn meter(_: ToolCtx, input: MeterInput) -> Result<Value, String
     "meter": to_value(&s.best)?,
     "lines": lines,
     "also_compatible": s.others.iter().map(|o| o.name.clone()).collect::<Vec<_>>(),
-    "page": "/vidyut/chandas",
+    "page": format!("/vidyut/chandas?v={}", verse.trim()),
   }))
 }
 

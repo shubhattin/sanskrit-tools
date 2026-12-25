@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router';
 import { BookOpenTextIcon, BookOpenIcon, LightbulbIcon, LibraryBigIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { MatchBadge } from '@/components/dict/sense';
@@ -6,6 +5,7 @@ import type { MatchKind } from '@/lib/api/types';
 import { sortByDictOrder, useSearchPrefs } from '@/lib/search-prefs';
 import type { AgentToolPart } from '../message-parts';
 import { ClampedText, ToolShell, toolStepStatus, useDictShortNames } from './tool-shell';
+import { SiteLink } from '../preview/site-preview';
 
 function isMatchKind(value: string): value is MatchKind {
   return (
@@ -77,13 +77,12 @@ function SearchDictionariesOutput({ part }: { part: AgentToolPart<'search_dictio
             {group.entries.map((entry) => (
               <li key={entry.id} className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2">
-                  <Link
-                    to="/entry/$id"
-                    params={{ id: String(entry.id) }}
+                  <SiteLink
+                    to={{ kind: 'entry', id: entry.id }}
                     className="font-devanagari text-sm font-semibold text-foreground hover:text-primary hover:underline"
                   >
                     {entry.headword}
-                  </Link>
+                  </SiteLink>
                   {isMatchKind(entry.match) ? <MatchBadge match={entry.match} /> : null}
                 </div>
                 {entry.text ? <ClampedText text={entry.text} lines={3} /> : null}
@@ -107,13 +106,12 @@ function SearchDictionariesOutput({ part }: { part: AgentToolPart<'search_dictio
                 {form.paradigm_ids.length > 0 ? (
                   <>
                     {' '}
-                    <Link
-                      to="/paradigm/$id"
-                      params={{ id: String(form.paradigm_ids[0]) }}
+                    <SiteLink
+                      to={{ kind: 'paradigm', id: form.paradigm_ids[0] }}
                       className="text-primary hover:underline"
                     >
                       Table
-                    </Link>
+                    </SiteLink>
                   </>
                 ) : null}
               </li>
@@ -174,13 +172,12 @@ function GetEntryOutput({ part }: { part: AgentToolPart<'get_entry'> }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <Link
-          to="/entry/$id"
-          params={{ id: String(output.id) }}
+        <SiteLink
+          to={{ kind: 'entry', id: output.id }}
           className="font-devanagari text-base font-semibold text-foreground hover:text-primary hover:underline"
         >
           {output.headword}
-        </Link>
+        </SiteLink>
         <Badge variant="secondary" className="text-[11px]">
           {output.dict_name}
         </Badge>
@@ -188,22 +185,20 @@ function GetEntryOutput({ part }: { part: AgentToolPart<'get_entry'> }) {
       <ClampedText text={output.text} />
       <div className="flex flex-wrap gap-2 text-xs">
         {output.sutra_id ? (
-          <Link
-            to="/sutra/$id"
-            params={{ id: output.sutra_id }}
+          <SiteLink
+            to={{ kind: 'sutra', id: output.sutra_id }}
             className="text-primary hover:underline"
           >
             Sūtra {output.sutra_id}
-          </Link>
+          </SiteLink>
         ) : null}
         {output.dhatu_id !== null ? (
-          <Link
-            to="/dhatu/$id"
-            params={{ id: String(output.dhatu_id) }}
+          <SiteLink
+            to={{ kind: 'dhatu', id: output.dhatu_id }}
             className="text-primary hover:underline"
           >
             Dhātu #{output.dhatu_id}
-          </Link>
+          </SiteLink>
         ) : null}
       </div>
     </div>
@@ -285,9 +280,8 @@ export function BrowseDictionaryStep({
             const center = item.seq === part.output.center;
             return (
               <li key={item.id}>
-                <Link
-                  to="/entry/$id"
-                  params={{ id: String(item.id) }}
+                <SiteLink
+                  to={{ kind: 'entry', id: item.id }}
                   className={
                     center
                       ? 'block rounded-md bg-primary/10 px-2 py-0.5 font-devanagari text-xs font-semibold text-foreground'
@@ -295,7 +289,7 @@ export function BrowseDictionaryStep({
                   }
                 >
                   {item.headword}
-                </Link>
+                </SiteLink>
               </li>
             );
           })}

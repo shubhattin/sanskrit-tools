@@ -1,5 +1,7 @@
 // Cross-references opened in place: a sūtra, a root, a dictionary entry or a declension in a side
 // sheet, with the full page one click away in a new tab. Nothing here leaves the current page.
+// Each is a view (`useEntryView` …) that the sheets here, and the agent's popovers and dialogs
+// (`components/agent/preview/`), lay out in their own frame.
 //
 // Import rule: `entry.tsx`, `ashta-text.tsx` and `vidyut/derivation.tsx` may import this file, so it
 // must not import them (statically): the senses are rendered here, and the vidyut table, which
@@ -47,31 +49,33 @@ interface QuickSheetProps {
 }
 
 /** The last non-null value: callers clear theirs on close, while the sheet still slides out. */
-function useLast<T>(value: T | null): T | null {
+export function useLast<T>(value: T | null): T | null {
   const [last, setLast] = useState(value);
   if (value !== null && value !== last) setLast(value);
   return value ?? last;
 }
 
-/* ───────────────────────────── Shell ───────────────────────────── */
+/**
+ * What a quick view shows, whatever holds it: the side sheets here, or a popover or dialog (the
+ * agent's previews).
+ */
+export interface QuickView {
+  /** Numbers and badges, on the line above the title. */
+  badges?: ReactNode;
+  /** The rest of that line. */
+  description?: ReactNode;
+  title: ReactNode;
+  /** Under the title: facts, a chant, a gender picker. */
+  below?: ReactNode;
+  /** The full page, in a new tab. */
+  page?: ReactNode;
+  body: ReactNode;
+}
 
-function QuickSheet({
-  open,
-  onOpenChange,
-  actions,
-  header,
-  className,
-  children
-}: QuickSheetProps & {
-  actions?: ReactNode;
-  header: ReactNode;
-  className?: string;
-  children: ReactNode;
-}) {
+/** Word links inside the text (`a[data-q]`) run a search: in a new tab, not over this page. */
+export function useSearchInNewTab() {
   const router = useRouter();
-
-  // Word links inside the text (`a[data-q]`) run a search: in a new tab, not over this page.
-  const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+  return (e: MouseEvent<HTMLElement>) => {
     const q = (e.target as HTMLElement).closest('a[data-q]')?.getAttribute('data-q');
     if (!q) return;
     e.preventDefault();
@@ -79,18 +83,39 @@ function QuickSheet({
     const { href } = router.buildLocation({ to: '/', search: { q, mode: 'sa' } });
     window.open(href, '_blank', 'noopener,noreferrer');
   };
+}
 
+/* ───────────────────────────── Shell ───────────────────────────── */
+
+function QuickSheet({
+  open,
+  onOpenChange,
+  view,
+  className
+}: QuickSheetProps & { view: QuickView; className?: string }) {
+  const onClickCapture = useSearchInNewTab();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" headerActions={actions} className={cn('gap-0', className)}>
+      <SheetContent side="right" headerActions={view.page} className={cn('gap-0', className)}>
         <SheetHeader className="gap-2 border-b bg-linear-to-br from-primary/10 via-transparent to-saffron/10 p-4 pr-12 sm:p-6 sm:pr-12">
-          {header}
+          {view.badges || view.description ? (
+            <div className="flex min-h-6 flex-wrap items-center gap-2">
+              {view.badges}
+              {view.description ? (
+                <SheetDescription className="text-xs" render={<div />}>
+                  {view.description}
+                </SheetDescription>
+              ) : null}
+            </div>
+          ) : null}
+          <SheetTitle className="deva-display text-2xl sm:text-3xl">{view.title}</SheetTitle>
+          {view.below}
         </SheetHeader>
         <div
           onClickCapture={onClickCapture}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6"
         >
-          {children}
+          {view.body}
         </div>
       </SheetContent>
     </Sheet>
@@ -201,7 +226,57 @@ function Works({ works, title, empty }: { works: DictEntries[]; title: string; e
 
 /* ───────────────────────────── Sūtra ───────────────────────────── */
 
-/** A sūtra with its chant and commentaries. */
+/** A sūtra with its chant and commentaries. `id` stays set while its holder closes. */
+export function useSutraView(id: string | null, enabled: boolean): QuickView {
+  const q = useQuery({ ...sutraQuery(id ?? ''), enabled: enabled && id !== null });
+  const sutra = q.data?.sutra;
+  return {
+    page: id ? (
+      <NewTabRouteIcon
+        to="/sutra/$id"
+        params={{ id }}
+        label="Open sūtra page in new tab"
+        preload={false}
+      />
+    ) : null,
+    badges: (
+      <Badge variant="secondary" className="tabular-nums">
+        {id}
+      </Badge>
+    ),
+    description: sutra ? (
+      <>
+        <GrammarTerm term="अध्यायः" label={`Adhyāya ${sutra.adhyaya}`} side="bottom" />
+        {' · '}
+        <GrammarTerm term="पादः" label={`Pāda ${sutra.pada}`} side="bottom" />
+        {' · '}
+        <GrammarTerm term="सूत्रम्" label={`Sūtra ${sutra.num}`} side="bottom" />
+      </>
+    ) : null,
+    title: sutra?.text ?? <span className="font-sans text-base">Sūtra {id}</span>,
+    below: sutra ? (
+      // Keyed: another sūtra stops the chant.
+      <SheetChant
+        key={sutra.id}
+        clip={{ adhyaya: sutra.adhyaya, pada: sutra.pada, num: sutra.num }}
+        text={sutra.text}
+      />
+    ) : null,
+    body: q.isError ? (
+      <ErrorNote error={q.error} />
+    ) : q.data ? (
+      <Works
+        key={q.data.sutra.id}
+        works={q.data.commentaries}
+        title={q.data.sutra.text}
+        empty="No commentary on this sūtra is indexed yet."
+      />
+    ) : (
+      <ReadingSkeleton label="Loading sūtra" />
+    )
+  };
+}
+
 export function SutraQuickSheet({
   sutraId,
   open,
@@ -211,66 +286,14 @@ export function SutraQuickSheet({
   sutraId: string | null;
 }) {
   const id = useLast(sutraId);
-  const q = useQuery({ ...sutraQuery(id ?? ''), enabled: open && id !== null });
-  const sutra = q.data?.sutra;
+  const view = useSutraView(id, open);
   return (
     <QuickSheet
       open={open && id !== null}
       onOpenChange={onOpenChange}
       className="sm:max-w-2xl"
-      actions={
-        id ? (
-          <NewTabRouteIcon
-            to="/sutra/$id"
-            params={{ id }}
-            label="Open sūtra page in new tab"
-            preload={false}
-          />
-        ) : null
-      }
-      header={
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary" className="tabular-nums">
-              {id}
-            </Badge>
-            {sutra ? (
-              <SheetDescription className="text-xs" render={<div />}>
-                <GrammarTerm term="अध्यायः" label={`Adhyāya ${sutra.adhyaya}`} side="bottom" />
-                {' · '}
-                <GrammarTerm term="पादः" label={`Pāda ${sutra.pada}`} side="bottom" />
-                {' · '}
-                <GrammarTerm term="सूत्रम्" label={`Sūtra ${sutra.num}`} side="bottom" />
-              </SheetDescription>
-            ) : null}
-          </div>
-          <SheetTitle className="deva-display text-2xl sm:text-3xl">
-            {sutra?.text ?? <span className="font-sans text-base">Sūtra {id}</span>}
-          </SheetTitle>
-          {sutra ? (
-            // Keyed: another sūtra stops the chant.
-            <SheetChant
-              key={sutra.id}
-              clip={{ adhyaya: sutra.adhyaya, pada: sutra.pada, num: sutra.num }}
-              text={sutra.text}
-            />
-          ) : null}
-        </>
-      }
-    >
-      {q.isError ? (
-        <ErrorNote error={q.error} />
-      ) : q.data ? (
-        <Works
-          key={q.data.sutra.id}
-          works={q.data.commentaries}
-          title={q.data.sutra.text}
-          empty="No commentary on this sūtra is indexed yet."
-        />
-      ) : (
-        <ReadingSkeleton label="Loading sūtra" />
-      )}
-    </QuickSheet>
+      view={view}
+    />
   );
 }
 
@@ -289,109 +312,106 @@ function SheetChant({ clip, text }: { clip: ChantClip; text: string }) {
 /* ───────────────────────────── Dhātu ───────────────────────────── */
 
 /** A root of the Dhātupāṭha with its class, voice, iṭ and the works on it. */
+export function useDhatuView(id: number | null, enabled: boolean): QuickView {
+  const q = useQuery({ ...dhatuQuery(id ?? 0), enabled: enabled && id !== null });
+  const dhatu = q.data?.dhatu;
+  const gana = dhatu ? GANA_INFO[dhatu.gana - 1] : undefined;
+  return {
+    page:
+      id !== null ? (
+        <NewTabRouteIcon
+          to="/dhatu/$id"
+          params={{ id: String(id) }}
+          label="Open dhātu page in new tab"
+          preload={false}
+        />
+      ) : null,
+    badges: dhatu ? (
+      <Badge variant="secondary" className="tabular-nums">
+        {dhatu.number}
+      </Badge>
+    ) : null,
+    description: 'Dhātu · verbal root',
+    title: dhatu ? (
+      <>
+        {dhatu.upadesha}{' '}
+        <span className="text-lg font-medium text-muted-foreground">{dhatu.artha}</span>
+      </>
+    ) : (
+      <span className="font-sans text-base">Dhātu</span>
+    ),
+    below: dhatu ? (
+      <>
+        <dl className="flex flex-wrap items-center gap-2">
+          <Fact name="Root">
+            <span className="font-devanagari">{dhatu.root}</span>
+          </Fact>
+          {gana ? (
+            <Fact name="Gaṇa">
+              <GrammarTerm
+                term={gana.sa}
+                side="bottom"
+                label={
+                  <>
+                    <span className="tabular-nums">{gana.gana}</span>{' '}
+                    <span className="font-devanagari">{gana.sa}</span>
+                  </>
+                }
+              />
+            </Fact>
+          ) : null}
+          {dhatu.pada ? (
+            <Fact name="Pada">
+              <GrammarTerm
+                term={dhatu.pada}
+                label={lookupGrammarTerm(dhatu.pada)?.sa}
+                side="bottom"
+                className="font-devanagari"
+              />
+            </Fact>
+          ) : null}
+          {dhatu.it ? (
+            <Fact name="Iṭ">
+              <GrammarTerm term={dhatu.it} side="bottom" className="font-devanagari" />
+            </Fact>
+          ) : null}
+        </dl>
+        {dhatu.extra ? (
+          <p className="font-devanagari text-sm leading-relaxed text-muted-foreground">
+            {dhatu.extra}
+          </p>
+        ) : null}
+      </>
+    ) : null,
+    body: q.isError ? (
+      <ErrorNote error={q.error} />
+    ) : q.data ? (
+      <Works
+        key={q.data.dhatu.id}
+        works={q.data.works}
+        title={q.data.dhatu.upadesha}
+        empty="No work on this root is indexed yet."
+      />
+    ) : (
+      <ReadingSkeleton label="Loading dhātu" />
+    )
+  };
+}
+
 export function DhatuQuickSheet({
   dhatuId,
   open,
   onOpenChange
 }: QuickSheetProps & { dhatuId: number | null }) {
   const id = useLast(dhatuId);
-  const q = useQuery({ ...dhatuQuery(id ?? 0), enabled: open && id !== null });
-  const dhatu = q.data?.dhatu;
-  const gana = dhatu ? GANA_INFO[dhatu.gana - 1] : undefined;
+  const view = useDhatuView(id, open);
   return (
     <QuickSheet
       open={open && id !== null}
       onOpenChange={onOpenChange}
       className="sm:max-w-2xl"
-      actions={
-        id !== null ? (
-          <NewTabRouteIcon
-            to="/dhatu/$id"
-            params={{ id: String(id) }}
-            label="Open dhātu page in new tab"
-            preload={false}
-          />
-        ) : null
-      }
-      header={
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            {dhatu ? (
-              <Badge variant="secondary" className="tabular-nums">
-                {dhatu.number}
-              </Badge>
-            ) : null}
-            <SheetDescription className="text-xs">Dhātu · verbal root</SheetDescription>
-          </div>
-          <SheetTitle className="deva-display text-2xl sm:text-3xl">
-            {dhatu ? (
-              <>
-                {dhatu.upadesha}{' '}
-                <span className="text-lg font-medium text-muted-foreground">{dhatu.artha}</span>
-              </>
-            ) : (
-              <span className="font-sans text-base">Dhātu</span>
-            )}
-          </SheetTitle>
-          {dhatu ? (
-            <>
-              <dl className="flex flex-wrap items-center gap-2">
-                <Fact name="Root">
-                  <span className="font-devanagari">{dhatu.root}</span>
-                </Fact>
-                {gana ? (
-                  <Fact name="Gaṇa">
-                    <GrammarTerm
-                      term={gana.sa}
-                      side="bottom"
-                      label={
-                        <>
-                          <span className="tabular-nums">{gana.gana}</span>{' '}
-                          <span className="font-devanagari">{gana.sa}</span>
-                        </>
-                      }
-                    />
-                  </Fact>
-                ) : null}
-                {dhatu.pada ? (
-                  <Fact name="Pada">
-                    <GrammarTerm
-                      term={dhatu.pada}
-                      label={lookupGrammarTerm(dhatu.pada)?.sa}
-                      side="bottom"
-                      className="font-devanagari"
-                    />
-                  </Fact>
-                ) : null}
-                {dhatu.it ? (
-                  <Fact name="Iṭ">
-                    <GrammarTerm term={dhatu.it} side="bottom" className="font-devanagari" />
-                  </Fact>
-                ) : null}
-              </dl>
-              {dhatu.extra ? (
-                <p className="font-devanagari text-sm leading-relaxed text-muted-foreground">
-                  {dhatu.extra}
-                </p>
-              ) : null}
-            </>
-          ) : null}
-        </>
-      }
-    >
-      {q.isError ? (
-        <ErrorNote error={q.error} />
-      ) : q.data ? (
-        <Works
-          key={q.data.dhatu.id}
-          works={q.data.works}
-          title={q.data.dhatu.upadesha}
-          empty="No work on this root is indexed yet."
-        />
-      ) : (
-        <ReadingSkeleton label="Loading dhātu" />
-      )}
-    </QuickSheet>
+      view={view}
+    />
   );
 }
 
@@ -407,68 +427,65 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 /* ───────────────────────────── Entry ───────────────────────────── */
 
 /** One dictionary entry in full. */
+export function useEntryView(id: number | null, enabled: boolean): QuickView {
+  const q = useQuery({ ...entryQuery(id ?? 0), enabled: enabled && id !== null });
+  const dictionary = q.data?.dictionary;
+  return {
+    page:
+      id !== null ? (
+        <NewTabRouteIcon
+          to="/entry/$id"
+          params={{ id: String(id) }}
+          label="Open entry in new tab"
+          preload={false}
+        />
+      ) : null,
+    badges: dictionary ? (
+      <>
+        <span
+          className={cn(
+            'shrink-0 rounded-md px-1.5 py-0.5 font-devanagari text-xs font-bold ring-1',
+            KIND_ACCENT[dictionary.kind].badge
+          )}
+        >
+          {dictionary.short_name}
+        </span>
+        <DirectionTag dictionary={dictionary} />
+      </>
+    ) : null,
+    description: dictionary?.name,
+    title: q.data?.entry.headword ?? <span className="font-sans text-base">Entry</span>,
+    body: q.isError ? (
+      <ErrorNote error={q.error} />
+    ) : q.data ? (
+      <div className="animate-surface flex flex-col gap-4">
+        <Senses senses={q.data.entry.senses} />
+        <DataList
+          slug={q.data.dictionary.slug}
+          data={q.data.entry.data}
+          className="border-t pt-3"
+        />
+      </div>
+    ) : (
+      <ReadingSkeleton label="Loading entry" />
+    )
+  };
+}
+
 export function EntryQuickSheet({
   entryId,
   open,
   onOpenChange
 }: QuickSheetProps & { entryId: number | null }) {
   const id = useLast(entryId);
-  const q = useQuery({ ...entryQuery(id ?? 0), enabled: open && id !== null });
-  const dictionary = q.data?.dictionary;
+  const view = useEntryView(id, open);
   return (
     <QuickSheet
       open={open && id !== null}
       onOpenChange={onOpenChange}
       className="sm:max-w-xl"
-      actions={
-        id !== null ? (
-          <NewTabRouteIcon
-            to="/entry/$id"
-            params={{ id: String(id) }}
-            label="Open entry in new tab"
-            preload={false}
-          />
-        ) : null
-      }
-      header={
-        <>
-          <div className="flex min-h-6 flex-wrap items-center gap-2">
-            {dictionary ? (
-              <>
-                <span
-                  className={cn(
-                    'shrink-0 rounded-md px-1.5 py-0.5 font-devanagari text-xs font-bold ring-1',
-                    KIND_ACCENT[dictionary.kind].badge
-                  )}
-                >
-                  {dictionary.short_name}
-                </span>
-                <DirectionTag dictionary={dictionary} />
-                <SheetDescription className="text-xs">{dictionary.name}</SheetDescription>
-              </>
-            ) : null}
-          </div>
-          <SheetTitle className="deva-display text-2xl sm:text-3xl">
-            {q.data?.entry.headword ?? <span className="font-sans text-base">Entry</span>}
-          </SheetTitle>
-        </>
-      }
-    >
-      {q.isError ? (
-        <ErrorNote error={q.error} />
-      ) : q.data ? (
-        <div className="animate-surface flex flex-col gap-4">
-          <Senses senses={q.data.entry.senses} />
-          <DataList
-            slug={q.data.dictionary.slug}
-            data={q.data.entry.data}
-            className="border-t pt-3"
-          />
-        </div>
-      ) : (
-        <ReadingSkeleton label="Loading entry" />
-      )}
-    </QuickSheet>
+      view={view}
+    />
   );
 }
 
@@ -502,15 +519,7 @@ function stemNames(stem: StemArgs | null, label?: string, stems?: string[]) {
   };
 }
 
-/** The 8 × 3 declension of a stem, by gender; each form opens its prakriyā on top. */
-export function DeclensionQuickSheet({
-  stem: stemProp,
-  label,
-  defaultLinga,
-  lingas,
-  open,
-  onOpenChange
-}: QuickSheetProps & {
+export interface DeclensionArgs {
   stem: StemArgs | null;
   /** Heading; the stem as vidyut spells it by default. */
   label?: string;
@@ -518,54 +527,64 @@ export function DeclensionQuickSheet({
   defaultLinga?: LingaId;
   /** Genders the stem has; all three by default. */
   lingas?: LingaId[];
-}) {
-  const stem = useLast(stemProp);
-  const { choices, linga, pick } = useLingaChoice(stem, lingas, defaultLinga);
+}
 
+/** The 8 × 3 declension of a stem, by gender; each form opens its prakriyā on top. */
+export function useDeclensionView(
+  { stem, label, defaultLinga, lingas }: DeclensionArgs,
+  enabled: boolean
+): QuickView {
+  const { choices, linga, pick } = useLingaChoice(stem, lingas, defaultLinga);
   const q = useQuery({
     ...subantaQuery(stem ?? { kind: 'basic', stem: '' }, linga),
-    enabled: open && stem !== null
+    enabled: enabled && stem !== null
   });
   const { name, pageStem } = stemNames(stem, label, q.data?.stems);
+  return {
+    page:
+      stem && pageStem ? (
+        <NewTabRouteIcon
+          to="/vidyut/nama"
+          search={{ stem: pageStem, linga, from: stem.kind === 'basic' ? undefined : stem }}
+          label="Open declension in new tab"
+          preload={false}
+        />
+      ) : null,
+    description: 'Declension · click a form for its derivation',
+    title: name,
+    below: <LingaPicker choices={choices} value={linga} onChange={pick} />,
+    body: q.isError ? (
+      <ErrorNote error={q.error} />
+    ) : q.data && stem ? (
+      <DeclensionTable
+        stem={stem}
+        linga={linga}
+        name={q.data.stems.join(' / ')}
+        forms={q.data.forms}
+      />
+    ) : (
+      <LoadingBlock rows={8} label="Declining" />
+    )
+  };
+}
 
+export function DeclensionQuickSheet({
+  stem: stemProp,
+  label,
+  defaultLinga,
+  lingas,
+  open,
+  onOpenChange
+}: QuickSheetProps & DeclensionArgs) {
+  const stem = useLast(stemProp);
+  const view = useDeclensionView({ stem, label, defaultLinga, lingas }, open);
   return (
     <QuickSheet
       open={open && stem !== null}
       onOpenChange={onOpenChange}
       className="sm:max-w-2xl"
-      actions={
-        stem && pageStem ? (
-          <NewTabRouteIcon
-            to="/vidyut/nama"
-            search={{ stem: pageStem, linga, from: stem.kind === 'basic' ? undefined : stem }}
-            label="Open declension in new tab"
-            preload={false}
-          />
-        ) : null
-      }
-      header={
-        <>
-          <SheetDescription className="text-xs">
-            Declension · click a form for its derivation
-          </SheetDescription>
-          <SheetTitle className="deva-display text-2xl sm:text-3xl">{name}</SheetTitle>
-          <LingaPicker choices={choices} value={linga} onChange={pick} />
-        </>
-      }
-    >
-      {q.isError ? (
-        <ErrorNote error={q.error} />
-      ) : q.data && stem ? (
-        <DeclensionTable
-          stem={stem}
-          linga={linga}
-          name={q.data.stems.join(' / ')}
-          forms={q.data.forms}
-        />
-      ) : (
-        <LoadingBlock rows={8} label="Declining" />
-      )}
-    </QuickSheet>
+      view={view}
+    />
   );
 }
 
