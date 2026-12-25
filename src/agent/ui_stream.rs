@@ -6,8 +6,9 @@
 //! the [`ReplyMeter`] when it ends.
 
 use crate::agent::gateway::{ReplyMeter, SharedMeter, StepRecord, StepUsage};
-use crate::agent::models::AgentModel;
+use crate::agent::models::{AgentModel, AgentProvider};
 use crate::agent::web_search::WEB_SEARCH_TOOL;
+use crate::gateway;
 use aisdk::core::LanguageModelStreamChunkType as Chunk;
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
@@ -185,11 +186,13 @@ impl Encoder {
     let Some(i) = self.tool_part(&id) else { return };
     // A tool result ends the step: the next model chunk opens a new one.
     self.step_has_results = true;
-    if name == WEB_SEARCH_TOOL && tool_outcome(output).is_ok() {
-      self.web_searches += 1;
-    }
     let chunk = match tool_outcome(output) {
       Ok(value) => {
+        if name == WEB_SEARCH_TOOL {
+          self.web_searches += 1;
+          // The search is a model call of its own, outside the meter.
+          self.cost += gateway::number(&value["cost"]).unwrap_or(0.0);
+        }
         self.parts[i]["state"] = "output-available".into();
         self.parts[i]["output"] = value.clone();
         json!({ "type": "tool-output-available", "toolCallId": id, "output": value })
@@ -215,7 +218,11 @@ impl Encoder {
     self.usage.reasoning_tokens += record.usage.reasoning_tokens;
 
     if !record.reasoning_items.is_empty() {
-      let details = json!({ "gateway": { "reasoning_items": record.reasoning_items } });
+      let provider_key = match self.model.provider() {
+        AgentProvider::Gateway => "gateway",
+        AgentProvider::OpenAi => "openai",
+      };
+      let details = json!({ provider_key: { "reasoning_items": record.reasoning_items } });
       let reasoning = (self.step_first_part..self.parts.len())
         .rev()
         .find(|&i| self.parts[i]["type"] == "reasoning");
@@ -557,6 +564,46 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn adds_what_web_searches_cost() {
+    let meter = SharedMeter::default();
+    let step = StepRecord {
+      cost: 0.03,
+      ..Default::default()
+    };
+    ReplyMeter::push(&meter, step);
+    let search = |id: &str, output: &str| {
+      let mut call = ToolCallInfo::new("web_search");
+      call.id(id);
+      call.input(json!({ "query": "q" }));
+      let mut result = ToolResultInfo::new("web_search");
+      result.id(id);
+      result.output(Value::String(output.into()));
+      [Chunk::ToolCallAvailable(call), Chunk::ToolCallEnd(result)]
+    };
+    let mut chunks = Vec::new();
+    chunks.extend(search("c1", r#"{"summary":"s","sources":[],"cost":0.012}"#));
+    // A failed search counts for nothing.
+    chunks.extend(search("c2", "Error: Tool error: web search failed"));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let reply = encode(
+      stream::iter(chunks),
+      "m1",
+      AgentModel::GptAstra,
+      meter,
+      CancellationToken::new(),
+      tx,
+    )
+    .await;
+    assert!((reply.metadata["cost"].as_f64().unwrap() - 0.042).abs() < 1e-9);
+    assert_eq!(reply.metadata["webSearches"], 1);
+    // Already in the totals sent when the step ends.
+    let frames = frames(&mut rx);
+    let step_end = frames.iter().find(|f| f["type"] == "message-metadata");
+    let live = step_end.unwrap()["messageMetadata"]["cost"].as_f64();
+    assert!((live.unwrap() - 0.042).abs() < 1e-9);
+  }
+
+  #[tokio::test]
   async fn stopped_reply_takes_the_charges_already_in() {
     let meter = SharedMeter::default();
     // A lookup that never answers, then one that has.
@@ -589,6 +636,43 @@ mod tests {
     .await;
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!((reply.metadata["cost"].as_f64().unwrap() - 0.06).abs() < 1e-9);
+  }
+
+  #[tokio::test]
+  async fn astra_stores_reasoning_under_openai_metadata() {
+    let meter = SharedMeter::default();
+    ReplyMeter::push(
+      &meter,
+      StepRecord {
+        cost: 0.01,
+        reasoning_items: vec![json!({ "type": "reasoning", "encrypted_content": "enc" })],
+        ..Default::default()
+      },
+    );
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let reply = encode(
+      stream::iter(vec![
+        Chunk::TextStart,
+        Chunk::TextDelta("वातालयाधीश".into()),
+        Chunk::TextEnd,
+      ]),
+      "m1",
+      AgentModel::GptAstra,
+      meter,
+      CancellationToken::new(),
+      tx,
+    )
+    .await;
+    let reasoning = reply
+      .parts
+      .iter()
+      .find(|p| p["type"] == "reasoning")
+      .unwrap();
+    assert_eq!(
+      reasoning["providerMetadata"]["openai"]["reasoning_items"][0]["encrypted_content"],
+      "enc"
+    );
+    assert!(reasoning["providerMetadata"].get("gateway").is_none());
   }
 
   #[test]

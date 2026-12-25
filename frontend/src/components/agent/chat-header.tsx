@@ -1,24 +1,37 @@
 import { useQuery } from '@tanstack/react-query';
-import { BookOpenIcon, InfoIcon } from 'lucide-react';
+import { BookOpenIcon, FeatherIcon, InfoIcon } from 'lucide-react';
 import { dictionariesQuery } from '@/lib/api/client';
-import type { AgentUIMessage } from '@/lib/agent/types';
+import type { AgentKind, AgentUIMessage } from '@/lib/agent/types';
 import { isEveryPrimary, resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
 import { DictionaryPicker } from '@/components/dict/filter';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MobileHistoryButton } from './agent-sidebar';
 import { chatTotals, formatCost, usageLine } from './chat-cost';
 import { ContextButton } from './context-dialog';
+import { PoetryInfoPopover } from './poetry/poetry-info-popover';
 
-const CAPABILITIES = [
-  'Dictionary lookup across lexicons, thesauri and English meanings',
-  'Inflected-form analysis (rāmeṇa → rāma, bhavati → bhū)',
-  'Declension, conjugation and kṛdanta tables',
-  'Dhātupāṭha roots and the works discussing them',
-  'Aṣṭādhyāyī sūtras with commentaries (Kāśikā, Nyāsa, …)',
-  'Book-order browsing of any dictionary',
-  'Web search when the answer needs broader context'
-];
+const CAPABILITIES: Record<AgentKind, string[]> = {
+  general: [
+    'Dictionary lookup across lexicons, thesauri and English meanings',
+    'Inflected-form analysis (rāmeṇa → rāma, bhavati → bhū)',
+    'Declension, conjugation and kṛdanta tables',
+    'Dhātupāṭha roots and the works discussing them',
+    'Aṣṭādhyāyī sūtras with commentaries (Kāśikā, Nyāsa, …)',
+    'Book-order browsing of any dictionary',
+    'Web search when the answer needs broader context'
+  ],
+  poetry: [
+    'Words, epithets and compounds that fit a laghu–guru pattern',
+    'Synonym swaps inside a pāda that keep its meter',
+    'Ślokas polished, rephrased or repaired to a meter',
+    'Any vibhakti and vacana, or bare stems',
+    'Meter and scansion of any verse (vṛtta, jāti, anuṣṭubh)',
+    'Every suggestion scanned by vidyut-chandas before it is shown',
+    'All the dictionary, grammar and web search tools of a Dictionary chat'
+  ]
+};
 
 function DictionariesButton() {
   const prefs = useSearchPrefs();
@@ -94,7 +107,7 @@ function DictionariesButton() {
   );
 }
 
-function InfoButton({ messages }: { messages: AgentUIMessage[] }) {
+function InfoButton({ kind, messages }: { kind: AgentKind; messages: AgentUIMessage[] }) {
   const totals = chatTotals(messages);
   const tokens = usageLine({
     inputTokens: totals.inputTokens,
@@ -124,7 +137,7 @@ function InfoButton({ messages }: { messages: AgentUIMessage[] }) {
         <div className="flex flex-col gap-1.5">
           <p className="text-sm font-semibold">What the agent can do</p>
           <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
-            {CAPABILITIES.map((capability) => (
+            {CAPABILITIES[kind].map((capability) => (
               <li key={capability} className="flex gap-1.5">
                 <span aria-hidden className="text-primary">
                   •
@@ -168,16 +181,32 @@ function InfoButton({ messages }: { messages: AgentUIMessage[] }) {
   );
 }
 
-export function ChatHeader({ title, messages }: { title: string; messages: AgentUIMessage[] }) {
+export function ChatHeader({
+  title,
+  kind,
+  messages
+}: {
+  title: string;
+  kind: AgentKind;
+  messages: AgentUIMessage[];
+}) {
   return (
     <header className="flex items-center gap-2 border-b border-border/70 px-3 py-2">
       <MobileHistoryButton />
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <h1 className="truncate text-sm font-semibold text-foreground">{title}</h1>
+        {kind === 'poetry' ? (
+          <>
+            <Badge variant="outline" className="border-saffron/40 text-saffron max-sm:hidden">
+              <FeatherIcon aria-hidden /> Poetry
+            </Badge>
+            <PoetryInfoPopover iconOnly />
+          </>
+        ) : null}
       </div>
       <DictionariesButton />
-      <ContextButton />
-      <InfoButton messages={messages} />
+      <ContextButton kind={kind} />
+      <InfoButton kind={kind} messages={messages} />
     </header>
   );
 }

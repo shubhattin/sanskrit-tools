@@ -9,6 +9,7 @@
 
 use aisdk::core::language_model::LanguageModelOptions;
 use aisdk::core::tools::ToolContext;
+use sans_dict::agent::poetry::AgentKind;
 use sans_dict::agent::prompt::system_prompt as agent_system_prompt;
 use sans_dict::agent::tools::{AgentTools, ToolCtx, agent_tools};
 use sans_dict::ai::outline::{self, Draft, Words, read_heading, read_otherwise};
@@ -890,7 +891,7 @@ fn handle_score_gloss(params: Value) -> Result<Value, String> {
 
 async fn handle_agent_init(state: &AppState, tools: &AgentTools) -> Result<Value, String> {
   let dictionaries = state.dictionaries().await.map_err(|e| e.to_string())?;
-  let prompt = agent_system_prompt(&dictionaries, &[]);
+  let prompt = agent_system_prompt(&dictionaries, &[], AgentKind::General);
   Ok(json!({
     "system_prompt": prompt,
     "tools": tools.specs,
@@ -974,11 +975,14 @@ fn handle_canon_keys(params: Value) -> Result<Value, String> {
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   let state = init_state().await?;
   kosha_ready().await.map_err(|e| e.1)?;
-  let tools = agent_tools(&ToolCtx {
-    state: state.clone(),
-    preferred_dicts: Vec::<String>::new().into(),
-    web_search: None,
-  });
+  let tools = agent_tools(
+    &ToolCtx {
+      state: state.clone(),
+      preferred_dicts: Vec::<String>::new().into(),
+      web_search: None,
+    },
+    AgentKind::General,
+  );
 
   let stdin = io::stdin();
   let mut stdout = io::stdout();

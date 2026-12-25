@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import { ApiError } from '@/lib/api/client';
-import type { AgentChat, AgentChatSummary, AgentContext, AgentUIMessage } from './types';
+import { agentKind } from './models';
+import type { AgentChat, AgentChatSummary, AgentContext, AgentKind, AgentUIMessage } from './types';
 
 async function fetchAgentJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -18,10 +19,17 @@ async function fetchAgentJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** A chat from an API older than chat kinds has none: it is a dictionary chat. */
+const withKind = <T extends AgentChatSummary>(chat: T): T => ({
+  ...chat,
+  kind: agentKind(chat.kind)
+});
+
 export function agentChatsQuery() {
   return queryOptions({
     queryKey: ['agent-chats'],
-    queryFn: () => fetchAgentJson<AgentChatSummary[]>('/api/agent/chats'),
+    queryFn: async () =>
+      (await fetchAgentJson<AgentChatSummary[]>('/api/agent/chats')).map(withKind),
     staleTime: 1000 * 30
   });
 }
@@ -29,21 +37,23 @@ export function agentChatsQuery() {
 export function agentChatQuery(id: string) {
   return queryOptions({
     queryKey: ['agent-chat', id],
-    queryFn: () =>
-      fetchAgentJson<{ chat: AgentChat; messages: AgentUIMessage[] }>(
+    queryFn: async () => {
+      const data = await fetchAgentJson<{ chat: AgentChat; messages: AgentUIMessage[] }>(
         `/api/agent/chats/${encodeURIComponent(id)}`
-      ),
+      );
+      return { ...data, chat: withKind(data.chat) };
+    },
     staleTime: 1000 * 10,
     retry: false
   });
 }
 
-/** Exactly what the model receives on every turn, for the preferred dictionaries. */
-export function agentContextQuery(dicts: string[]) {
+/** Exactly what the model receives on every turn, for the chat's kind and preferred dictionaries. */
+export function agentContextQuery(dicts: string[], kind: AgentKind = 'general') {
   return queryOptions({
-    queryKey: ['agent-context', dicts],
+    queryKey: ['agent-context', kind, dicts],
     queryFn: () => {
-      const sp = new URLSearchParams({ dicts: dicts.join(',') });
+      const sp = new URLSearchParams({ dicts: dicts.join(','), kind });
       return fetchAgentJson<AgentContext>(`/api/agent/context?${sp.toString()}`);
     },
     staleTime: 1000 * 60 * 5
@@ -51,11 +61,13 @@ export function agentContextQuery(dicts: string[]) {
 }
 
 export async function renameAgentChat(id: string, title: string): Promise<AgentChatSummary> {
-  return fetchAgentJson<AgentChatSummary>(`/api/agent/chats/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title })
-  });
+  return withKind(
+    await fetchAgentJson<AgentChatSummary>(`/api/agent/chats/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title })
+    })
+  );
 }
 
 export async function deleteAgentChat(id: string): Promise<void> {

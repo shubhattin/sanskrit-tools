@@ -1,52 +1,67 @@
-# Dictionary agent (`/agent`)
+# Dictionary & Poetry agent (`/agent`)
 
-A chat assistant that answers Sanskrit questions from this site's data: dictionaries, inflection
-tables (śabdarūpa / dhāturūpa / kṛdanta), the dhātupāṭha and the Aṣṭādhyāyī with commentaries,
-plus web search.
+A chat assistant with two modes (`kind`):
+- **`general` (Dictionary)**: answers Sanskrit questions from this site's data: dictionaries,
+  inflection tables (śabdarūpa / dhāturūpa / kṛdanta), the dhātupāṭha and the Aṣṭādhyāyī with
+  commentaries, plus web search.
+- **`poetry` (Poetry & Chandas)**: creative Sanskrit poetry partner over the same dictionaries and
+  grammar plus deterministic prosody tools (`vidyut_scan`, `find_words_by_pattern`,
+  `propose_poetry`) that verify every word, compound, verse replacement and śloka with
+  `vidyut-chandas`.
 
 - Backend: `src/agent/` (Rust, [aisdk](https://aisdk.rs) tool loop) + `src/routes/agent.rs`.
-- Models the picker offers (`AgentModel::SELECTABLE`; Vercel AI Gateway model IDs, default
-  reasoning, no effort sent): `gpt-6.1-sol` → `openai/gpt-6.1-sol` (default), `gemini-helium` →
-  `google/gemini-helium`, `gemini-4-neon` → `google/gemini-4-neon`. Retired, still known so that old
-  chats, replies and usage rows keep their names and list prices: `gpt-6-luna` →
-  `openai/gpt-6-luna` (still the chat-title model) and `claude-sonnet-5.5` →
-  `anthropic/claude-sonnet-5.5`. A turn that names a retired model runs on the default.
-- The choice is not remembered: every new chat starts on `gpt-6.1-sol`; a pick on the New chat
-  screen goes with that chat's first message, a pick in a chat applies to its next messages, and a
-  chat opens on its own last model (a retired one: the default).
-- Model calls use Vercel AI Gateway's **Responses API** (`https://ai-gateway.vercel.sh/v1/responses`;
-  `src/agent/gateway.rs`, endpoints and auth in `src/gateway.rs`). Claude (retired) is sent
+- Models the picker offers (`AgentModel::SELECTABLE`):
+  - `gpt-6.1-sol` → `openai/gpt-6.1-sol` (Vercel AI Gateway, default reasoning; default for `general`)
+  - `gpt-6.3-astra` → `gpt-6.3-astra` (OpenAI Responses API directly via `OPENAI_API_KEY`,
+    `reasoning: { effort: "high", summary: "auto" }`, `store: false`,
+    `include: ["reasoning.encrypted_content"]`, `prompt_cache_key`; default for `poetry`; available
+    in `general` too for creative and hard tasks)
+  - `gemini-helium` → `google/gemini-helium` (Vercel AI Gateway)
+  - `gemini-4-neon` → `google/gemini-4-neon` (Vercel AI Gateway)
+  Retired, still known so that old chats, replies and usage rows keep their names and list prices:
+  `gpt-6-luna` → `openai/gpt-6-luna` (still the chat-title model) and `claude-sonnet-5.5` →
+  `anthropic/claude-sonnet-5.5`. A turn that names a retired model runs on the mode's default.
+- The choice is not remembered: every new chat starts on its mode's default (`gpt-6.1-sol` for
+  `general`, `gpt-6.3-astra` for `poetry`); a pick on the New chat screen goes with that chat's
+  first message, a pick in a chat applies to its next messages, and a chat opens on its own last
+  model (a retired one: the mode's default).
+- Model calls use the **Responses API** (`src/agent/gateway.rs`): Vercel AI Gateway
+  (`https://ai-gateway.vercel.sh/v1/responses`) for gateway models and OpenAI
+  (`https://api.openai.com/v1/responses`) directly for `gpt-6.3-astra`. Claude (retired) is sent
   `providerOptions.gateway.caching = "auto"` (Anthropic caches only when asked; OpenAI and Google
   cache on their own).
-- Requests carry `session_id` (the chat id) for sticky routing to the provider holding the chat's
-  cache, and for OpenAI's models `reasoning: { summary: "auto" }` (default effort; without it no
-  reasoning text streams). GPT-6.1 Sol returns its reasoning as an `encrypted_content` item, replayed
-  between steps; its summary can be empty after short thinking. The Gemini models stream no
-  reasoning text on the gateway (measured 2026-12-25).
-- Cost per model call, first found: inline in `response.completed`, as
-  `response.provider_metadata.gateway.gatewayCost`, then `.cost` (decimal strings), then an
-  OpenRouter-style `usage.cost`; else the gateway's charge for the generation
-  (`provider_metadata.gateway.generationId`, else `response.id`; `GET /v1/generation?id=…` →
-  `data.total_cost`, looked up in the background, 3 s per try); else an estimate from the token
-  counts at the model's list prices (`AgentModel::rates`). When a lookup runs, per-step
-  `message-metadata` carries the estimate; the `finish` metadata (and the stored message) carries
-  the charges that arrived within 6 s (none waited for after Stop).
+- Gateway requests carry `session_id` (the chat id) for sticky routing; direct OpenAI requests
+  carry `prompt_cache_key` (truncated to 64 chars), `store: false`, and
+  `include: ["reasoning.encrypted_content"]`. OpenAI models receive `reasoning.summary = "auto"`
+  (with `effort: "high"` for `gpt-6.3-astra`). Encrypted reasoning items from gateway models are
+  stored under `providerMetadata.gateway.reasoning_items`; direct OpenAI ones under
+  `providerMetadata.openai.reasoning_items` (and prior-turn reasoning is dropped on direct OpenAI
+  calls), so switching models mid-chat across providers never fails decryption.
+- Cost per model call, first found:
+  - Gateway models: inline `response.provider_metadata.gateway.gatewayCost`, then `.cost`, then
+    `usage.cost`; else the gateway's `GET /v1/generation?id=…` lookup (background, 3 s per try,
+    waited up to 6 s at reply finish); else an estimate at list prices (`AgentModel::rates`).
+  - Direct OpenAI (`gpt-6.3-astra`): calculated immediately from `usage` at OpenAI's tiered list
+    prices (`≤ 272k` input tokens: $8 / $0.40 cached / $40 output per 1M; `> 272k` input tokens
+    for the whole request: $16 / $0.80 cached / $60 output per 1M).
+  - `web_search` tool calls (direct OpenAI `gpt-6-luna` + native `web_search`): return their own
+    estimated `cost` (tokens + $0.01/search), which is added into the reply's total `metadata.cost`.
 - Web search: the `web_search` function tool, through OpenAI's Responses API with its native
-  `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs; the same
-  for every chat model. Needs `OPENAI_API_KEY`.
-- Storage: `agent_chats`, `agent_messages` (AI SDK `UIMessage` parts as JSON).
-- Env: gateway auth, first found: `AI_GATEWAY_API_KEY` (local / self-hosted), the request's
-  `x-vercel-oidc-token` header (added by Vercel on every function request, so nothing to set
-  there), `VERCEL_OIDC_TOKEN` (`vercel env pull`). `OPENAI_API_KEY` only for web search; without it
-  the agent answers from the dictionaries and omits the tool.
+  `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs and its
+  estimated USD cost; the same for every chat model. Needs `OPENAI_API_KEY`.
+- Storage: `agent_chats` (including `kind`), `agent_messages` (AI SDK `UIMessage` parts as JSON).
+- Env: gateway models need `AI_GATEWAY_API_KEY` (local / self-hosted), the request's
+  `x-vercel-oidc-token` header (added by Vercel), or `VERCEL_OIDC_TOKEN`. Direct OpenAI
+  (`gpt-6.3-astra`) and `web_search` use `OPENAI_API_KEY`. Chat titles prefer the gateway and fall
+  back to direct OpenAI (`gpt-6-luna`) when only `OPENAI_API_KEY` is configured.
 
 ## HTTP
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| POST | `/api/agent/chat` | `{ id, message, model, dicts }` | UI message stream (SSE, AI SDK v5+ protocol) |
+| POST | `/api/agent/chat` | `{ id, message, model, dicts, kind? }` | UI message stream (SSE, AI SDK v5+ protocol) |
 | GET | `/api/agent/chat/{id}/stream` | – | the reply being generated, replayed from its start then live (`useChat({ resume: true })`); 204 when none runs on this instance |
-| GET | `/api/agent/context` | `dicts`=comma slugs (the reader's preferred dictionaries) | `AgentContext` |
+| GET | `/api/agent/context` | `dicts`=comma slugs, `kind`=`general`\|`poetry` | `AgentContext` |
 | GET | `/api/agent/chats` | – | `AgentChatSummary[]` (newest first, max 300) |
 | GET | `/api/agent/chats/{id}` | – | `{ chat: AgentChat, messages: AgentUIMessage[] }` (404 if unknown) |
 | PATCH | `/api/agent/chats/{id}` | `{ title }` | `AgentChatSummary` |
@@ -58,8 +73,10 @@ plus web search.
 - `message`: only the new user `UIMessage` (`{ id, role: 'user', parts: [{ type: 'text', text }] }`);
   history is loaded from the database. Resending a stored message id (regenerate) replays the
   history up to that message and replaces what followed.
-- `model`: `'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon'` (a retired id is accepted and runs on
-  `gpt-6.1-sol`; an unknown one is a 400).
+- `kind`: `'general' | 'poetry'` (optional, defaults to `'general'`). Stored when creating a new
+  chat; ignored on subsequent turns of an existing chat.
+- `model`: `'gpt-6.1-sol' | 'gpt-6.3-astra' | 'gemini-helium' | 'gemini-4-neon'` (a retired id is
+  accepted and runs on the chat mode's default; an unknown one is a 400).
 - `dicts`: the reader's preferred dictionary slugs (home-page search preference). The agent
   searches these by default; it may search any other dictionary when useful or when asked.
 - A message sent while a reply is still generating stops that reply first.
@@ -69,10 +86,12 @@ plus web search.
   polls the chat until the saved reply lands).
 
 ```ts
-type AgentModelId = 'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon';
+type AgentModelId = 'gpt-6.1-sol' | 'gpt-6.3-astra' | 'gemini-helium' | 'gemini-4-neon';
+type AgentKind = 'general' | 'poetry';
 
 interface AgentChatSummary {
   id: string; title: string;
+  kind: AgentKind;
   model: string;                  // the last turn's model: an AgentModelId, or a retired one
   streaming: boolean;
   created_at: string; updated_at: string;   // ISO
@@ -81,7 +100,7 @@ interface AgentChat extends AgentChatSummary { dicts: string[]; }
 
 interface AgentMessageMetadata {
   model?: string;                 // an AgentModelId, or a retired one in older replies
-  cost?: number;                  // USD charged (see Cost above; web searches are billed to OpenAI separately)
+  cost?: number;                  // USD charged across model calls + web_search calls
   usage?: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number;
             cacheWriteTokens?: number; reasoningTokens?: number };
   webSearches?: number;           // finished web_search tool calls in this reply
@@ -91,11 +110,13 @@ type AgentUIMessage = UIMessage<AgentMessageMetadata, never, AgentUITools>;
 
 /** Exactly what the model is given (for the Context dialog). */
 interface AgentContext {
+  kind: AgentKind;
   system_prompt: string;                    // full text, Markdown
   tools: { name: string; description: string; parameters: unknown }[];  // JSON Schema
   server_tools: { type: string; parameters: unknown }[];  // none currently
-  max_tool_calls: number;                   // per turn
-  models: { id: AgentModelId; provider_id: string }[];   // the picker's, default first
+  max_tool_calls: number;                   // 24 for general, 48 for poetry
+  models: { id: AgentModelId; provider_id: string;
+            provider: 'gateway' | 'openai'; effort?: string }[];
 }
 ```
 
@@ -116,7 +137,7 @@ sūtra → `/sutra/$id`, dictionary → `/dict/$slug`.
 type AgentUITools = {
   web_search: {                            // through OpenAI's web_search, same for every model
     input: { query: string };
-    output: { summary: string; sources: { url: string; title?: string }[] };
+    output: { summary: string; sources: { url: string; title?: string }[]; cost?: number };
   };
   search_dictionaries: {
     input: { query: string; dicts?: string[]; mode?: 'sa' | 'en'; limit?: number };
@@ -236,6 +257,63 @@ type AgentUITools = {
     output: { meter: MeterMatch | null;
               lines: { syllables: string; pattern: string; ganas: string; matras: number }[];
               also_compatible: string[]; page: string };
+  };
+  // Poetry mode only (`kind === 'poetry'`, `src/agent/poetry.rs`):
+  vidyut_scan: {
+    input: { items: string[]; target_pattern?: string; allow_padanta?: boolean;
+             left_context?: string; right_context?: string; target_meter?: string };
+    output: { target_pattern: string | null; target_meter: string | null;
+              items: { text: string; syllables: { text: string; guru: boolean }[];
+                       pattern: string; pretty: string; ganas: string; matras: number;
+                       matches_pattern: boolean | null; mismatch: string | null;
+                       boundary: { starts_with_conjunct: boolean; starts_with_vowel: boolean;
+                                   ends_with_hal_or_visarga: boolean; warnings: string[] };
+                       in_context?: { full_text: string; pattern: string;
+                                      context_preserved: boolean; meter: string | null;
+                                      note: string | null };
+                       meter?: MeterMatch | null; matches_meter?: boolean | null;
+                       lines?: { syllables: string; pattern: string; ganas: string;
+                                 matras: number }[];
+                       error?: string }[] };
+  };
+  find_words_by_pattern: {
+    input: { query: string; mode?: 'auto' | 'sa' | 'en'; pattern?: string;
+             allow_padanta?: boolean; linga?: LingaId; vibhakti?: VibhaktiId;
+             vacana?: VacanaId; limit?: number };
+    output: { query: string; mode: 'sa' | 'en'; target_pattern: string | null;
+              inflected: boolean; total_scanned: number;
+              matches: { word: string; stem: string; pattern: string; pretty: string;
+                         ganas: string; source: string; entry_id: number | null; gloss: string;
+                         starts_with_conjunct: boolean; starts_with_vowel: boolean }[];
+              near_matches: { word: string; stem: string; pattern: string; pretty: string;
+                              source: string; entry_id: number | null; gloss: string }[] };
+  };
+  propose_poetry: {
+    input: { kind: 'words' | 'replacements' | 'verses'; title: string;
+             target_pattern?: string; target_meter?: string; allow_padanta?: boolean;
+             original_text?: string; replaced_span?: string; revises_tool_call_id?: string;
+             items: { text: string; iast: string; meaning: string; vigraha?: string;
+                      grammar?: string; note?: string; full_line?: string;
+                      source_words?: string[] }[] };
+    output: { ok: boolean; errors: string[]; warnings: string[];
+              kind: 'words' | 'replacements' | 'verses'; title: string;
+              target_pattern: string | null; target_pattern_pretty: string | null;
+              target_meter: string | null; original_text: string | null;
+              replaced_span: string | null;
+              original_scansion: { meter: MeterMatch | null;
+                                   lines: { text: string; pattern: string; pretty: string;
+                                            ganas: string; matras: number }[] } | null;
+              revises_tool_call_id?: string;
+              items: { text: string; iast: string; meaning: string; vigraha: string | null;
+                       grammar: string | null; note: string | null; full_line: string | null;
+                       lines: { syllables: { text: string; guru: boolean }[]; pattern: string;
+                                pretty: string; ganas: string; matras: number }[];
+                       meter: MeterMatch | null;
+                       full_line_scansion: { pattern: string; pretty: string; ganas: string;
+                                             matras: number } | null;
+                       attestation: 'dictionary' | 'kosha' | 'compound';
+                       references: { word: string; entry_id: number; dict: string }[];
+                       boundary_warnings: string[] }[] };
   };
 };
 

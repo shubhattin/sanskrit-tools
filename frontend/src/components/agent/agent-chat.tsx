@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { AssistantMessage, ThinkingLine, UserMessage } from './agent-message';
 import { ChatHeader } from './chat-header';
-import { ChatComposer, type ComposerDraft } from './chat-composer';
+import { COMPOSER_PLACEHOLDER, ChatComposer, type ComposerDraft } from './chat-composer';
 import { ModelPicker } from './model-picker';
 import { QueuedMessages } from './queued-messages';
 import { hasPendingMessage, takePendingMessage } from './pending-message';
@@ -36,10 +36,11 @@ function hasPendingToolInput(messages: AgentUIMessage[]): boolean {
 
 export function AgentChat({ data }: { data: AgentChatData }) {
   const { chat } = data;
+  const { kind } = chat;
   const queryClient = useQueryClient();
   // This chat's own model (a retired one: the default). A change applies to this chat's next
   // messages only; nothing is remembered for other chats.
-  const [model, setModel] = useState<AgentModelId>(() => chatModel(chat.model));
+  const [model, setModel] = useState<AgentModelId>(() => chatModel(chat.model, kind));
   const modelRef = useRef(model);
   modelRef.current = model;
 
@@ -54,7 +55,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
     () =>
       new DefaultChatTransport<AgentUIMessage>({
         api: '/api/agent/chat',
-        // Only the new message (plus the per-request model/dicts): history is loaded server-side.
+        // Only the new message (plus the per-request model / dicts / kind): history is loaded server-side.
         prepareSendMessagesRequest: ({ id, messages, body }) => ({
           body: { ...body, id, message: messages.at(-1) }
         })
@@ -94,7 +95,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
     if (pending) {
       void sendMessage(
         { parts: [{ type: 'text' as const, text: pending.text }] },
-        { body: { model: modelRef.current, dicts: dictsRef.current } }
+        { body: { model: modelRef.current, dicts: dictsRef.current, kind } }
       );
     }
     // Sends the parked first message exactly once, on mount.
@@ -120,10 +121,10 @@ export function AgentChat({ data }: { data: AgentChatData }) {
       stoppedManually.current = false;
       void sendMessage(
         { parts: [{ type: 'text' as const, text }] },
-        { body: { model: modelRef.current, dicts: dictsRef.current } }
+        { body: { model: modelRef.current, dicts: dictsRef.current, kind } }
       );
     },
-    [sendMessage]
+    [sendMessage, kind]
   );
 
   const send = (draft: ComposerDraft) => {
@@ -189,7 +190,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <ChatHeader title={chat.title || 'New chat'} messages={messages} />
+      <ChatHeader title={chat.title || 'New chat'} kind={kind} messages={messages} />
       {!busy && chat.streaming ? (
         <p
           role="status"
@@ -212,7 +213,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
             lastMessageId={lastMessage?.id}
             status={status}
             error={error}
-            onRetry={() => void regenerate({ body: { model, dicts: dictsRef.current } })}
+            onRetry={() => void regenerate({ body: { model, dicts: dictsRef.current, kind } })}
           />
         )}
       </div>
@@ -228,7 +229,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
           busy={busy}
           onStop={handleStop}
           onSend={send}
-          placeholder="Ask about a word, root, sūtra…"
+          placeholder={COMPOSER_PLACEHOLDER[kind]}
           toolbar={<ModelPicker value={model} onChange={setModel} disabled={busy} />}
           editTicket={editTicket}
           autoFocus

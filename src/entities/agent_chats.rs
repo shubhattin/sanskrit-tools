@@ -11,6 +11,9 @@ pub struct Model {
   pub id: String,
   #[sea_orm(column_type = "Text")]
   pub title: String,
+  /// Agent mode (`general` | `poetry`).
+  #[sea_orm(column_type = "Text")]
+  pub kind: String,
   /// Model of the latest turn.
   #[sea_orm(column_type = "Text")]
   pub model: String,

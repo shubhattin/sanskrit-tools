@@ -4,7 +4,18 @@ export type AgentPart = AgentUIMessage['parts'][number];
 
 export type AgentToolPart<N extends keyof AgentUITools> = Extract<AgentPart, { type: `tool-${N}` }>;
 
-/** Parts shown as rows of the step trace (thinking and tool calls). */
+export type PoetryProposalPart = AgentToolPart<'propose_poetry'>;
+
+/** A `propose_poetry` draft that failed its checks: a quiet trace row, as the model retries it. */
+function isFailedPoetryPart(part: PoetryProposalPart): boolean {
+  return (
+    part.state === 'output-error' ||
+    part.state === 'output-denied' ||
+    (part.state === 'output-available' && !part.output.ok)
+  );
+}
+
+/** Parts shown as rows of the step trace (thinking, tool calls and failed poetry drafts). */
 export type StepPart =
   | Extract<AgentPart, { type: 'reasoning' }>
   | AgentToolPart<'web_search'>
@@ -18,6 +29,9 @@ export type StepPart =
   | AgentToolPart<'get_dhatu'>
   | AgentToolPart<'search_sutras'>
   | AgentToolPart<'get_sutra'>
+  | AgentToolPart<'vidyut_scan'>
+  | AgentToolPart<'find_words_by_pattern'>
+  | PoetryProposalPart
   | VidyutToolPart;
 
 export type VidyutToolName =
@@ -33,7 +47,8 @@ export type VidyutToolPart = { [N in VidyutToolName]: AgentToolPart<N> }[VidyutT
 
 export type PartGroup =
   | { kind: 'steps'; key: string; parts: AgentPart[] }
-  | { kind: 'text'; key: string; text: string };
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'poetry_proposal'; key: string; part: PoetryProposalPart };
 
 /** A finished reasoning part without text only carries encrypted reasoning for replay. */
 const isStep = (part: AgentPart): boolean =>
@@ -42,12 +57,15 @@ const isStep = (part: AgentPart): boolean =>
   (typeof part.type === 'string' && part.type.startsWith('tool-'));
 
 /**
- * Consecutive steps share one trace; text stands on its own. `step-start` parts carry no visual.
+ * Consecutive steps share one trace; text and poetry proposals (in flight or verified) stand on
+ * their own. `step-start` parts carry no visual.
  */
 export function groupParts(parts: AgentPart[]): PartGroup[] {
   const groups: PartGroup[] = [];
   parts.forEach((part, index) => {
-    if (isStep(part)) {
+    if (part.type === 'tool-propose_poetry' && !isFailedPoetryPart(part)) {
+      groups.push({ kind: 'poetry_proposal', key: part.toolCallId, part });
+    } else if (isStep(part)) {
       const last = groups.at(-1);
       if (last?.kind === 'steps') last.parts.push(part);
       else groups.push({ kind: 'steps', key: `steps-${index}`, parts: [part] });

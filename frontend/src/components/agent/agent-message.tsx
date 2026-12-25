@@ -5,6 +5,7 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { AgentMarkdown } from './agent-markdown';
 import { CopyReplyButton, ReplyCost } from './chat-cost';
 import { groupParts, messageText, type AgentPart } from './message-parts';
+import { PoetryProposalCard } from './poetry/poetry-proposal-card';
 import { ReasoningStep } from './tools/reasoning-step';
 import {
   BrowseDictionaryStep,
@@ -19,6 +20,7 @@ import {
   SearchDhatusStep,
   SearchSutrasStep
 } from './tools/dhatu-sutra-steps';
+import { FindWordsStep, PoetryProposalNeedsFixes, VidyutScanStep } from './tools/poetry-steps';
 import { UnknownToolStep } from './tools/web-sources';
 import { VidyutStep, isVidyutPart } from './tools/vidyut-steps';
 import { WebSearchStep } from './tools/web-search-step';
@@ -69,6 +71,12 @@ function ToolStep({ part, streaming }: { part: AgentPart; streaming: boolean }) 
       return <SearchSutrasStep part={part} streaming={streaming} />;
     case 'tool-get_sutra':
       return <GetSutraStep part={part} streaming={streaming} />;
+    case 'tool-vidyut_scan':
+      return <VidyutScanStep part={part} streaming={streaming} />;
+    case 'tool-find_words_by_pattern':
+      return <FindWordsStep part={part} streaming={streaming} />;
+    case 'tool-propose_poetry':
+      return <PoetryProposalNeedsFixes part={part} />;
     default:
       break;
   }
@@ -106,7 +114,7 @@ export function UserMessage({ message }: { message: AgentUIMessage }) {
   );
 }
 
-/** One agent turn: step traces and replies, in the order they happened. */
+/** One agent turn: step traces, replies and poetry proposals, in the order they happened. */
 export function AssistantMessage({
   message,
   streaming
@@ -143,6 +151,8 @@ export function AssistantMessage({
                 {group.text}
               </AgentMarkdown>
             );
+          case 'poetry_proposal':
+            return <PoetryProposalCard key={group.key} part={group.part} streaming={streaming} />;
         }
       })}
       {waiting ? <ThinkingLine /> : null}

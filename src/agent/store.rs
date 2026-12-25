@@ -21,12 +21,14 @@ pub async fn find_chat(
 pub async fn create_chat(
   db: &DatabaseConnection,
   id: &str,
+  kind: &str,
   model: &str,
   dicts: &[String],
 ) -> Result<agent_chats::Model, DbErr> {
   agent_chats::Entity::insert(agent_chats::ActiveModel {
     id: Set(id.to_string()),
     title: Set(String::new()),
+    kind: Set(kind.to_string()),
     model: Set(model.to_string()),
     dicts: Set(dicts.to_vec()),
     ..Default::default()

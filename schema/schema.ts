@@ -252,7 +252,9 @@ export const agentChats = pgTable(
     /** Same id `useChat` uses on the client. */
     id: text().primaryKey(),
     title: text().notNull().default(''),
-    /** Model of the latest turn (`gemini-helium` | `gpt-6-luna` | `claude-sonnet-5.5`); can change mid-chat. */
+    /** Agent mode (`general` | `poetry`). */
+    kind: text().notNull().default('general'),
+    /** Model of the latest turn (`gpt-6.1-sol` | `gpt-6.3-astra` | `gemini-helium` | `gemini-4-neon`); can change mid-chat. */
     model: text().notNull(),
     /** Dictionary slugs the agent searches by default (the reader's search preference). */
     dicts: text().array().notNull().default(sql`'{}'::text[]`),
