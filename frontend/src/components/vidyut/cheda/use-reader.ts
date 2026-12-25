@@ -12,6 +12,7 @@ import {
   translateEvents,
   type AiAsk,
   type AiEffort,
+  type AiModel,
   type AiEvent,
   type AnvayaWord,
   type ChedaPassage,
@@ -192,20 +193,21 @@ export const messageOf = (e: unknown) =>
   e instanceof ApiError ? e.message : 'The AI could not be reached';
 
 /**
- * The AI's reading of the passages in `lang`, thought over as long as `effort` says. With
+ * The AI's reading of the passages in `lang` by `model`, thought over as long as `effort` says. With
  * `enabled`, the first [`AI_STEP`] are read and whatever was read before is fetched; `read` goes on
  * from there.
  */
 export function useAiReading(
   passages: Passage[],
   lang: GlossLang,
+  model: AiModel,
   effort: AiEffort,
   enabled: boolean
 ) {
   const qc = useQueryClient();
-  const ask = useMemo<AiAsk>(() => ({ lang, effort }), [lang, effort]);
+  const ask = useMemo<AiAsk>(() => ({ lang, model, effort }), [lang, model, effort]);
   const [state, dispatch] = useReducer(reduce, EMPTY);
-  /** Ends every stream of this text, language and effort. */
+  /** Ends every stream of this text, language, model and effort. */
   const session = useRef<AbortController | null>(null);
   /** The reading now running (Stop ends it alone). */
   const run = useRef<AbortController | null>(null);
@@ -271,7 +273,7 @@ export function useAiReading(
       await Promise.all(Array.from({ length: STREAMS }, work));
       within.signal.removeEventListener('abort', stop);
       if (run.current === mine) run.current = null;
-      // A new text, language or effort has started its own.
+      // A new text, language, model or effort has started its own.
       if (within.signal.aborted) return false;
       dispatch({ do: 'stop', error });
       return !open.size;

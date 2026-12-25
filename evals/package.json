@@ -1,0 +1,13 @@
+{
+  "name": "sans-dict-evals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build-dataset": "bun run src/build-dataset.ts",
+    "rebuild-derived": "bun run src/rebuild-derived-v1.ts",
+    "run": "bun run src/run.ts",
+    "report": "bun run src/report.ts",
+    "check": "../frontend/node_modules/.bin/tsc -p tsconfig.json --noEmit"
+  }
+}

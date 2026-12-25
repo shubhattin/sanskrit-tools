@@ -17,3 +17,7 @@ frontend/dist
 # vidyut-test: downloaded data + build output (kept on disk across branch switches)
 /vidyut-test/data/
 /vidyut-test/target/
+
+# evals: raw API caches & private holdouts stay local; curated datasets & dated summaries are committed
+/evals/.cache/
+/evals/datasets/private/

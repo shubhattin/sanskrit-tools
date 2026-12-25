@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckIcon, CopyIcon, InfoIcon } from 'lucide-react';
-import { AGENT_MODELS } from '@/lib/agent/models';
+import { modelLabel } from '@/lib/agent/models';
 import type { AgentMessageMetadata, AgentUIMessage } from '@/lib/agent/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
@@ -92,7 +92,7 @@ export function ReplyCost({ metadata }: { metadata: AgentMessageMetadata | undef
       <PopoverContent align="start" className="flex w-60 flex-col gap-1 text-xs">
         <span>
           Cost {formatCost(metadata.cost)}
-          {metadata.model ? ` · ${AGENT_MODELS[metadata.model]?.label ?? metadata.model}` : null}
+          {metadata.model ? ` · ${modelLabel(metadata.model)}` : null}
         </span>
         {tokens ? <span className="text-muted-foreground tabular-nums">{tokens}</span> : null}
         {metadata.webSearches ? (

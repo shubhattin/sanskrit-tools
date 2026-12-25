@@ -223,32 +223,48 @@ pub fn text_input(before: &[String], passages: &[(usize, &str)]) -> String {
 }
 
 /// Most readings of a chunk put to the model, and the least likely one worth its tokens.
-const MAX_READINGS: usize = 4;
-const MIN_LIKELIHOOD: f32 = 0.04;
+pub const MAX_READINGS: usize = 4;
+pub const MIN_LIKELIHOOD: f32 = 0.04;
 
 /// The readings of a chunk the model sees, in order (a letter is an index): the first ones that are
 /// likely enough, and always cheda's. It weighs how words follow each other, which the optimizer
 /// cannot, so it can be right where the ranking has it far down; if need be it takes the last place.
-fn offered(readings: &[Reading]) -> Vec<&Reading> {
+pub fn offered_with(
+  readings: &[Reading],
+  max_readings: usize,
+  min_likelihood: f32,
+) -> Vec<&Reading> {
+  let max_readings = max_readings.max(1);
   let likely = readings
     .iter()
-    .take(MAX_READINGS)
-    .take_while(|r| r.likelihood >= MIN_LIKELIHOOD)
+    .take(max_readings)
+    .take_while(|r| r.likelihood >= min_likelihood)
     .count();
   let mut out: Vec<&Reading> = readings.iter().take(likely.max(1)).collect();
   if !out.iter().any(|r| r.cheda)
     && let Some(cheda) = readings.iter().find(|r| r.cheda)
   {
-    out.truncate(MAX_READINGS - 1);
+    out.truncate(max_readings.saturating_sub(1));
     out.push(cheda);
   }
   out
 }
 
+pub fn offered(readings: &[Reading]) -> Vec<&Reading> {
+  offered_with(readings, MAX_READINGS, MIN_LIKELIHOOD)
+}
+
 /// Each word of the offered readings once, with the analyses it has in any of them.
-fn listed(readings: &[Reading]) -> Vec<(&str, Vec<&PadaInfo>)> {
+pub fn listed_with(
+  readings: &[Reading],
+  max_readings: usize,
+  min_likelihood: f32,
+) -> Vec<(&str, Vec<&PadaInfo>)> {
   let mut out: Vec<(&str, Vec<&PadaInfo>)> = Vec::new();
-  for p in offered(readings).into_iter().flat_map(|r| &r.parts) {
+  for p in offered_with(readings, max_readings, min_likelihood)
+    .into_iter()
+    .flat_map(|r| &r.parts)
+  {
     let at = match out.iter().position(|(w, _)| *w == p.text) {
       Some(i) => i,
       None => {
@@ -265,14 +281,25 @@ fn listed(readings: &[Reading]) -> Vec<(&str, Vec<&PadaInfo>)> {
   out
 }
 
-/// One chunk's candidates.
-pub fn describe_chunk(out: &mut String, passage: usize, chunk: usize, text: &str, r: &[Reading]) {
+/// One chunk's candidates with custom pruning thresholds (for offline evaluation sweeps).
+pub fn describe_chunk_with(
+  out: &mut String,
+  passage: usize,
+  chunk: usize,
+  text: &str,
+  r: &[Reading],
+  max_readings: usize,
+  min_likelihood: f32,
+) {
   let _ = writeln!(out, "#{passage}.{chunk} {text}");
-  for (i, reading) in offered(r).iter().enumerate() {
+  for (i, reading) in offered_with(r, max_readings, min_likelihood)
+    .iter()
+    .enumerate()
+  {
     let words: Vec<&str> = reading.parts.iter().map(|p| p.text.as_str()).collect();
     let _ = writeln!(out, "{}: {}", (b'A' + i as u8) as char, words.join(" + "));
   }
-  for (word, analyses) in listed(r) {
+  for (word, analyses) in listed_with(r, max_readings, min_likelihood) {
     let list: Vec<String> = analyses
       .iter()
       .enumerate()
@@ -285,6 +312,11 @@ pub fn describe_chunk(out: &mut String, passage: usize, chunk: usize, text: &str
     };
     let _ = writeln!(out, " {word}: {list}");
   }
+}
+
+/// One chunk's candidates.
+pub fn describe_chunk(out: &mut String, passage: usize, chunk: usize, text: &str, r: &[Reading]) {
+  describe_chunk_with(out, passage, chunk, text, r, MAX_READINGS, MIN_LIKELIHOOD);
 }
 
 /// A chunk already read, for a meaning in another language.
@@ -335,7 +367,7 @@ const LAKARAS: [(&str, LakaraId); 10] = [
 ];
 
 /// `m2pl`, `lan 2sg`, `lat 3sg karmani`, `ind`.
-fn write_tag(tag: PadaTag) -> String {
+pub fn write_tag(tag: PadaTag) -> String {
   match tag {
     PadaTag::Avyaya => "ind".into(),
     PadaTag::Subanta(l, v, n) => {
@@ -669,17 +701,19 @@ fn pausal(chunk: &str) -> String {
   to_deva(&final_variants(&slp1).into_iter().next().unwrap_or(slp1))
 }
 
-/// The chunk as the model read it. `own` makes a [`Part`] of a word that is not among the
-/// candidates. None when the answer does not fit the chunk.
-pub fn resolve(
+/// The chunk as the model read it, using custom candidate pruning thresholds.
+pub fn resolve_with(
   chunk: &str,
   readings: &[Reading],
   reading: Option<usize>,
   words: Vec<WordLine>,
   own: impl Fn(&str) -> Option<Part>,
+  max_readings: usize,
+  min_likelihood: f32,
 ) -> Option<AiChunk> {
   // One analysis for a reading of several words: it means the chunk as one compound.
-  let several = |i: usize| offered(readings).get(i).is_some_and(|r| r.parts.len() > 1);
+  let offered_list = offered_with(readings, max_readings, min_likelihood);
+  let several = |i: usize| offered_list.get(i).is_some_and(|r| r.parts.len() > 1);
   let (reading, words) = match <[WordLine; 1]>::try_from(words) {
     Ok([w]) if reading.is_some_and(several) && matches!(w.pick, Pick::Stated(..)) => {
       let word = Some(pausal(chunk));
@@ -689,7 +723,7 @@ pub fn resolve(
     Err(words) => (reading, words),
   };
   let mut parts: Vec<Part> = match reading {
-    Some(i) => offered(readings).get(i)?.parts.clone(),
+    Some(i) => offered_list.get(i)?.parts.clone(),
     None => {
       let parts: Vec<Part> = words
         .iter()
@@ -707,7 +741,7 @@ pub fn resolve(
       parts
     }
   };
-  let listed = listed(readings);
+  let listed = listed_with(readings, max_readings, min_likelihood);
   let mut fields = words.into_iter();
   let words: Vec<AiWord> = parts
     .iter_mut()
@@ -759,6 +793,26 @@ pub fn resolve(
     parts: (!readings.iter().any(same)).then_some(parts),
     words,
   })
+}
+
+/// The chunk as the model read it. `own` makes a [`Part`] of a word that is not among the
+/// candidates. None when the answer does not fit the chunk.
+pub fn resolve(
+  chunk: &str,
+  readings: &[Reading],
+  reading: Option<usize>,
+  words: Vec<WordLine>,
+  own: impl Fn(&str) -> Option<Part>,
+) -> Option<AiChunk> {
+  resolve_with(
+    chunk,
+    readings,
+    reading,
+    words,
+    own,
+    MAX_READINGS,
+    MIN_LIKELIHOOD,
+  )
 }
 
 #[cfg(test)]

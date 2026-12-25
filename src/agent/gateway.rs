@@ -188,7 +188,7 @@ impl GatewayChat {
       );
     }
     // The models reason at their default effort: only explicit requests (chat titles) set one.
-    // GPT-6 Luna streams no reasoning text unless asked for a summary.
+    // OpenAI's models stream no reasoning text unless asked for a summary.
     if options.reasoning_effort.is_none() && self.model.wants_reasoning_summary() {
       body.insert("reasoning".into(), json!({ "summary": "auto" }));
     }

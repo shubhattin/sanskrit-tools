@@ -78,6 +78,7 @@ impl From<agent_chats::Model> for ChatSummary {
 struct ChatBody {
   id: String,
   message: UiMessage,
+  /// Any known model; a retired one runs on the default ([`AgentModel::for_chat`]).
   model: AgentModel,
   #[serde(default)]
   dicts: Vec<String>,
@@ -95,7 +96,7 @@ async fn chat(
   let request = TurnRequest {
     chat_id: body.id,
     message: body.message,
-    model: body.model,
+    model: body.model.for_chat(),
     dicts: body.dicts,
     gateway,
   };

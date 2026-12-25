@@ -5,12 +5,15 @@
 import type { UIMessage } from 'ai';
 import type { Dhatu, ParadigmTable } from '@/lib/api/types';
 
-export type AgentModelId = 'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5';
+/** The models the picker offers. Saved chats and replies may name retired ones too
+ * (`gpt-6-luna`, `claude-sonnet-5.5`), hence `string` there. */
+export type AgentModelId = 'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon';
 
 export interface AgentChatSummary {
   id: string;
   title: string;
-  model: AgentModelId;
+  /** The model of its last turn; may be a retired one. */
+  model: string;
   streaming: boolean;
   /** ISO timestamps. */
   created_at: string;
@@ -22,7 +25,8 @@ export interface AgentChat extends AgentChatSummary {
 }
 
 export interface AgentMessageMetadata {
-  model?: AgentModelId;
+  /** May be a retired model. */
+  model?: string;
   /** USD charged for the reply's model calls, as the gateway / provider reports it (estimated at list prices when it does not); web searches are billed to OpenAI separately. */
   cost?: number;
   usage?: {

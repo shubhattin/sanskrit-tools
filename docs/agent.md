@@ -5,15 +5,24 @@ tables (śabdarūpa / dhāturūpa / kṛdanta), the dhātupāṭha and the Aṣ�
 plus web search.
 
 - Backend: `src/agent/` (Rust, [aisdk](https://aisdk.rs) tool loop) + `src/routes/agent.rs`.
-- Models (Vercel AI Gateway model IDs, default reasoning, no reasoning parameter sent):
-  `gemini-helium` → `google/gemini-helium` (default), `gpt-6-luna` → `openai/gpt-6-luna`,
-  `claude-sonnet-5.5` → `anthropic/claude-sonnet-5.5`.
+- Models the picker offers (`AgentModel::SELECTABLE`; Vercel AI Gateway model IDs, default
+  reasoning, no effort sent): `gpt-6.1-sol` → `openai/gpt-6.1-sol` (default), `gemini-helium` →
+  `google/gemini-helium`, `gemini-4-neon` → `google/gemini-4-neon`. Retired, still known so that old
+  chats, replies and usage rows keep their names and list prices: `gpt-6-luna` →
+  `openai/gpt-6-luna` (still the chat-title model) and `claude-sonnet-5.5` →
+  `anthropic/claude-sonnet-5.5`. A turn that names a retired model runs on the default.
+- The choice is not remembered: every new chat starts on `gpt-6.1-sol`; a pick on the New chat
+  screen goes with that chat's first message, a pick in a chat applies to its next messages, and a
+  chat opens on its own last model (a retired one: the default).
 - Model calls use Vercel AI Gateway's **Responses API** (`https://ai-gateway.vercel.sh/v1/responses`;
-  `src/agent/gateway.rs`, endpoints and auth in `src/gateway.rs`). Claude is sent
-  `providerOptions.gateway.caching = "auto"` (Anthropic caches only when asked).
+  `src/agent/gateway.rs`, endpoints and auth in `src/gateway.rs`). Claude (retired) is sent
+  `providerOptions.gateway.caching = "auto"` (Anthropic caches only when asked; OpenAI and Google
+  cache on their own).
 - Requests carry `session_id` (the chat id) for sticky routing to the provider holding the chat's
-  cache, and for GPT-6 Luna `reasoning: { summary: "auto" }` (default effort; without it no
-  reasoning text streams).
+  cache, and for OpenAI's models `reasoning: { summary: "auto" }` (default effort; without it no
+  reasoning text streams). GPT-6.1 Sol returns its reasoning as an `encrypted_content` item, replayed
+  between steps; its summary can be empty after short thinking. The Gemini models stream no
+  reasoning text on the gateway (measured 2026-12-25).
 - Cost per model call, first found: inline in `response.completed`, as
   `response.provider_metadata.gateway.gatewayCost`, then `.cost` (decimal strings), then an
   OpenRouter-style `usage.cost`; else the gateway's charge for the generation
@@ -24,7 +33,7 @@ plus web search.
   the charges that arrived within 6 s (none waited for after Stop).
 - Web search: the `web_search` function tool, through OpenAI's Responses API with its native
   `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs; the same
-  for both chat models. Needs `OPENAI_API_KEY`.
+  for every chat model. Needs `OPENAI_API_KEY`.
 - Storage: `agent_chats`, `agent_messages` (AI SDK `UIMessage` parts as JSON).
 - Env: gateway auth, first found: `AI_GATEWAY_API_KEY` (local / self-hosted), the request's
   `x-vercel-oidc-token` header (added by Vercel on every function request, so nothing to set
@@ -49,7 +58,8 @@ plus web search.
 - `message`: only the new user `UIMessage` (`{ id, role: 'user', parts: [{ type: 'text', text }] }`);
   history is loaded from the database. Resending a stored message id (regenerate) replays the
   history up to that message and replaces what followed.
-- `model`: `'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5'`.
+- `model`: `'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon'` (a retired id is accepted and runs on
+  `gpt-6.1-sol`; an unknown one is a 400).
 - `dicts`: the reader's preferred dictionary slugs (home-page search preference). The agent
   searches these by default; it may search any other dictionary when useful or when asked.
 - A message sent while a reply is still generating stops that reply first.
@@ -59,16 +69,18 @@ plus web search.
   polls the chat until the saved reply lands).
 
 ```ts
-type AgentModelId = 'gemini-helium' | 'gpt-6-luna' | 'claude-sonnet-5.5';
+type AgentModelId = 'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon';
 
 interface AgentChatSummary {
-  id: string; title: string; model: AgentModelId; streaming: boolean;
+  id: string; title: string;
+  model: string;                  // the last turn's model: an AgentModelId, or a retired one
+  streaming: boolean;
   created_at: string; updated_at: string;   // ISO
 }
 interface AgentChat extends AgentChatSummary { dicts: string[]; }
 
 interface AgentMessageMetadata {
-  model?: AgentModelId;
+  model?: string;                 // an AgentModelId, or a retired one in older replies
   cost?: number;                  // USD charged (see Cost above; web searches are billed to OpenAI separately)
   usage?: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number;
             cacheWriteTokens?: number; reasoningTokens?: number };
@@ -83,7 +95,7 @@ interface AgentContext {
   tools: { name: string; description: string; parameters: unknown }[];  // JSON Schema
   server_tools: { type: string; parameters: unknown }[];  // none currently
   max_tool_calls: number;                   // per turn
-  models: { id: AgentModelId; provider_id: string }[];
+  models: { id: AgentModelId; provider_id: string }[];   // the picker's, default first
 }
 ```
 
@@ -102,7 +114,7 @@ sūtra → `/sutra/$id`, dictionary → `/dict/$slug`.
 
 ```ts
 type AgentUITools = {
-  web_search: {                            // through OpenAI's web_search, same for both models
+  web_search: {                            // through OpenAI's web_search, same for every model
     input: { query: string };
     output: { summary: string; sources: { url: string; title?: string }[] };
   };

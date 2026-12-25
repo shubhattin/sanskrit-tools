@@ -21,7 +21,7 @@ use crate::ai::reading::{
   self, AiChunk, AiPassage, AiWord, GlossLang, Line, align_anvaya, read_key, translation_key,
 };
 use crate::ai::usage::Ledger;
-use crate::ai::{self, AiError, Effort, Shelf};
+use crate::ai::{self, AiError, AiModel, Effort, Shelf};
 use crate::auth::AuthUser;
 use crate::gateway::GatewayAuth;
 use crate::state::AppState;
@@ -265,6 +265,9 @@ pub struct AiChedaRequest {
   /// How long the model thinks. Each effort has its own readings.
   #[serde(default)]
   effort: Effort,
+  /// Which model reads. Each has its own readings; none named: the server's default.
+  #[serde(default)]
+  model: Option<AiModel>,
   /// Only what was read before: no model call.
   #[serde(default)]
   cached_only: bool,
@@ -379,7 +382,7 @@ pub async fn ai_cheda(
       MAX_PASSAGES
     },
   )?;
-  let model = ai::model();
+  let model = ai::model_for(r.model);
   let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let key = |lang, p: usize| read_key(&model, lang, r.effort, &texts[p]);
@@ -775,6 +778,9 @@ pub struct AiTranslateRequest {
   /// How long the model thinks. Each effort has its own translations.
   #[serde(default)]
   effort: Effort,
+  /// Which model translates. Each has its own translations; none named: the server's default.
+  #[serde(default)]
+  model: Option<AiModel>,
 }
 
 #[utoipa::path(
@@ -798,7 +804,7 @@ pub async fn ai_translate(
   Json(r): Json<AiTranslateRequest>,
 ) -> Result<Response, ApiError> {
   check_passages(&r.passages, MAX_PASSAGES)?;
-  let model = ai::model();
+  let model = ai::model_for(r.model);
   let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let keys: Vec<String> = texts
@@ -896,6 +902,9 @@ pub struct AiOutlineRequest {
   /// How long the model thinks: also the effort they were read with. Each has its own outlines.
   #[serde(default)]
   effort: Effort,
+  /// Which model lays them out: also the one that read them. Each has its own outlines.
+  #[serde(default)]
+  model: Option<AiModel>,
   /// Only outlines made before: no model call.
   #[serde(default)]
   cached_only: bool,
@@ -936,7 +945,7 @@ pub async fn ai_outline(
     MAX_PASSAGES
   };
   check_passages(&r.passages, most)?;
-  let model = ai::model();
+  let model = ai::model_for(r.model);
   let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
   let reading_keys: Vec<String> = texts
@@ -1145,6 +1154,24 @@ mod tests {
       assert_eq!(r.effort, is);
     }
     assert_eq!(effort(r#"{"passages":[],"effort":"max"}"#), None);
+  }
+
+  #[test]
+  fn requests_may_name_a_model() {
+    let model = |body: &str| {
+      let r: AiChedaRequest = serde_json::from_str(body).unwrap();
+      let t: AiTranslateRequest = serde_json::from_str(body).unwrap();
+      let o: AiOutlineRequest = serde_json::from_str(body).unwrap();
+      assert!(r.model == t.model && t.model == o.model);
+      r.model
+    };
+    assert_eq!(model(r#"{"passages":[]}"#), None);
+    for m in AiModel::ALL {
+      let body = format!(r#"{{"passages":[],"model":"{}"}}"#, m.id());
+      assert_eq!(model(&body), Some(m));
+    }
+    let retired = r#"{"passages":[],"model":"gpt-6-luna"}"#;
+    assert!(serde_json::from_str::<AiChedaRequest>(retired).is_err());
   }
 
   #[test]

@@ -441,7 +441,7 @@ fn known_probes(keys: HashSet<String>) -> HashMap<String, Vec<String>> {
 
 /// Which of these keys (SLP1 letters) are headwords or inflected forms in the dictionaries, with
 /// their nasals spelled either way (संचार / सञ्चार, वनं / वनम्).
-pub(super) async fn known_keys(
+pub async fn known_keys(
   state: &AppState,
   keys: HashSet<String>,
 ) -> Result<HashSet<String>, ApiError> {
@@ -461,10 +461,10 @@ pub(super) async fn known_keys(
   )
 }
 
-pub(super) const READINGS: usize = 5;
+pub const READINGS: usize = 5;
 
 /// vidyut's kosha + cheda, decompressed on first use (off the async workers).
-pub(super) async fn kosha_ready() -> Result<(), ApiError> {
+pub async fn kosha_ready() -> Result<(), ApiError> {
   tokio::task::spawn_blocking(kosha::load)
     .await
     .map_err(|e| ApiError::internal(format!("kosha: {e}")))

@@ -4,6 +4,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { ApiError, fetchJson } from '@/lib/api/client';
 import type {
   AiEvent,
+  AiModel,
   AiOutline,
   AiPassage,
   ChangeChedaText,
@@ -17,6 +18,7 @@ import { FOREVER, post } from './api';
 
 export type {
   AiEvent,
+  AiModel,
   AiOutline,
   AiPassage,
   AnvayaWord,
@@ -57,10 +59,19 @@ export type AiEffort = Effort;
 export const DEFAULT_EFFORT: AiEffort = 'low';
 
 export const AI_EFFORTS: { id: AiEffort; label: string; hint: string }[] = [
-  { id: 'minimal', label: 'Minimal', hint: 'Fastest, no thinking' },
+  { id: 'minimal', label: 'Minimal', hint: 'Fastest, least thinking' },
   { id: 'low', label: 'Low', hint: 'Balanced (default)' },
   { id: 'medium', label: 'Medium', hint: 'Deeper, slower' },
   { id: 'high', label: 'High', hint: 'Deepest, slowest' }
+];
+
+/** Which model reads (mirror of `AiModel` in `src/ai/mod.rs`); each has its own answers. */
+export const DEFAULT_AI_MODEL: AiModel = 'gpt-6.1-sol';
+
+export const AI_MODELS: { id: AiModel; label: string; hint: string }[] = [
+  { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', hint: 'Careful, steady readings (default)' },
+  { id: 'gemini-helium', label: 'Gemini 4 Helium', hint: 'Fast and economical' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', hint: 'Deepest reasoning, costs the most' }
 ];
 
 /** vidyut's reading of some passages. */
@@ -113,6 +124,7 @@ export interface AiReadRequest {
   before?: string[];
   lang: GlossLang;
   effort?: AiEffort;
+  model?: AiModel;
   cached_only?: boolean;
   /** Reads the passages anew, whatever was said of them before (admins). */
   force?: boolean;
@@ -121,27 +133,40 @@ export interface AiReadRequest {
 export const readEvents = (body: AiReadRequest, signal: AbortSignal) =>
   events('/ai/cheda', body, signal);
 export const translateEvents = (
-  body: { passages: string[]; before?: string[]; lang: GlossLang; effort?: AiEffort },
+  body: {
+    passages: string[];
+    before?: string[];
+    lang: GlossLang;
+    effort?: AiEffort;
+    model?: AiModel;
+  },
   signal: AbortSignal
 ) => events('/ai/translate', body, signal);
 /** Of passages the AI has read in `lang`. */
 export const outlineEvents = (
-  body: { passages: string[]; lang: GlossLang; effort?: AiEffort; cached_only?: boolean },
+  body: {
+    passages: string[];
+    lang: GlossLang;
+    effort?: AiEffort;
+    model?: AiModel;
+    cached_only?: boolean;
+  },
   signal: AbortSignal
 ) => events('/ai/outline', body, signal);
 
 /** What an answer of the AI depends on beside the passage. */
 export interface AiAsk {
   lang: GlossLang;
+  model: AiModel;
   effort: AiEffort;
 }
 
 /** What the AI already said of a passage in this session. */
 const memoryKey = (
   what: 'passage' | 'translation' | 'outline',
-  { lang, effort }: AiAsk,
+  { lang, model, effort }: AiAsk,
   passage: string
-) => ['vidyut', 'ai', what, lang, effort, passage] as const;
+) => ['vidyut', 'ai', what, lang, model, effort, passage] as const;
 
 function keep(qc: QueryClient, key: ReturnType<typeof memoryKey>, value: unknown) {
   qc.setQueryDefaults(['vidyut', 'ai'], FOREVER);

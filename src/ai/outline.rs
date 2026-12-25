@@ -137,6 +137,22 @@ impl Numbered {
 pub struct Words(Vec<Numbered>);
 
 impl Words {
+  pub fn len(&self) -> usize {
+    self.0.len()
+  }
+
+  pub fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
+  pub fn summary(&self) -> Vec<(String, String, String)> {
+    self
+      .0
+      .iter()
+      .map(|w| (w.text(), w.key.clone(), w.gloss.clone()))
+      .collect()
+  }
+
   pub fn of(reading: &AiPassage) -> Self {
     let mut out: Vec<Numbered> = Vec::new();
     for (c, chunk) in reading.chunks.iter().enumerate() {
@@ -212,6 +228,11 @@ impl Draft {
       written,
       outline: AiOutline::default(),
     }
+  }
+
+  /// How many words in the passage have been placed so far.
+  pub fn placed_count(&self) -> usize {
+    self.used.iter().filter(|u| **u).count()
   }
 
   /// Most of the passage has its place.

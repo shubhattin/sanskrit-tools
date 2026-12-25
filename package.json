@@ -22,6 +22,10 @@
 		"db:dump": "bash scripts/db-dump.sh",
 		"data:backup": "bash scripts/backup-data.sh",
 		"start": "STATIC_DIR=frontend/.output/public cargo run --release --bin main",
-		"db:push": "bun run --cwd schema migration:push"
+		"db:push": "bun run --cwd schema migration:push",
+		"eval:bridge": "cargo build --bin eval-bridge",
+		"eval:dataset": "bun run evals/src/build-dataset.ts",
+		"eval:run": "bun run evals/src/run.ts",
+		"eval:report": "bun run evals/src/report.ts"
 	}
 }

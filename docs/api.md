@@ -236,6 +236,7 @@ interface Reading { parts: Part[];
   cheda: boolean;              // cheda's segmentation
   likelihood: number }         // share among the chunk's readings (they add up to 1); a rough ranking
 type Effort = 'minimal'|'low'|'medium'|'high';               // how long the AI thinks
+type AiModel = 'gpt-6.1-sol'|'gemini-helium'|'gemini-4-neon'; // which model reads (Cheda)
 interface ChunkSplit { chunk: string;
   aksharas: { varnas: { text: string; at: number }[] }[];   // the chunk's sounds, for split-at
   readings: Reading[];        // the optimizer's best whole readings and cheda's (max 5), likeliest first
@@ -294,8 +295,8 @@ Ambuda's py-0.4.0 release, committed as zstd copies (`src/vidyut/data/{kosha,che
 needs it, any Sanskrit search included (~0.35 s, ~250 MB RAM, once per process). Loading from bytes and a cheda scoring fix come from our vidyut fork
 (github.com/shubhattin/vidyut).
 
-AI picks (`src/ai/mod.rs`, `/api/vidyut/ai/{meter,join}`): `google/gemini-helium` (override with
-`VIDYUT_AI_MODEL`) with `low` reasoning through Vercel AI Gateway's Chat Completions API
+AI picks (`src/ai/mod.rs`, `/api/vidyut/ai/{meter,join}`): `openai/gpt-6.1-sol` (override with
+`VIDYUT_AI_MODEL`, which is also what a Cheda request that names no `model` gets) with `low` reasoning through Vercel AI Gateway's Chat Completions API
 (`https://ai-gateway.vercel.sh/v1/chat/completions`; auth: `AI_GATEWAY_API_KEY`, else the request's
 `x-vercel-oidc-token`, else `VERCEL_OIDC_TOKEN`), one call per request, the reply forced into a strict JSON schema. Reading whole
 texts is described under Cheda below; the rules here hold for both.
@@ -371,9 +372,9 @@ interface ChedaText extends ChedaTextSummary { text: string;
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/api/vidyut/cheda` | `{ passages: string[] }` (1–12, each ≤ 80 words, together ≤ 400) | `ChedaPassage[]` (public, no AI) |
-| POST | `/api/vidyut/ai/cheda` | `{ passages, before?: string[], lang?, effort?: Effort, cached_only?, force? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login; `force`: admin) |
-| POST | `/api/vidyut/ai/translate` | `{ passages, before?, lang?, effort? }` (1–12) | `AiEvent` stream (login) |
-| POST | `/api/vidyut/ai/outline` | `{ passages, lang?, effort?, cached_only? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login) |
+| POST | `/api/vidyut/ai/cheda` | `{ passages, before?: string[], lang?, effort?: Effort, model?: AiModel, cached_only?, force? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login; `force`: admin) |
+| POST | `/api/vidyut/ai/translate` | `{ passages, before?, lang?, effort?, model? }` (1–12) | `AiEvent` stream (login) |
+| POST | `/api/vidyut/ai/outline` | `{ passages, lang?, effort?, model?, cached_only? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login) |
 | GET / POST | `/api/vidyut/texts` | POST `{ text, lang? }` | `ChedaTextSummary[]` / `ChedaText` (admin) |
 | GET / PATCH / DELETE | `/api/vidyut/texts/{id}` | PATCH any of `{ title, text, lang, pinned, choices }` | `ChedaText` / `{ deleted }` (admin) |
 
@@ -384,11 +385,17 @@ interface ChedaText extends ChedaTextSummary { text: string;
   (`#0.3 A | 0 from humility | 0 attains`), then the prose order. The server turns each line into a `chunk`
   event as it arrives. When nothing listed is right the model states the word with stem and
   tag; the server then finds or builds the analysis, so such a word declines and derives like any other.
+- **Model** (`model`, for every signed-in reader; default `gpt-6.1-sol`, or `VIDYUT_AI_MODEL` when the
+  request names none): `gpt-6.1-sol` → `openai/gpt-6.1-sol`, `gemini-helium` → `google/gemini-helium`,
+  `gemini-4-neon` → `google/gemini-4-neon` (list prices per 1M tokens in / cached / out: $2 / $0.10 /
+  $10, $1.50 / $0.075 / $7.50, $3 / $0.15 / $15). All three take the same request (`temperature: 0`,
+  every effort, `minimal` included; measured on the gateway 2026-12-25). An outline is made by the model
+  that read the passage. The page keeps the choice on the device with the language and effort.
 - **Effort** (`effort`, default `low`, for every signed-in reader): how long the model thinks before it
   writes. Two verses of the Gītā, measured on Gemini Helium: `minimal` 8 s, `low` 8–9 s (the first words
   after about 7 s) for $0.008 a verse, `medium` 10 s, `high` 17 s for $0.014 a verse. Against the hourly
   rate limit, `minimal` and `low` count 1 per passage, `medium` 2, and `high` 3.
-- **Cache** per passage, language and effort. In a new language the reading (of the same effort) stands
+- **Cache** per passage, language, model and effort. In a new language the reading (of the same effort) stands
   and only the meanings are asked for. Texts sent along with a passage can steer what the model says of it, so answers to an admin
   serve everyone and answers to another reader only that reader (`ai::Shelf`).
 - **Reading again** (`force: true`, admins only, else 403; 400 with `cached_only`): the passages are read
@@ -403,7 +410,7 @@ interface ChedaText extends ChedaTextSummary { text: string;
   passages not read yet come back in `missing`. The model gets those words numbered and answers with depths and numbers
   (`2 | 3 श्री-शारदाम्बा-अभिधया`); the server keeps only members that join into the word, uses each word once and
   drops an outline that leaves out more than a fifth of them. At `low` about $0.005 a verse. Cached per
-  passage, its words and the effort, whatever the language.
+  passage, its words, the model and the effort, whatever the language.
 - The page reads the first 10 passages by itself, two streams of five side by side, and goes on when asked;
   readers who are not admins get those 10.
 - **Saved texts** (`cheda_texts`) belong to the admin who read them (`src/routes/cheda_texts.rs`). Saving

@@ -5,7 +5,7 @@ import { DefaultChatTransport, isToolUIPart } from 'ai';
 import { ArrowDownIcon, AlertCircleIcon, RotateCcwIcon } from 'lucide-react';
 import { dictionariesQuery } from '@/lib/api/client';
 import { agentChatQuery, agentChatsQuery, stopAgentReply } from '@/lib/agent/client';
-import { storeModel, type AgentModelId } from '@/lib/agent/models';
+import { chatModel, type AgentModelId } from '@/lib/agent/models';
 import type { AgentChat as AgentChatType, AgentUIMessage } from '@/lib/agent/types';
 import { resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
 import { cn } from '@/lib/utils';
@@ -37,7 +37,9 @@ function hasPendingToolInput(messages: AgentUIMessage[]): boolean {
 export function AgentChat({ data }: { data: AgentChatData }) {
   const { chat } = data;
   const queryClient = useQueryClient();
-  const [model, setModelState] = useState<AgentModelId>(chat.model);
+  // This chat's own model (a retired one: the default). A change applies to this chat's next
+  // messages only; nothing is remembered for other chats.
+  const [model, setModel] = useState<AgentModelId>(() => chatModel(chat.model));
   const modelRef = useRef(model);
   modelRef.current = model;
 
@@ -47,11 +49,6 @@ export function AgentChat({ data }: { data: AgentChatData }) {
   const selected = resolveSelectedSlugs(prefs, dictsQuery.data);
   const dictsRef = useRef<string[]>(selected);
   dictsRef.current = selected;
-
-  const setModel = useCallback((next: AgentModelId) => {
-    setModelState(next);
-    storeModel(next);
-  }, []);
 
   const transport = useMemo(
     () =>

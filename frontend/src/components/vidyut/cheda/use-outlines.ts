@@ -7,6 +7,7 @@ import {
   outlineEvents,
   type AiAsk,
   type AiEffort,
+  type AiModel,
   type AiOutline,
   type GlossLang
 } from '@/lib/vidyut/cheda';
@@ -90,14 +91,15 @@ function reduce(s: State, a: Action): State {
 export function useOutlines(
   passages: Passage[],
   lang: GlossLang,
+  model: AiModel,
   effort: AiEffort,
   readable: number[],
   look: boolean
 ) {
   const qc = useQueryClient();
-  const ask = useMemo<AiAsk>(() => ({ lang, effort }), [lang, effort]);
+  const ask = useMemo<AiAsk>(() => ({ lang, model, effort }), [lang, model, effort]);
   const [state, dispatch] = useReducer(reduce, EMPTY);
-  /** Ends every stream of this text, language and effort. */
+  /** Ends every stream of this text, language, model and effort. */
   const session = useRef<AbortController | null>(null);
   /** The ones being made (Stop ends them alone). */
   const runs = useRef(new Set<AbortController>());
@@ -187,7 +189,7 @@ export function useOutlines(
       await Promise.all(Array.from({ length: STREAMS }, work));
       within.signal.removeEventListener('abort', stop);
       runs.current.delete(mine);
-      // A new text, language or effort has started its own.
+      // A new text, language, model or effort has started its own.
       if (!within.signal.aborted) dispatch({ do: 'end', passages: list, error });
     },
     [stream]
