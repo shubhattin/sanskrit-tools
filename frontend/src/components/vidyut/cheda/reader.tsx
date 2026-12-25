@@ -6,7 +6,6 @@ import {
   ArrowDownIcon,
   BrainIcon,
   CheckIcon,
-  CircleHelpIcon,
   CopyIcon,
   CpuIcon,
   DownloadIcon,
@@ -421,37 +420,14 @@ function ReadingLegend({
   const underlined = view !== 'table' && !(view === 'padas' && display.padaStyle === 'cards');
   const help = (
     <>
-      {display.hoverAgree ? (
-        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span aria-hidden className="text-border max-sm:hidden">
-            |
-          </span>
-          <span>Hover:</span>
-          <span
-            title="Nouns / adjectives with the same gender, case and number"
-            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.agrees)}
-          >
-            same case
-          </span>
-          <span
-            title="Finite verb agreeing with a pointed-at nominative subject"
-            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.verb)}
-          >
-            verb
-          </span>
-          <span
-            title="Nominative subject agreeing with a pointed-at finite verb"
-            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.subject)}
-          >
-            subject
-          </span>
-        </span>
-      ) : null}
       {guesses && underlined && display.underline !== 'off' ? (
         <span>Faint underline: the grammar’s guess; bright: read by AI.</span>
       ) : null}
-      <span className="max-sm:hidden">Click a word for everything about it.</span>
-      <ColorGuide />
+      <span className="max-sm:hidden">
+        {display.hoverAgree
+          ? 'Point at a word to light up what agrees with it; click it for everything about it.'
+          : 'Click a word for everything about it.'}
+      </span>
     </>
   );
   if (!underlined || display.underline === 'color') return <Legend>{help}</Legend>;
@@ -462,26 +438,32 @@ function ReadingLegend({
   );
 }
 
-/** Explains the underline segments and the three hover-highlight colours right beside the legend. */
+/** Compact corner button in the sticky toolbar that opens a brief guide to underline and highlight colours. */
 function ColorGuide() {
   return (
     <Popover>
       <PopoverTrigger
         render={
-          <button
-            type="button"
-            aria-label="What the colours and highlights mean"
-            title="What the colours and highlights mean"
-            className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Colour and highlight key"
+            title="Colour and highlight key"
           />
         }
       >
-        <CircleHelpIcon className="size-3.5" aria-hidden />
+        <span aria-hidden className="grid grid-cols-2 gap-[3px]">
+          <span className="size-1.5 rounded-full bg-emerald-500" />
+          <span className="size-1.5 rounded-full bg-sky-500" />
+          <span className="size-1.5 rounded-full bg-amber-500" />
+          <span className="size-1.5 rounded-full bg-saffron" />
+        </span>
       </PopoverTrigger>
       <PopoverContent
-        align="start"
+        align="end"
         sideOffset={8}
-        className="w-80 gap-2.5 rounded-xl p-3.5 text-xs"
+        collisionPadding={12}
+        className="w-[min(20rem,calc(100vw-1.5rem))] gap-2.5 rounded-xl p-3.5 text-xs"
       >
         <PopoverTitle className="text-xs font-semibold text-foreground">
           Colours &amp; highlights
@@ -521,12 +503,11 @@ function ColorGuide() {
             </li>
           </ul>
           <p className="leading-relaxed">
-            A written word joined by sandhi shows one underline segment per split word. Faint lines
-            are the grammar’s static guess; bright lines have been read by AI.
+            Split words show one segment each. Faint = grammar’s guess; bright = AI-read.
           </p>
         </div>
         <div className="flex flex-col gap-1.5 border-t pt-2.5 text-muted-foreground">
-          <p className="font-medium text-foreground/90">On hover / focus (grammatical agreement)</p>
+          <p className="font-medium text-foreground/90">Hover highlights (agreement)</p>
           <ul className="flex flex-col gap-1.5">
             <li className="flex items-center gap-2">
               <span
@@ -534,8 +515,8 @@ function ColorGuide() {
                 aria-hidden
               />
               <span>
-                <strong className="font-medium text-foreground">Blue glow</strong> — nouns /
-                adjectives with the same gender, case &amp; number
+                <strong className="font-medium text-foreground">Blue</strong> — same gender, case
+                &amp; number
               </span>
             </li>
             <li className="flex items-center gap-2">
@@ -544,8 +525,8 @@ function ColorGuide() {
                 aria-hidden
               />
               <span>
-                <strong className="font-medium text-foreground">Green glow</strong> — finite verb
-                matching the pointed-at nominative subject
+                <strong className="font-medium text-foreground">Green</strong> — verb agreeing with
+                this subject
               </span>
             </li>
             <li className="flex items-center gap-2">
@@ -554,8 +535,8 @@ function ColorGuide() {
                 aria-hidden
               />
               <span>
-                <strong className="font-medium text-foreground">Saffron glow</strong> — nominative
-                subject matching the pointed-at verb
+                <strong className="font-medium text-foreground">Saffron</strong> — subject agreeing
+                with this verb
               </span>
             </li>
           </ul>
@@ -787,6 +768,7 @@ function Toolbar({
             </Button>
           </>
         ) : null}
+        <ColorGuide />
         <ViewOptions view={view} />
         <ExportMenu read={read} />
       </span>
