@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, PencilLineIcon, PlusIcon, ScanTextIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { authClient, isAdmin } from '@/lib/auth-client';
 import {
   chedaTextQuery,
   chedaTextsQuery,
@@ -29,15 +28,10 @@ import { DevaTextarea, ErrorNote, LoadingBlock } from '../controls';
 import { CHEDA_SAMPLES } from '../reading';
 import { Library, useChangeText } from './library';
 import type { View } from './passage';
-import { Reader, type Account } from './reader';
-
-function useAccount(): Account {
-  const { data, isPending } = authClient.useSession();
-  return { signedIn: !!data?.user, pending: isPending && !data, admin: isAdmin(data?.user) };
-}
+import { Reader, useReaderAccount, type Account } from './reader';
 
 export function ChedaPage({ view, onView }: { view: View; onView: (v: View) => void }) {
-  const account = useAccount();
+  const account = useReaderAccount();
   const { state, error, title, text, choices, ...on } = useChedaText(account);
   const [editing, setEditing] = useState(false);
   const startNew = () => {

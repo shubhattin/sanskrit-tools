@@ -17,6 +17,7 @@ import { ModelPicker } from './model-picker';
 import { QueuedMessages } from './queued-messages';
 import { hasPendingMessage, takePendingMessage } from './pending-message';
 import { useMessageQueue } from './use-message-queue';
+import { SitePreviewProvider } from './preview/site-preview';
 
 export interface AgentChatData {
   chat: AgentChatType;
@@ -189,53 +190,55 @@ export function AgentChat({ data }: { data: AgentChatData }) {
   const lastMessage = messages.at(-1);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
-      <ChatHeader title={chat.title || 'New chat'} kind={kind} messages={messages} />
-      {!busy && chat.streaming ? (
-        <p
-          role="status"
-          className="flex items-center justify-center gap-2 border-b border-border/70 px-3 py-1.5 text-xs text-muted-foreground"
-        >
-          <span className="size-1.5 animate-pulse rounded-full bg-primary" />
-          Replying in the background — it will appear here when it lands.
-        </p>
-      ) : null}
+    <SitePreviewProvider>
+      <div className="flex h-full min-h-0 flex-1 flex-col">
+        <ChatHeader title={chat.title || 'New chat'} kind={kind} messages={messages} />
+        {!busy && chat.streaming ? (
+          <p
+            role="status"
+            className="flex items-center justify-center gap-2 border-b border-border/70 px-3 py-1.5 text-xs text-muted-foreground"
+          >
+            <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+            Replying in the background — it will appear here when it lands.
+          </p>
+        ) : null}
 
-      <div className="relative min-h-0 flex-1">
-        {messages.length === 0 && !busy ? (
-          <div className="mx-auto flex h-full w-full max-w-2xl items-center justify-center px-4">
-            <ThinkingLine />
-          </div>
-        ) : (
-          <MessageList
-            messages={messages}
-            busy={busy}
-            lastMessageId={lastMessage?.id}
-            status={status}
-            error={error}
-            onRetry={() => void regenerate({ body: { model, dicts: dictsRef.current, kind } })}
+        <div className="relative min-h-0 flex-1">
+          {messages.length === 0 && !busy ? (
+            <div className="mx-auto flex h-full w-full max-w-2xl items-center justify-center px-4">
+              <ThinkingLine />
+            </div>
+          ) : (
+            <MessageList
+              messages={messages}
+              busy={busy}
+              lastMessageId={lastMessage?.id}
+              status={status}
+              error={error}
+              onRetry={() => void regenerate({ body: { model, dicts: dictsRef.current, kind } })}
+            />
+          )}
+        </div>
+
+        <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+          <QueuedMessages
+            queue={messaging.queue}
+            onEdit={editQueued}
+            onSendNow={sendQueuedNow}
+            onRemove={messaging.remove}
           />
-        )}
+          <ChatComposer
+            busy={busy}
+            onStop={handleStop}
+            onSend={send}
+            placeholder={COMPOSER_PLACEHOLDER[kind]}
+            toolbar={<ModelPicker value={model} onChange={setModel} disabled={busy} />}
+            editTicket={editTicket}
+            autoFocus
+          />
+        </div>
       </div>
-
-      <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        <QueuedMessages
-          queue={messaging.queue}
-          onEdit={editQueued}
-          onSendNow={sendQueuedNow}
-          onRemove={messaging.remove}
-        />
-        <ChatComposer
-          busy={busy}
-          onStop={handleStop}
-          onSend={send}
-          placeholder={COMPOSER_PLACEHOLDER[kind]}
-          toolbar={<ModelPicker value={model} onChange={setModel} disabled={busy} />}
-          editTicket={editTicket}
-          autoFocus
-        />
-      </div>
-    </div>
+    </SitePreviewProvider>
   );
 }
 

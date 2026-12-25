@@ -131,7 +131,14 @@ carries encrypted reasoning and must not be rendered), `text`, `tool-<name>` (st
 All Sanskrit input may be in any script (Devanagari, IAST, HK, ITRANS, SLP1); output headwords
 are Devanagari. `text` fields are plain text (HTML stripped) and may be truncated (`…`).
 Links in the UI: entry → `/entry/$id`, paradigm → `/paradigm/$id`, dhātu → `/dhatu/$id`,
-sūtra → `/sutra/$id`, dictionary → `/dict/$slug`.
+sūtra → `/sutra/$id`, dictionary → `/dict/$slug`; a vidyut tool's `page` → `/vidyut/…`.
+None of them leaves the chat (`frontend/src/components/agent/preview/`, parsed by
+`frontend/src/lib/site-links.ts`; the same for links the model writes in its replies): an entry,
+sūtra, dhātu or declension (`/vidyut/nama?stem=`) opens in a popover beside the link, or in a dialog
+on a small screen; a paradigm, a conjugation (`/vidyut/dhatu?code=`) and a text to read word by word
+(`/vidyut/cheda?q=`) in a dialog. Ctrl / ⌘ / middle click opens the page in a new tab, and other
+pages (`/vidyut/chandas?v=`, `/dict/$slug`) and the web always do. Verses (in replies, user messages
+and poetry cards) carry a button that reads them in the Cheda dialog.
 
 ```ts
 type AgentUITools = {

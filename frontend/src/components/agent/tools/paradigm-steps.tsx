@@ -1,10 +1,10 @@
-import { Link } from '@tanstack/react-router';
 import { TableIcon, TablePropertiesIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ParadigmView } from '@/components/dict/paradigm';
 import { PARADIGM_SOURCE_LABELS, type Paradigm, type ParadigmSource } from '@/lib/api/types';
 import type { AgentToolPart } from '../message-parts';
 import { ToolShell, toolStepStatus } from './tool-shell';
+import { SiteLink } from '../preview/site-preview';
 
 function isParadigmSource(value: string): value is ParadigmSource {
   return (
@@ -43,13 +43,12 @@ export function FindParadigmsStep({
         <ul className="flex min-w-0 flex-col gap-1">
           {part.output.paradigms.map((p) => (
             <li key={p.id} className="flex flex-wrap items-baseline gap-x-2 text-xs">
-              <Link
-                to="/paradigm/$id"
-                params={{ id: String(p.id) }}
+              <SiteLink
+                to={{ kind: 'paradigm', id: p.id }}
                 className="font-devanagari text-sm font-semibold text-foreground hover:text-primary hover:underline"
               >
                 {p.lemma}
-              </Link>
+              </SiteLink>
               {p.label ? (
                 <span className="font-devanagari text-muted-foreground">{p.label}</span>
               ) : null}
@@ -116,13 +115,12 @@ function GetParadigmOutput({ part }: { part: AgentToolPart<'get_paradigm'> }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-        <Link
-          to="/paradigm/$id"
-          params={{ id: String(output.id) }}
+        <SiteLink
+          to={{ kind: 'paradigm', id: output.id }}
           className="font-devanagari text-sm font-semibold text-foreground hover:text-primary hover:underline"
         >
           {output.lemma}
-        </Link>
+        </SiteLink>
         {output.label ? (
           <span className="font-devanagari text-muted-foreground">{output.label}</span>
         ) : null}

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { Link } from '@tanstack/react-router';
 import {
   BookOpenIcon,
   CheckIcon,
@@ -25,6 +24,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { TraceDescription, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { copy } from '@/components/vidyut/cheda/copy';
 import type { PoetryProposalPart } from '../message-parts';
+import { ChedaButton, SiteLink } from '../preview/site-preview';
 import { useDictShortNames } from '../tools/tool-shell';
 import { Pattern } from './pattern';
 
@@ -150,6 +150,7 @@ function OriginalBlock({ proposal }: { proposal: Proposal }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-muted-foreground">Original</span>
         {scansion?.meter ? <MeterPill meter={scansion.meter} /> : null}
+        <ChedaButton text={text} className="ml-auto" />
       </div>
       <p className="font-devanagari text-base leading-relaxed whitespace-pre-line text-foreground/80">
         <Marked text={text} span={proposal.replaced_span} />
@@ -174,6 +175,7 @@ function FullLine({ item }: { item: ProposalItem }) {
         <p className="min-w-0 flex-1 font-devanagari text-lg leading-relaxed font-medium whitespace-pre-line">
           <Marked text={item.full_line} span={item.text} />
         </p>
+        <ChedaButton text={item.full_line} />
         <CopyButton text={item.full_line} what="Line" />
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -203,7 +205,7 @@ function Attestation({ item }: { item: ProposalItem }) {
           key={i}
           variant="outline"
           className="font-devanagari"
-          render={<Link to="/entry/$id" params={{ id: String(ref.entry_id) }} />}
+          render={<SiteLink to={{ kind: 'entry', id: ref.entry_id }} />}
         >
           {ref.word}
           <span className="text-muted-foreground">{shortName(ref.dict)}</span>
@@ -260,6 +262,7 @@ function ItemRow({
           </p>
         </div>
         {kind === 'verses' && item.meter ? <MeterPill meter={item.meter} checked /> : null}
+        {item.full_line ? null : <ChedaButton text={item.text} />}
         <CopyButton text={item.text} what={kind === 'verses' ? 'Śloka' : 'Word'} />
       </div>
 

@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router';
 import { AudioWaveformIcon, CheckIcon, RefreshCwIcon, TextSearchIcon, XIcon } from 'lucide-react';
 import type { AgentUITools } from '@/lib/agent/types';
 import {
@@ -13,6 +12,7 @@ import {
 import { Pattern } from '../poetry/pattern';
 import type { AgentToolPart, PoetryProposalPart } from '../message-parts';
 import { ToolShell, toolStepStatus } from './tool-shell';
+import { SiteLink } from '../preview/site-preview';
 
 type ScanItem = AgentUITools['vidyut_scan']['output']['items'][number];
 type WordMatch = AgentUITools['find_words_by_pattern']['output']['near_matches'][number];
@@ -112,13 +112,12 @@ function WordRows({ words }: { words: WordMatch[] }) {
                 {w.word}
               </span>
             ) : (
-              <Link
-                to="/entry/$id"
-                params={{ id: String(w.entry_id) }}
+              <SiteLink
+                to={{ kind: 'entry', id: w.entry_id }}
                 className="font-devanagari text-sm font-semibold text-primary hover:underline"
               >
                 {w.word}
-              </Link>
+              </SiteLink>
             )}
             {w.stem !== w.word ? <span className="font-devanagari">({w.stem})</span> : null}
             <Pattern text={w.pretty} />
