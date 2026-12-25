@@ -95,6 +95,14 @@ pub fn number(v: &Value) -> Option<f64> {
   .filter(|n: &f64| n.is_finite() && *n >= 0.0)
 }
 
+/// USD a response says it cost: the gateway's own metadata (`provider_metadata.gateway`), else
+/// `usage.cost`.
+pub fn inline_cost(metadata: &Value, usage: &Value) -> Option<f64> {
+  number(&metadata["gatewayCost"])
+    .or_else(|| number(&metadata["cost"]))
+    .or_else(|| number(&usage["cost"]))
+}
+
 /// USD the gateway charged for generation `id`; `None` when it cannot say in time.
 pub async fn generation_cost(http: &reqwest::Client, token: &str, id: &str) -> Option<f64> {
   for wait in LOOKUP_TRIES {
@@ -156,5 +164,18 @@ mod tests {
     assert_eq!(number(&json!("n/a")), None);
     assert_eq!(number(&json!(-1)), None);
     assert_eq!(number(&Value::Null), None);
+  }
+
+  #[test]
+  fn reads_the_cost_of_a_response() {
+    let metadata = json!({ "cost": "0.002", "gatewayCost": "0.001" });
+    let usage = json!({ "cost": 0.003 });
+    assert_eq!(inline_cost(&metadata, &usage), Some(0.001));
+    assert_eq!(
+      inline_cost(&json!({ "cost": "0.002" }), &usage),
+      Some(0.002)
+    );
+    assert_eq!(inline_cost(&Value::Null, &usage), Some(0.003));
+    assert_eq!(inline_cost(&Value::Null, &Value::Null), None);
   }
 }

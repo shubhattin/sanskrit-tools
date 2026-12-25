@@ -10,6 +10,7 @@ import type {
   ChedaPassage,
   ChedaText,
   ChedaTextSummary,
+  Effort,
   GlossLang
 } from '@/lib/api/generated/types.gen';
 import { FOREVER, post } from './api';
@@ -48,6 +49,18 @@ export const GLOSS_LANGS: { id: GlossLang; label: string; en: string }[] = [
   { id: 'pa', label: 'ਪੰਜਾਬੀ', en: 'Punjabi' },
   { id: 'as', label: 'অসমীয়া', en: 'Assamese' },
   { id: 'ne', label: 'नेपाली', en: 'Nepali' }
+];
+
+/** How long the AI thinks before it answers. */
+export type AiEffort = Effort;
+
+export const DEFAULT_EFFORT: AiEffort = 'low';
+
+export const AI_EFFORTS: { id: AiEffort; label: string; hint: string }[] = [
+  { id: 'minimal', label: 'Minimal', hint: 'Fastest, no thinking' },
+  { id: 'low', label: 'Low', hint: 'Balanced (default)' },
+  { id: 'medium', label: 'Medium', hint: 'Deeper, slower' },
+  { id: 'high', label: 'High', hint: 'Deepest, slowest' }
 ];
 
 /** vidyut's reading of some passages. */
@@ -99,48 +112,58 @@ export interface AiReadRequest {
   passages: string[];
   before?: string[];
   lang: GlossLang;
+  effort?: AiEffort;
   cached_only?: boolean;
+  /** Reads the passages anew, whatever was said of them before (admins). */
+  force?: boolean;
 }
 
 export const readEvents = (body: AiReadRequest, signal: AbortSignal) =>
   events('/ai/cheda', body, signal);
 export const translateEvents = (
-  body: { passages: string[]; before?: string[]; lang: GlossLang },
+  body: { passages: string[]; before?: string[]; lang: GlossLang; effort?: AiEffort },
   signal: AbortSignal
 ) => events('/ai/translate', body, signal);
 /** Of passages the AI has read in `lang`. */
 export const outlineEvents = (
-  body: { passages: string[]; lang: GlossLang; cached_only?: boolean },
+  body: { passages: string[]; lang: GlossLang; effort?: AiEffort; cached_only?: boolean },
   signal: AbortSignal
 ) => events('/ai/outline', body, signal);
 
+/** What an answer of the AI depends on beside the passage. */
+export interface AiAsk {
+  lang: GlossLang;
+  effort: AiEffort;
+}
+
 /** What the AI already said of a passage in this session. */
-const readingKey = (lang: GlossLang, passage: string) =>
-  ['vidyut', 'ai', 'passage', lang, passage] as const;
-const translationKey = (lang: GlossLang, passage: string) =>
-  ['vidyut', 'ai', 'translation', lang, passage] as const;
-const outlineKey = (lang: GlossLang, passage: string) =>
-  ['vidyut', 'ai', 'outline', lang, passage] as const;
+const memoryKey = (
+  what: 'passage' | 'translation' | 'outline',
+  { lang, effort }: AiAsk,
+  passage: string
+) => ['vidyut', 'ai', what, lang, effort, passage] as const;
+
+function keep(qc: QueryClient, key: ReturnType<typeof memoryKey>, value: unknown) {
+  qc.setQueryDefaults(['vidyut', 'ai'], FOREVER);
+  qc.setQueryData(key, value);
+}
 
 export const aiMemory = {
-  reading: (qc: QueryClient, lang: GlossLang, passage: string) =>
-    qc.getQueryData<AiPassage>(readingKey(lang, passage)),
-  keepReading: (qc: QueryClient, lang: GlossLang, passage: string, reading: AiPassage) => {
-    qc.setQueryDefaults(['vidyut', 'ai'], FOREVER);
-    qc.setQueryData(readingKey(lang, passage), reading);
-  },
-  translation: (qc: QueryClient, lang: GlossLang, passage: string) =>
-    qc.getQueryData<string>(translationKey(lang, passage)),
-  keepTranslation: (qc: QueryClient, lang: GlossLang, passage: string, text: string) => {
-    qc.setQueryDefaults(['vidyut', 'ai'], FOREVER);
-    qc.setQueryData(translationKey(lang, passage), text);
-  },
-  outline: (qc: QueryClient, lang: GlossLang, passage: string) =>
-    qc.getQueryData<AiOutline>(outlineKey(lang, passage)),
-  keepOutline: (qc: QueryClient, lang: GlossLang, passage: string, outline: AiOutline) => {
-    qc.setQueryDefaults(['vidyut', 'ai'], FOREVER);
-    qc.setQueryData(outlineKey(lang, passage), outline);
-  }
+  reading: (qc: QueryClient, ask: AiAsk, passage: string) =>
+    qc.getQueryData<AiPassage>(memoryKey('passage', ask, passage)),
+  keepReading: (qc: QueryClient, ask: AiAsk, passage: string, reading: AiPassage) =>
+    keep(qc, memoryKey('passage', ask, passage), reading),
+  translation: (qc: QueryClient, ask: AiAsk, passage: string) =>
+    qc.getQueryData<string>(memoryKey('translation', ask, passage)),
+  keepTranslation: (qc: QueryClient, ask: AiAsk, passage: string, text: string) =>
+    keep(qc, memoryKey('translation', ask, passage), text),
+  outline: (qc: QueryClient, ask: AiAsk, passage: string) =>
+    qc.getQueryData<AiOutline>(memoryKey('outline', ask, passage)),
+  keepOutline: (qc: QueryClient, ask: AiAsk, passage: string, outline: AiOutline) =>
+    keep(qc, memoryKey('outline', ask, passage), outline),
+  /** An outline speaks of one reading: with a new reading it goes. */
+  forgetOutline: (qc: QueryClient, ask: AiAsk, passage: string) =>
+    qc.removeQueries({ queryKey: memoryKey('outline', ask, passage), exact: true })
 };
 
 /* ───────────────────────────── Saved texts (admins) ───────────────────────────── */

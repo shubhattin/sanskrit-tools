@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::sync::LazyLock;
 use utoipa::ToSchema;
-use vidyut_cheda::{Chedaka, Model};
+use vidyut_cheda::{Chedaka, Model, POSTag};
 use vidyut_kosha::Kosha;
 use vidyut_kosha::entries::{PadaEntry, PratipadikaEntry};
 use vidyut_prakriya::args::{BaseKrt, Krdanta, Krt, Linga, Pratipadika};
@@ -336,6 +336,29 @@ pub fn contains(slp1: &str) -> bool {
   has(slp1)
     || grammar_spellings(slp1).iter().any(|s| s != slp1 && has(s))
     || prefixed(slp1).next().is_some()
+}
+
+/// Log₁₀ probability of a word that cheda's model has not seen: a little under that of one it saw
+/// once (-6.7).
+const UNSEEN: f32 = -7.0;
+
+/// How common a form's likeliest word is in the corpus of cheda's model, on a log scale: 0 when it
+/// is not there (or the kosha has no such form); च, among the commonest, has 0.8.
+pub fn commonness(slp1: &str) -> f32 {
+  let model = CHEDAKA.model();
+  let mut likeliest = UNSEEN;
+  for key in grammar_spellings(slp1).iter().flat_map(|s| kosha_keys(s)) {
+    for e in kosha().get_all(&key) {
+      let pos = match &e {
+        PadaEntry::Tinanta(_) => POSTag::Tinanta,
+        PadaEntry::Subanta(s) if s.is_avyaya() => POSTag::Avyaya,
+        PadaEntry::Subanta(_) => POSTag::Subanta,
+      };
+      let p = e.lemma().and_then(|l| model.lemma_log_probability(l, pos));
+      likeliest = likeliest.max(p.unwrap_or(UNSEEN));
+    }
+  }
+  1.0 - likeliest / UNSEEN
 }
 
 /// Upasargas (SLP1, as they end before a pause) and their names in a [`DhatuArgs`].

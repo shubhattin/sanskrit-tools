@@ -361,10 +361,7 @@ fn step_cost(
   id: Option<&str>,
   lookup: Option<CostLookup>,
 ) -> (f64, Option<JoinHandle<Option<f64>>>) {
-  let inline = gateway::number(&gateway_meta["gatewayCost"])
-    .or_else(|| gateway::number(&gateway_meta["cost"]))
-    .or_else(|| gateway::number(&usage["cost"]));
-  if let Some(cost) = inline {
+  if let Some(cost) = gateway::inline_cost(gateway_meta, usage) {
     return (cost, None);
   }
   let estimate = model.estimate_cost(step_usage);

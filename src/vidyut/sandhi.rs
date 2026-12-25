@@ -9,7 +9,8 @@
 use super::kosha::{self, PadaInfo};
 use super::{Result, err, to_deva, to_slp1};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 use utoipa::ToSchema;
 use vidyut_sandhi::{Kind, SplitsMap, Splitter};
@@ -32,9 +33,10 @@ static RULES: LazyLock<Vec<(&'static str, &'static str, &'static str)>> = LazyLo
 /// result with a space also matches without it.
 static SPLITTER: LazyLock<Splitter> = LazyLock::new(|| build_splitter(true));
 
-/// Splitter for cheda's Viterbi segmenter: drops the space-removed `ay`/`Ay` forms of `e`/`E` +
-/// vowel (8.3.19 usually elides `y` with a space in external sandhi), which otherwise make cheda
-/// split causative futures like `गमयिष्यति` into `गमे + इष्यति`. `O → Av` (`वागर्थाविव`) stays.
+/// Splitter for whole readings (cheda's Viterbi segmenter and the [`Lattice`]): drops the
+/// space-removed `ay`/`Ay` forms of `e`/`E` + vowel (8.3.19 usually elides `y` with a space in
+/// external sandhi), which otherwise split causative futures like `गमयिष्यति` into `गमे + इष्यति`
+/// and `कृपयाविष्टम्` into `कृपे + आविष्टम्`. `O → Av` (`वागर्थाविव`) stays.
 static CHEDA_SPLITTER: LazyLock<Splitter> = LazyLock::new(|| build_splitter(false));
 
 fn build_splitter(join_ay: bool) -> Splitter {
@@ -198,6 +200,10 @@ fn plain_cut(f: &str, r: &str) -> bool {
 /// Ways the text can split at one place: the sound at `at` is where the words meet (a sandhi
 /// rule produced it), or the words simply touch just before it. `(first word, rest)` in SLP1.
 pub fn splits_at(chunk: &str, at: usize) -> Vec<(String, String)> {
+  splits_by(&SPLITTER, chunk, at)
+}
+
+fn splits_by(splitter: &Splitter, chunk: &str, at: usize) -> Vec<(String, String)> {
   let mut out: Vec<(String, String)> = Vec::new();
   let mut push = |f: String, r: String| {
     if !out.contains(&(f.clone(), r.clone())) {
@@ -218,7 +224,7 @@ pub fn splits_at(chunk: &str, at: usize) -> Vec<(String, String)> {
       push(f, r.to_string());
     }
   }
-  for s in SPLITTER.split_at(chunk, at) {
+  for s in splitter.split_at(chunk, at) {
     if s.kind() == Kind::Standard
       && s.is_valid()
       && word_key(s.first()).len() >= 2
@@ -293,6 +299,8 @@ fn finals(word: &str, next: Option<char>) -> Vec<(String, f32)> {
 
 /// Longest chunk the optimizer segments (SLP1 letters); longer ones only get two-word splits.
 const LATTICE_MAX_LEN: usize = 48;
+/// Most remaining texts explored, as a guard: a chunk has one or two for each of its sounds (43 for
+/// 39 letters), however many ways lead to them.
 const LATTICE_MAX_NODES: usize = 600;
 
 /// All the ways a chunk can be cut into words: from each remaining text, the possible
@@ -311,18 +319,19 @@ pub fn lattice(chunk: &str) -> Lattice {
 /// The same for a chunk of a text, before one that starts with the sound `next`.
 pub fn lattice_before(chunk: &str, next: Option<char>) -> Lattice {
   let mut edges: HashMap<String, Vec<(String, String)>> = HashMap::new();
-  let mut todo = vec![chunk.to_string()];
-  while let Some(rest) = todo.pop() {
+  // Breadth first: were the guard to stop it, the early splits would all be there.
+  let mut todo = VecDeque::from([chunk.to_string()]);
+  while let Some(rest) = todo.pop_front() {
     if edges.contains_key(&rest) || edges.len() >= LATTICE_MAX_NODES {
       continue;
     }
     let mut out = Vec::new();
     if rest.len() <= LATTICE_MAX_LEN {
       for at in 1..rest.len() {
-        for (first, second) in splits_at(&rest, at) {
+        for (first, second) in splits_by(&CHEDA_SPLITTER, &rest, at) {
           // Progress: the rest must get shorter, so paths end.
           if second.len() < rest.len() && word_key(&second).len() >= 2 {
-            todo.push(second.clone());
+            todo.push_back(second.clone());
             out.push((first, second));
           }
         }
@@ -425,7 +434,7 @@ impl Reading {
 
 /// Cost of one word: dictionary words are cheapest, other forms the grammar generates a little
 /// dearer, very short words dearer still (one-syllable words match almost anywhere; but not the
-/// common particles); unknown stretches are expensive.
+/// common particles); unknown stretches are expensive. See [`word_cost`].
 fn part_cost(slp1: &str, dict: InDictionary) -> f32 {
   let k = word_key(slp1);
   let dictionary = dict(&k);
@@ -435,17 +444,25 @@ fn part_cost(slp1: &str, dict: InDictionary) -> f32 {
 /// The short words a text is full of: likelier than any other word, not matches by chance.
 const PARTICLES: [&str; 5] = ["ca", "na", "vA", "hi", "tu"];
 
+/// An unknown stretch up to this long can well be one word, a name or a compound (SLP1 letters).
+const UNKNOWN_WORD_LEN: usize = 11;
+const UNKNOWN_COST: f32 = 3.0;
+/// Beyond that, each letter costs more than it does in known words (about 0.2: a word of five or six
+/// letters for 1), so the longer the stretch, the likelier a reading that finds words in it. Not
+/// much more, or two unknown stretches would come cheaper than one.
+const UNKNOWN_LETTER_COST: f32 = 0.3;
+
 fn word_cost(key: &str, dictionary: bool, known: bool) -> f32 {
   if PARTICLES.contains(&key) {
     return 0.8;
   }
-  let short = if key.len() <= 2 { 1.2 } else { 0.0 };
-  match (dictionary, known) {
-    (true, _) => 1.0 + short,
-    (_, true) => 1.2 + short,
-    // The longer it is, the likelier it is several words.
-    _ => 3.0 + 0.05 * key.len().saturating_sub(10) as f32,
+  if !known {
+    let over = key.len().saturating_sub(UNKNOWN_WORD_LEN);
+    return UNKNOWN_COST + UNKNOWN_LETTER_COST * over as f32;
   }
+  let base = if dictionary { 1.0 } else { 1.2 };
+  let short = if key.len() <= 2 { 1.2 } else { 0.0 };
+  base + short
 }
 
 /// What cheda's vote is worth in cost.
@@ -490,53 +507,105 @@ fn rank(readings: Vec<Reading>) -> Vec<Reading> {
     .collect()
 }
 
-type Paths = Vec<(f32, Vec<String>)>;
-
-fn best_paths(
-  lat: &Lattice,
-  rest: &str,
-  dict: InDictionary,
-  k: usize,
-  memo: &mut HashMap<String, Paths>,
-) -> Paths {
-  if let Some(p) = memo.get(rest) {
-    return p.clone();
-  }
-  // Every rest runs to the chunk's end, so it can be the last word as is or with its final
-  // sound restored (रामो → रामः before a space).
-  let mut paths: Paths = finals(rest, lat.next)
-    .into_iter()
-    .map(|(w, extra)| (part_cost(&w, dict) + extra, vec![w]))
-    .collect();
-  for (first, second) in lat.edges.get(rest).into_iter().flatten() {
-    let c = part_cost(first, dict);
-    for (tail_cost, tail) in best_paths(lat, second, dict, k, memo) {
-      let mut words = vec![first.clone()];
-      words.extend(tail);
-      paths.push((c + tail_cost, words));
-    }
-  }
-  paths.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.len().cmp(&b.1.len())));
-  let mut seen = HashSet::new();
-  paths.retain(|(_, w)| seen.insert(w.join(" ")));
-  paths.truncate(k);
-  memo.insert(rest.to_string(), paths.clone());
-  paths
+/// A way to read a rest of the chunk as words.
+#[derive(Clone)]
+struct Path {
+  cost: f32,
+  /// How common its words are together ([`kosha::commonness`]).
+  common: f32,
+  words: Vec<String>,
 }
 
-/// The `k` best ways to read a chunk as words (fewest unknown parts, then fewest parts).
+impl Path {
+  /// Cheapest first, then fewest words. Then the commonest: the vowels at a joint can be long or
+  /// short (कृपय, कृपया + अविष्टम्, आविष्टम्) and the forms are often all words, which cost the same.
+  fn better(&self, other: &Path) -> Ordering {
+    // Sums of the same costs in another order differ in the last bits.
+    let cost = |p: &Path| (p.cost * 1000.0).round();
+    (cost(self).total_cmp(&cost(other)))
+      .then(self.words.len().cmp(&other.words.len()))
+      .then(other.common.total_cmp(&self.common))
+  }
+}
+
+/// A search for the best readings of a chunk; each rest and each word is worked out once.
+struct Search<'a> {
+  lat: &'a Lattice,
+  dict: InDictionary<'a>,
+  /// Readings kept of each rest.
+  k: usize,
+  paths: HashMap<String, Vec<Path>>,
+  /// Cost and commonness.
+  words: HashMap<String, (f32, f32)>,
+}
+
+impl Search<'_> {
+  fn word(&mut self, slp1: &str) -> (f32, f32) {
+    let key = word_key(slp1);
+    if let Some(&found) = self.words.get(&key) {
+      return found;
+    }
+    let of = (part_cost(&key, self.dict), kosha::commonness(&key));
+    self.words.insert(key, of);
+    of
+  }
+
+  fn best(&mut self, rest: &str) -> Vec<Path> {
+    if let Some(p) = self.paths.get(rest) {
+      return p.clone();
+    }
+    let lat = self.lat;
+    let mut paths: Vec<Path> = Vec::new();
+    // Every rest runs to the chunk's end, so it can be the last word as is or with its final
+    // sound restored (रामो → रामः before a space).
+    for (w, extra) in finals(rest, lat.next) {
+      let (cost, common) = self.word(&w);
+      paths.push(Path {
+        cost: cost + extra,
+        common,
+        words: vec![w],
+      });
+    }
+    for (first, second) in lat.edges.get(rest).into_iter().flatten() {
+      let (cost, common) = self.word(first);
+      for tail in self.best(second) {
+        paths.push(Path {
+          cost: cost + tail.cost,
+          common: common + tail.common,
+          words: std::iter::once(first.clone()).chain(tail.words).collect(),
+        });
+      }
+    }
+    paths.sort_by(Path::better);
+    let mut seen = HashSet::new();
+    paths.retain(|p| seen.insert(p.words.join(" ")));
+    paths.truncate(self.k);
+    self.paths.insert(rest.to_string(), paths.clone());
+    paths
+  }
+}
+
+/// The `k` best ways to read a chunk as words (fewest unknown letters, then fewest parts, then the
+/// commonest words).
 pub fn readings(lat: &Lattice, dict: InDictionary, k: usize) -> Vec<Reading> {
   readings_of(lat, &lat.root, dict, k)
 }
 
 /// Same, for a rest of the chunk that is in the lattice (or a fresh one).
 pub fn readings_of(lat: &Lattice, rest: &str, dict: InDictionary, k: usize) -> Vec<Reading> {
-  let mut memo = HashMap::new();
-  best_paths(lat, rest, dict, k, &mut memo)
+  let mut search = Search {
+    lat,
+    dict,
+    k,
+    paths: HashMap::new(),
+    words: HashMap::new(),
+  };
+  search
+    .best(rest)
     .into_iter()
-    .map(|(cost, words)| Reading {
-      cost,
-      ..Reading::new(words.iter().map(|w| Part::new(w, dict)).collect(), false)
+    .map(|p| Reading {
+      cost: p.cost,
+      ..Reading::new(p.words.iter().map(|w| Part::new(w, dict)).collect(), false)
     })
     .collect()
 }
@@ -795,6 +864,140 @@ mod tests {
     // Nothing to restore.
     assert_eq!(read("विद्या ददाति")[0], "विद्या");
     assert_eq!(read("सीता पश्यति"), ["सीता"]);
+  }
+
+  /// The five best readings of a chunk, by the grammar alone.
+  fn best(text: &str) -> Vec<Reading> {
+    let none = |_: &str| false;
+    let c = &chunks(text).unwrap()[0];
+    with_cheda(readings(&lattice(c), &none, 5), c, &none, 5)
+  }
+
+  fn words(r: &Reading) -> String {
+    r.words().join(" ")
+  }
+
+  #[test]
+  fn long_fusions_come_apart() {
+    // Gītā 2.1: कृपया + आविष्टम् + a compound no work lists.
+    let whole = "कृपयाविष्टमश्रुपूर्णाकुलेक्षणम्";
+    let rs = best(whole);
+    let labels: Vec<&str> = rs.iter().map(|r| r.label.as_str()).collect();
+    for r in &rs[..4] {
+      assert!(words(r).starts_with("कृपया आविष्टम् अश्रुपूर्ण"), "{labels:?}");
+      assert!(r.parts.iter().all(|p| p.known), "{labels:?}");
+    }
+    let unsplit = rs.iter().find(|r| r.parts.len() == 1).unwrap();
+    assert!(
+      unsplit.cheda && unsplit.likelihood < rs[3].likelihood / 2.0,
+      "{labels:?}"
+    );
+
+    // Also were the compound one unknown stretch, and with cheda's vote for the chunk as it is.
+    let unknown = |w: &str| word_cost(&word_key(&to_slp1(w).unwrap()), false, false);
+    let known = word_cost("kfpayA", false, true) + word_cost("Avizwam", false, true);
+    assert!(known + unknown("अश्रुपूर्णाकुलेक्षणम्") < unknown(whole) - CHEDA_BONUS);
+  }
+
+  #[test]
+  fn joined_words_come_apart() {
+    for (text, right) in [
+      ("अशोच्यानन्वशोचस्त्वम्", "अशोच्यान् अन्वशोचः त्वम्"),
+      ("गतासूनगतासूंश्च", "गतासून् अगतासून् च"),
+      ("नानुशोचन्ति", "न अनुशोचन्ति"),
+      ("वागर्थाविव", "वागर्थौ इव"),
+      ("कश्मलमिदम्", "कश्मलम् इदम्"),
+      ("कुतस्त्वा", "कुतः त्वा"),
+      ("भूमावसपत्नमृद्धम्", "भूमौ असपत्नम् ऋद्धम्"),
+      (
+        "अनार्यजुष्टमस्वर्ग्यमकीर्तिकरमर्जुन",
+        "अनार्यजुष्टम् अस्वर्ग्यम् अकीर्तिकरम् अर्जुन",
+      ),
+      (
+        "ममापनुद्याद्यच्छोकमुच्छोषणमिन्द्रियाणाम्",
+        "मम अपनुद्यात् यत् शोकम् उच्छोषणम् इन्द्रियाणाम्",
+      ),
+      (
+        "अव्यक्तोऽयमचिन्त्योऽयमविकार्योऽयमुच्यते",
+        "अव्यक्तः अयम् अचिन्त्यः अयम् अविकार्यः अयम् उच्यते",
+      ),
+    ] {
+      let rs = best(text);
+      assert_eq!(words(&rs[0]), right, "{text}");
+    }
+  }
+
+  #[test]
+  fn single_words_stay_whole() {
+    for known in [
+      "धर्मक्षेत्रे",
+      "समुपस्थितम्",
+      "दुर्योधनेन",
+      "धृष्टद्युम्नेन",
+      "पाञ्चजन्यम्",
+      "तुङ्गभद्रायाः",
+    ] {
+      assert_eq!(best(known)[0].label, format!("{known}✓"));
+    }
+    // Names nobody lists, 8 to 14 letters: not cut into the short words found in them.
+    for name in [
+      "कुम्भघोणम्",
+      "शृङ्गपुर्याम्",
+      "मैक्समूलरः",
+      "गोपालकृष्णन्",
+      "चेन्नपट्टनम्",
+      "विठ्ठलपन्तः",
+      "झुञ्झुनूनगरे",
+      "घृष्णेश्वरस्य",
+    ] {
+      assert_eq!(best(name)[0].label, name);
+    }
+    // Compounds of any length come apart only into their members.
+    for (compound, members) in [
+      ("देवदत्तशर्मा", "देवदत्त शर्मा"),
+      ("पार्वतीपरमेश्वरौ", "पार्वती परमेश्वरौ"),
+      ("मृत्युसंसारसागरात्", "मृत्यु संसारसागरात्"),
+    ] {
+      assert_eq!(words(&best(compound)[0]), members);
+    }
+  }
+
+  #[test]
+  fn unknown_stretches_cost_by_length() {
+    let unknown = |n: usize| word_cost(&"k".repeat(n), false, false);
+    let known = word_cost("kfpayA", false, true);
+    // A name costs less than three words found in it, a long fusion more than seven.
+    assert!(unknown(8) == unknown(UNKNOWN_WORD_LEN) && unknown(12) < 3.0 * known);
+    assert!(unknown(31) > 7.0 * known);
+    // Two unknown stretches never beat a known word and the rest.
+    for n in 2 * UNKNOWN_WORD_LEN..=LATTICE_MAX_LEN {
+      let halves = unknown(n / 2) + unknown(n - n / 2);
+      assert!(known + unknown(n - 6) < halves, "{n}");
+    }
+  }
+
+  #[test]
+  fn long_chunks_are_quick() {
+    kosha::load();
+    for text in [
+      "अनार्यजुष्टमस्वर्ग्यमकीर्तिकरमर्जुन",
+      "ममापनुद्याद्यच्छोकमुच्छोषणमिन्द्रियाणाम्",
+      "पूर्वाभिमुखमुपविश्यैकाग्रचित्तेनानेनैवोक्तम्",
+      "तस्मात्सर्वप्रयत्नेनैवमेवोपदिश्यतेऽस्माभिः",
+      "आगमापायिनोऽनित्यास्तांस्तितिक्षस्वभारतेत्युवाच",
+    ] {
+      let c = &chunks(text).unwrap()[0];
+      assert!((35..=LATTICE_MAX_LEN).contains(&c.len()), "{}", c.len());
+      let none = |_: &str| false;
+      let t = std::time::Instant::now();
+      let lat = lattice_before(c, Some('y'));
+      let rs = with_cheda(readings(&lat, &none, 5), c, &none, 5);
+      // Some 50 ms each without optimizations.
+      assert!(t.elapsed().as_secs() < 2, "{text}: {:?}", t.elapsed());
+      assert!(rs[0].parts.len() >= 4, "{}", rs[0].label);
+      // Explored whole: the guard is far off.
+      assert!(lat.edges.len() < 2 * c.len(), "{}", lat.edges.len());
+    }
   }
 
   #[test]

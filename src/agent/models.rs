@@ -61,6 +61,10 @@ impl AgentModel {
     }
   }
 
+  pub fn from_provider_id(id: &str) -> Option<Self> {
+    Self::ALL.into_iter().find(|m| m.provider_id() == id)
+  }
+
   /// GPT-6 Luna streams reasoning only as summaries, and only when asked for them.
   pub fn wants_reasoning_summary(self) -> bool {
     matches!(self, AgentModel::GptLuna)

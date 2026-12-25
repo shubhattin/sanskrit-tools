@@ -123,14 +123,14 @@ export function Legend({ children }: { children?: React.ReactNode }) {
  * readers. `askAi: false` holds the AI back (a text still being typed). */
 export function useReading(q: string, askAi = true) {
   const { signedIn, pending: authPending } = useIsSignedIn();
-  const { lang } = useChedaPrefs();
+  const { lang, effort } = useChedaPrefs();
   const split = useQuery({ ...splitQuery(q), enabled: !!q });
   const words = split.data?.length ?? 0;
   const passages = useMemo<Passage[]>(
     () => (words ? [{ index: 0, key: q, lines: [], text: q, words }] : []),
     [q, words]
   );
-  const ai = useAiReading(passages, lang, signedIn && askAi);
+  const ai = useAiReading(passages, lang, effort, signedIn && askAi);
   const [choices, setChoices] = useState<Choices>({});
   const read = ai.passages[0];
   const chunks = (split.data ?? []).map((c, i): { split: ChunkSplit; view: ChunkView } => ({

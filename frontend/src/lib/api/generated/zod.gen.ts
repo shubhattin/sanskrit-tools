@@ -56,6 +56,17 @@ export const zDictKind = z.enum([
     'concordance'
 ]);
 
+/**
+ * How long the model thinks before it writes. Any signed-in reader can choose it for a text; each
+ * effort has its own answers in the cache.
+ */
+export const zEffort = z.enum([
+    'minimal',
+    'low',
+    'medium',
+    'high'
+]);
+
 export const zEntry = z.object({
     data: z.unknown().optional(),
     dhatu_id: z.int().min(-2147483648, { error: 'Invalid value: Expected int32 to be >= -2147483648' }).max(2147483647, { error: 'Invalid value: Expected int32 to be <= 2147483647' }).nullish(),
@@ -117,18 +128,22 @@ export const zGlossLang = z.enum([
 export const zAiChedaRequest = z.object({
     before: z.array(z.string()).optional(),
     cached_only: z.boolean().optional(),
+    effort: zEffort.optional(),
+    force: z.boolean().optional(),
     lang: zGlossLang.optional(),
     passages: z.array(z.string())
 });
 
 export const zAiOutlineRequest = z.object({
     cached_only: z.boolean().optional(),
+    effort: zEffort.optional(),
     lang: zGlossLang.optional(),
     passages: z.array(z.string())
 });
 
 export const zAiTranslateRequest = z.object({
     before: z.array(z.string()).optional(),
+    effort: zEffort.optional(),
     lang: zGlossLang.optional(),
     passages: z.array(z.string())
 });

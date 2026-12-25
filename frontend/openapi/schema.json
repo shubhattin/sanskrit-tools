@@ -671,7 +671,7 @@
             }
           },
           "400": {
-            "description": "Bad text",
+            "description": "Bad text, or `force` with `cached_only`",
             "content": {
               "application/json": {
                 "schema": {
@@ -682,6 +682,16 @@
           },
           "401": {
             "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`force` without the admin role",
             "content": {
               "application/json": {
                 "schema": {
@@ -2124,6 +2134,14 @@
             "type": "boolean",
             "description": "Only what was read before: no model call."
           },
+          "effort": {
+            "$ref": "#/components/schemas/Effort",
+            "description": "How long the model thinks. Each effort has its own readings."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Read the passages again, also those read before; the new readings take the place of the old\nones, for everyone. Admins only, and not with `cached_only`."
+          },
           "lang": {
             "$ref": "#/components/schemas/GlossLang",
             "description": "Language of the meanings."
@@ -2353,6 +2371,10 @@
             "type": "boolean",
             "description": "Only outlines made before: no model call."
           },
+          "effort": {
+            "$ref": "#/components/schemas/Effort",
+            "description": "How long the model thinks: also the effort they were read with. Each has its own outlines."
+          },
           "lang": {
             "$ref": "#/components/schemas/GlossLang",
             "description": "Language they were read in: the outline is of that reading's words."
@@ -2430,6 +2452,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "effort": {
+            "$ref": "#/components/schemas/Effort",
+            "description": "How long the model thinks. Each effort has its own translations."
           },
           "lang": {
             "$ref": "#/components/schemas/GlossLang"
@@ -3059,6 +3085,16 @@
             "format": "int64"
           }
         }
+      },
+      "Effort": {
+        "type": "string",
+        "description": "How long the model thinks before it writes. Any signed-in reader can choose it for a text; each\neffort has its own answers in the cache.",
+        "enum": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ]
       },
       "Entry": {
         "type": "object",

@@ -1,6 +1,6 @@
 // खण्डान्वयः under a verse: a tree from the main idea down, for explaining it. Each word opens its panel
 // and, pointed at, shows where it stands in the verse above.
-import { CopyIcon, ListTreeIcon, SpellCheckIcon } from 'lucide-react';
+import { CopyIcon, ListTreeIcon, RotateCcwIcon, SpellCheckIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Misprint, OutlineWord } from '@/lib/vidyut/cheda';
@@ -9,7 +9,7 @@ import { joined, leftOut, nest, wordsOf, type OutlineNode } from '@/lib/vidyut/o
 import type { ChunkView, Word } from '@/lib/vidyut/reading';
 import { cn } from '@/lib/utils';
 import { copy } from './copy';
-import { pointing, relationOf } from './highlight';
+import { isMarked, opens, relationOf } from './highlight';
 import type { Shared } from './passage';
 
 type Tree = Shared & { chunks: ChunkView[] };
@@ -21,7 +21,14 @@ export function Outline(p: Shared) {
   const rest = outline.whole ? leftOut(chunks, outline) : [];
   return (
     <div className="flex flex-col gap-2.5" aria-busy={!outline.whole || undefined}>
-      <div className="flex items-start gap-2 rounded-xl border border-iris/15 bg-iris/4 py-3 pr-2 pl-4">
+      <div
+        className={cn(
+          'flex items-start gap-2 pl-4',
+          p.display.outlineBoxed
+            ? 'rounded-xl border border-iris/15 bg-iris/4 py-3 pr-2'
+            : 'border-l border-iris/25'
+        )}
+      >
         <ul className="outline-tree flex min-w-0 flex-1 flex-col gap-3" aria-label="खण्डान्वयः">
           {nest(outline.lines).map((n, i) => (
             <Branch key={i} {...p} chunks={chunks} node={n} depth={0} />
@@ -86,7 +93,7 @@ function Branch({ node, depth, ...p }: Tree & { node: OutlineNode; depth: number
             </span>
           ))}
         </span>
-        {glosses.length ? (
+        {p.display.outlineGlosses && glosses.length ? (
           <span className="text-[13px] leading-snug text-iris">{glosses.join(' · ')}</span>
         ) : null}
       </div>
@@ -102,8 +109,8 @@ function Branch({ node, depth, ...p }: Tree & { node: OutlineNode; depth: number
 }
 
 function WordButton({ word, className, ...p }: Tree & { word: OutlineWord; className?: string }) {
-  const [first] = word.at;
-  if (!first)
+  const at = word.at as [number, number][];
+  if (!at.length)
     return (
       <span
         title="Understood here, not written (supplied by AI)"
@@ -112,21 +119,14 @@ function WordButton({ word, className, ...p }: Tree & { word: OutlineWord; class
         ({word.text})
       </span>
     );
-  const [chunk, index] = first as [number, number];
   const words = wordsOf(p.chunks, word);
-  const open = p.open && word.at.some(([c, i]) => p.open!.chunk === c && p.open!.word === i);
   return (
     <button
-      type="button"
-      data-w={`${p.passage.index}.${chunk}.${index}`}
-      aria-haspopup="dialog"
-      aria-expanded={!!open}
-      onClick={() => p.onOpen({ passage: p.passage.index, chunk, word: index })}
-      {...pointing(p.onPoint, words)}
+      {...opens(p, 'outline', at, words)}
       className={cn(
         'cursor-pointer rounded-md px-0.5 font-devanagari transition-[background-color,box-shadow] duration-200 outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring',
         relationOf(p.lit, words),
-        open && 'bg-primary/15',
+        isMarked(p, at) && 'bg-primary/15',
         className
       )}
     >
@@ -153,17 +153,20 @@ function Misprints({ list }: { list: Misprint[] }) {
 }
 
 /** The way in: nothing is made until it is pressed. */
-function Ask({ passage, onOutline }: Shared) {
+function Ask({ passage, onOutline, outlineError }: Shared) {
   if (!onOutline) return null;
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="self-start"
-      onClick={() => onOutline(passage.index)}
-    >
-      <ListTreeIcon aria-hidden /> Break it down
-    </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={() => onOutline(passage.index)}>
+        {outlineError ? <RotateCcwIcon aria-hidden /> : <ListTreeIcon aria-hidden />}
+        {outlineError ? 'Try again' : 'Break it down'}
+      </Button>
+      {outlineError ? (
+        <span role="alert" className="text-sm text-destructive">
+          {outlineError}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
