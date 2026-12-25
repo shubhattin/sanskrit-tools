@@ -390,7 +390,7 @@ impl Part {
   }
 }
 
-#[derive(Serialize, ToSchema, Clone, Debug)]
+#[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
 pub struct Reading {
   pub parts: Vec<Part>,
   /// `तथा✓ + एव✓` (✓ = known): the reading in one line.

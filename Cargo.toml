@@ -81,6 +81,10 @@ path = "src/bin/import.rs"
 name = "gen-openapi"
 path = "src/bin/gen_openapi.rs"
 
+[[bin]]
+name = "eval-bridge"
+path = "src/bin/eval_bridge.rs"
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
