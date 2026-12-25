@@ -2,19 +2,20 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { agentChatQuery } from '@/lib/agent/client';
-import { DEFAULT_AGENT_MODEL } from '@/lib/agent/models';
+import { agentKind, defaultModelForKind, type AgentKind } from '@/lib/agent/models';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AgentChat, type AgentChatData } from './agent-chat';
 import { peekPendingMessage } from './pending-message';
 
 /** A brand-new chat has no row yet (404 until the first reply saves). */
-function freshChatData(chatId: string, model: string): AgentChatData {
+function freshChatData(chatId: string, kind: AgentKind, model: string): AgentChatData {
   const now = new Date().toISOString();
   return {
     chat: {
       id: chatId,
       title: '',
+      kind,
       model,
       streaming: false,
       created_at: now,
@@ -32,7 +33,9 @@ export function ChatPage({ chatId }: { chatId: string }) {
   // AgentChat instance (no remount, queue and stream state intact).
   const [freshData] = useState<AgentChatData | null>(() => {
     const pending = peekPendingMessage(chatId);
-    return pending ? freshChatData(chatId, pending.model ?? DEFAULT_AGENT_MODEL) : null;
+    if (!pending) return null;
+    const kind = agentKind(pending.kind);
+    return freshChatData(chatId, kind, pending.model ?? defaultModelForKind(kind));
   });
   const chatQuery = useQuery({
     ...agentChatQuery(chatId),

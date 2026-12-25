@@ -2,6 +2,7 @@
 //! API, so the agent sees exactly what the site shows, then trims it for the model: HTML → text,
 //! long texts capped, ids kept so the UI can link to the pages. Shapes: `docs/agent.md`.
 
+use crate::agent::poetry::{self as pt, AgentKind};
 use crate::agent::text::{senses_text, truncate};
 use crate::agent::vidyut_tools as vt;
 use crate::agent::web_search::{WebSearch, WebSearchInput, WebSearchOutput};
@@ -41,7 +42,7 @@ pub struct ToolCtx {
   pub web_search: Option<WebSearch>,
 }
 
-pub fn agent_tools(ctx: &ToolCtx) -> AgentTools {
+pub fn agent_tools(ctx: &ToolCtx, kind: AgentKind) -> AgentTools {
   let mut t = AgentTools {
     tools: Vec::new(),
     specs: Vec::new(),
@@ -183,6 +184,21 @@ pub fn agent_tools(ctx: &ToolCtx) -> AgentTools {
      (vṛtta, jāti or anuṣṭubh) and other compatible meters.",
     vt::meter,
   );
+  if kind == AgentKind::Poetry {
+    t.add::<pt::ScanInput, _, _>(ctx, "vidyut_scan", pt::SCAN_DESC, pt::scan);
+    t.add::<pt::FindWordsInput, _, _>(
+      ctx,
+      "find_words_by_pattern",
+      pt::FIND_WORDS_DESC,
+      pt::find_words_by_pattern,
+    );
+    t.add::<pt::ProposePoetryInput, _, _>(
+      ctx,
+      "propose_poetry",
+      pt::PROPOSE_POETRY_DESC,
+      pt::propose_poetry,
+    );
+  }
   if ctx.web_search.is_some() {
     t.add::<WebSearchInput, _, _>(
       ctx,

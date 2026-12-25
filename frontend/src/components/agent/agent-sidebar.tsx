@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  FeatherIcon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
   PanelLeftIcon,
@@ -110,10 +111,17 @@ function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
                             : 'text-foreground/80 hover:bg-muted/60 hover:text-foreground'
                         )}
                       >
-                        <MessageSquareTextIcon
-                          className="size-4 shrink-0 text-muted-foreground"
-                          aria-hidden
-                        />
+                        {chat.kind === 'poetry' ? (
+                          <FeatherIcon
+                            className="size-4 shrink-0 text-saffron"
+                            aria-label="Poetry"
+                          />
+                        ) : (
+                          <MessageSquareTextIcon
+                            className="size-4 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
+                        )}
                         <span className="min-w-0 flex-1 truncate">{chat.title || 'New chat'}</span>
                         {chat.streaming ? (
                           <span

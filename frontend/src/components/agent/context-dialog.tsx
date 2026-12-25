@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckIcon, ChevronRightIcon, CopyIcon, FileTextIcon } from 'lucide-react';
 import { dictionariesQuery } from '@/lib/api/client';
 import { agentContextQuery } from '@/lib/agent/client';
-import type { AgentContext } from '@/lib/agent/types';
+import type { AgentContext, AgentKind } from '@/lib/agent/types';
+import { AGENT_KIND_META } from '@/lib/agent/models';
 import { resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ export function usePreferredDictSlugs(): string[] {
 }
 
 /** Header button opening the Context dialog. Self-contained: works in any agent view. */
-export function ContextButton() {
+export function ContextButton({ kind }: { kind: AgentKind }) {
   const [open, setOpen] = useState(false);
   const dicts = usePreferredDictSlugs();
   return (
@@ -41,7 +42,7 @@ export function ContextButton() {
         <FileTextIcon className="size-3.5 text-primary" aria-hidden />
         <span className="max-sm:hidden">Context</span>
       </Button>
-      <ContextDialog dicts={dicts} open={open} onOpenChange={setOpen} />
+      <ContextDialog dicts={dicts} kind={kind} open={open} onOpenChange={setOpen} />
     </>
   );
 }
@@ -185,6 +186,11 @@ export function ContextBody({ context }: { context: AgentContext }) {
                 <code className="font-mono font-semibold text-foreground">{model.id}</code>
                 <span aria-hidden>→</span>
                 <span className="min-w-0 break-all">{model.provider_id}</span>
+                {model.provider || model.effort ? (
+                  <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                    {[model.provider, model.effort].filter(Boolean).join(' · ')}
+                  </Badge>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -196,20 +202,24 @@ export function ContextBody({ context }: { context: AgentContext }) {
 
 export function ContextDialog({
   dicts,
+  kind,
   open,
   onOpenChange
 }: {
   dicts: string[];
+  kind: AgentKind;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const contextQuery = useQuery({ ...agentContextQuery(dicts), enabled: open });
+  const contextQuery = useQuery({ ...agentContextQuery(dicts, kind), enabled: open });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(85dvh,46rem)] w-[min(64rem,calc(100vw-2rem))] max-w-none flex-col sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Context</DialogTitle>
-          <DialogDescription>Exactly what the model receives on every turn.</DialogDescription>
+          <DialogDescription>
+            Exactly what the model receives on every turn of a {AGENT_KIND_META[kind].label} chat.
+          </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
           {contextQuery.isPending ? (

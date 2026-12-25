@@ -1,4 +1,5 @@
-//! Vercel AI Gateway model (Responses API, `/v1/responses`) for aisdk's tool loop.
+//! Responses-API model (`/v1/responses`) for aisdk's tool loop, through Vercel AI Gateway or
+//! directly from OpenAI ([`AgentProvider`]).
 //!
 //! aisdk has no provider that keeps what this agent needs, so this is a small [`LanguageModel`]
 //! of our own:
@@ -8,12 +9,13 @@
 //! - Cost, whichever way the endpoint reports it ([`step_cost`]): inline in the finished response
 //!   (the gateway's `provider_metadata.gateway.{gatewayCost, cost}`, or OpenRouter's
 //!   `usage.cost`), else the gateway's generation record looked up by its id, else an estimate
-//!   from the token counts at the model's list prices.
+//!   from the token counts at the model's list prices. OpenAI reports no cost and keeps no such
+//!   record, so its calls are always priced from their token counts.
 //!
 //! What aisdk's stream chunks can't carry (cost, reasoning items) goes to a shared
 //! [`ReplyMeter`]: one [`StepRecord`] per model call, in order.
 
-use crate::agent::models::AgentModel;
+use crate::agent::models::{AgentModel, AgentProvider};
 use crate::gateway::{self, RESPONSES_URL};
 use aisdk::core::capabilities::{ReasoningSupport, TextInputSupport, ToolCallSupport};
 use aisdk::core::language_model::{
@@ -33,6 +35,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+
+pub const OPENAI_RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
+
+/// Longest `prompt_cache_key` OpenAI accepts.
+const PROMPT_CACHE_KEY_MAX: usize = 64;
 
 /// Identifies the model call (step) a reasoning / tool-call message came from, so the items of
 /// one step are replayed together. 0 = untagged.
@@ -57,6 +64,20 @@ pub struct StepUsage {
   /// Input tokens written to the provider's cache (Anthropic), part of `input_tokens`.
   pub cache_write_tokens: u64,
   pub reasoning_tokens: u64,
+}
+
+impl StepUsage {
+  /// The `usage` object of a finished Responses-API response.
+  pub fn from_responses(usage: &Value) -> Self {
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    StepUsage {
+      input_tokens: n(&usage["input_tokens"]),
+      output_tokens: n(&usage["output_tokens"]),
+      cached_input_tokens: n(&usage["input_tokens_details"]["cached_tokens"]),
+      cache_write_tokens: n(&usage["input_tokens_details"]["cache_write_tokens"]),
+      reasoning_tokens: n(&usage["output_tokens_details"]["reasoning_tokens"]),
+    }
+  }
 }
 
 /// What one model call reported besides its stream chunks.
@@ -96,19 +117,22 @@ impl ReplyMeter {
   }
 }
 
-/// One gateway model with its tools, for one reply.
+/// One model with its tools, for one reply. `api_key` is the key of the provider that serves it.
 #[derive(Clone, Debug)]
 pub struct GatewayChat {
   http: reqwest::Client,
   api_key: Arc<str>,
   model: AgentModel,
+  /// Serves the call instead of the model's own provider.
+  provider_override: Option<AgentProvider>,
   /// Function tools in Responses format (aisdk keeps its tool list private).
   tools: Arc<Vec<Value>>,
   /// Function tool calls allowed per user turn; past it the model must answer.
   max_tool_calls: usize,
   cancel: CancellationToken,
   meter: SharedMeter,
-  /// Sticky-routing key (the chat id): keeps a chat on the provider endpoint holding its cache.
+  /// Cache-affinity key (the chat id): keeps a chat on the provider endpoint (gateway) or the
+  /// machine (OpenAI) holding its cache.
   session: Option<Arc<str>>,
 }
 
@@ -122,12 +146,26 @@ impl GatewayChat {
       http,
       api_key,
       model,
+      provider_override: None,
       tools: Arc::new(Vec::new()),
       max_tool_calls: 0,
       cancel: CancellationToken::new(),
       meter: SharedMeter::default(),
       session: None,
     }
+  }
+
+  /// Call `provider` whatever the model's own is; the API key must be that provider's. OpenAI
+  /// serves only the `openai/` models.
+  pub fn with_provider(mut self, provider: AgentProvider) -> Self {
+    self.provider_override = Some(provider);
+    self
+  }
+
+  fn provider(&self) -> AgentProvider {
+    self
+      .provider_override
+      .unwrap_or_else(|| self.model.provider())
   }
 
   pub fn with_session(mut self, session: &str) -> Self {
@@ -164,17 +202,36 @@ impl GatewayChat {
     input.extend(input_items(&messages));
 
     let mut body = Map::new();
-    body.insert("model".into(), self.model.provider_id().into());
-    // Anthropic caches only when asked; the gateway's automatic caching marks the latest input,
-    // so the cached prefix moves forward each step / turn. OpenAI and Google cache on their own.
-    if self.model.needs_cache_control() {
-      body.insert(
-        "providerOptions".into(),
-        json!({ "gateway": { "caching": "auto" } }),
-      );
-    }
-    if let Some(session) = &self.session {
-      body.insert("session_id".into(), session.as_ref().into());
+    let model = self.model.provider_id();
+    match self.provider() {
+      AgentProvider::Gateway => {
+        body.insert("model".into(), model.into());
+        // Anthropic caches only when asked; the gateway's automatic caching marks the latest
+        // input, so the cached prefix moves forward each step / turn. OpenAI and Google cache on
+        // their own.
+        if self.model.needs_cache_control() {
+          body.insert(
+            "providerOptions".into(),
+            json!({ "gateway": { "caching": "auto" } }),
+          );
+        }
+        if let Some(session) = &self.session {
+          body.insert("session_id".into(), session.as_ref().into());
+        }
+      }
+      AgentProvider::OpenAi => {
+        let model = model.strip_prefix("openai/").unwrap_or(model);
+        body.insert("model".into(), model.into());
+        // Nothing is kept on OpenAI's side, so the reasoning comes back encrypted for us to replay
+        // between tool-call steps.
+        body.insert("store".into(), false.into());
+        body.insert("include".into(), json!(["reasoning.encrypted_content"]));
+        if let Some(session) = &self.session {
+          let key: String = session.chars().take(PROMPT_CACHE_KEY_MAX).collect();
+          body.insert("prompt_cache_key".into(), key.into());
+        }
+        drop_past_reasoning(&mut input);
+      }
     }
     body.insert("input".into(), Value::Array(input));
     body.insert("stream".into(), true.into());
@@ -187,20 +244,20 @@ impl GatewayChat {
         if budget_left { "auto" } else { "none" }.into(),
       );
     }
-    // The models reason at their default effort: only explicit requests (chat titles) set one.
-    // OpenAI's models stream no reasoning text unless asked for a summary.
-    if options.reasoning_effort.is_none() && self.model.wants_reasoning_summary() {
-      body.insert("reasoning".into(), json!({ "summary": "auto" }));
+    // An explicit effort (chat titles) comes first, then the model's own; else the provider's
+    // default applies. OpenAI's models stream no reasoning text unless asked for a summary.
+    let effort = options
+      .reasoning_effort
+      .or_else(|| self.model.default_reasoning_effort());
+    let mut reasoning = Map::new();
+    if let Some(effort) = effort {
+      reasoning.insert("effort".into(), effort_name(effort).into());
     }
-    if let Some(effort) = options.reasoning_effort {
-      let effort = match effort {
-        ReasoningEffort::None => "none",
-        ReasoningEffort::Low => "low",
-        ReasoningEffort::Medium => "medium",
-        ReasoningEffort::High => "high",
-        ReasoningEffort::XHigh => "xhigh",
-      };
-      body.insert("reasoning".into(), json!({ "effort": effort }));
+    if self.model.wants_reasoning_summary() && !matches!(effort, Some(ReasoningEffort::None)) {
+      reasoning.insert("summary".into(), "auto".into());
+    }
+    if !reasoning.is_empty() {
+      body.insert("reasoning".into(), Value::Object(reasoning));
     }
     if let Some(max) = options.max_output_tokens {
       body.insert("max_output_tokens".into(), max.into());
@@ -208,15 +265,29 @@ impl GatewayChat {
     Value::Object(body)
   }
 
+  /// Where a call's charge is looked up; OpenAI has no such record.
+  fn cost_lookup(&self) -> Option<CostLookup> {
+    (self.provider() == AgentProvider::Gateway).then(|| CostLookup {
+      http: self.http.clone(),
+      token: self.api_key.clone(),
+    })
+  }
+
   /// POST with a short retry on rate limits, 5xx and connection errors.
   async fn send(&self, body: &Value) -> Result<reqwest::Response> {
+    let provider = self.provider();
+    let label = provider_label(provider);
     let mut attempt = 0u32;
     loop {
-      let sent = self
-        .http
-        .post(RESPONSES_URL)
+      let request = match provider {
+        AgentProvider::Gateway => self
+          .http
+          .post(RESPONSES_URL)
+          .header("X-Title", "Sanskrit Dictionary Agent"),
+        AgentProvider::OpenAi => self.http.post(OPENAI_RESPONSES_URL),
+      };
+      let sent = request
         .bearer_auth(self.api_key.as_ref())
-        .header("X-Title", "Sanskrit Dictionary Agent")
         .json(body)
         .send()
         .await;
@@ -232,7 +303,7 @@ impl GatewayChat {
         }
         continue;
       }
-      let resp = sent.map_err(|e| Error::Other(format!("AI Gateway request failed: {e}")))?;
+      let resp = sent.map_err(|e| Error::Other(format!("{label} request failed: {e}")))?;
       if resp.status().is_success() {
         return Ok(resp);
       }
@@ -242,8 +313,26 @@ impl GatewayChat {
         .ok()
         .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
         .unwrap_or(text);
-      return Err(Error::Other(format!("AI Gateway {status}: {detail}")));
+      return Err(Error::Other(format!("{label} {status}: {detail}")));
     }
+  }
+}
+
+/// How error messages name the provider.
+fn provider_label(provider: AgentProvider) -> &'static str {
+  match provider {
+    AgentProvider::Gateway => "AI Gateway",
+    AgentProvider::OpenAi => "OpenAI",
+  }
+}
+
+fn effort_name(effort: ReasoningEffort) -> &'static str {
+  match effort {
+    ReasoningEffort::None => "none",
+    ReasoningEffort::Low => "low",
+    ReasoningEffort::Medium => "medium",
+    ReasoningEffort::High => "high",
+    ReasoningEffort::XHigh => "xhigh",
   }
 }
 
@@ -291,13 +380,12 @@ impl LanguageModel for GatewayChat {
     let (tx, rx) = futures_channel::mpsc::unbounded();
     let cancel = self.cancel.clone();
     let meter = self.meter.clone();
-    let lookup = CostLookup {
-      http: self.http.clone(),
-      token: self.api_key.clone(),
-    };
+    let provider = self.provider();
+    let label = provider_label(provider);
+    let lookup = self.cost_lookup();
     let model = self.model;
     tokio::spawn(async move {
-      let mut step = StepStream::new(tx, model, Some(lookup));
+      let mut step = StepStream::new(tx, model, lookup);
       let mut events = resp.bytes_stream().eventsource();
       loop {
         let event = tokio::select! {
@@ -306,7 +394,7 @@ impl LanguageModel for GatewayChat {
         };
         match event {
           None => break,
-          Some(Err(e)) => return step.fail(format!("AI Gateway stream error: {e}")),
+          Some(Err(e)) => return step.fail(format!("{label} stream error: {e}")),
           Some(Ok(event)) if event.data.trim() == "[DONE]" => break,
           Some(Ok(event)) => match serde_json::from_str::<Value>(&event.data) {
             Ok(event) => {
@@ -314,7 +402,7 @@ impl LanguageModel for GatewayChat {
                 return step.fail(message);
               }
             }
-            Err(e) => return step.fail(format!("Unreadable AI Gateway event: {e}")),
+            Err(e) => return step.fail(format!("Unreadable {label} event: {e}")),
           },
         }
       }
@@ -556,7 +644,7 @@ impl StepStream {
           event["message"]
             .as_str()
             .or_else(|| event["error"]["message"].as_str())
-            .unwrap_or("The AI Gateway reported an error.")
+            .unwrap_or("The model provider reported an error.")
             .to_string(),
         );
       }
@@ -573,19 +661,11 @@ impl StepStream {
     let mut out = Vec::new();
     self.switch_block(Block::None, &mut out);
 
-    let u = &self.usage;
-    let n = |v: &Value| v.as_u64().unwrap_or(0);
-    let step_usage = StepUsage {
-      input_tokens: n(&u["input_tokens"]),
-      output_tokens: n(&u["output_tokens"]),
-      cached_input_tokens: n(&u["input_tokens_details"]["cached_tokens"]),
-      cache_write_tokens: n(&u["input_tokens_details"]["cache_write_tokens"]),
-      reasoning_tokens: n(&u["output_tokens_details"]["reasoning_tokens"]),
-    };
+    let step_usage = StepUsage::from_responses(&self.usage);
     let (cost, cost_lookup) = step_cost(
       self.model,
       &self.gateway_meta,
-      u,
+      &self.usage,
       &step_usage,
       self.id.as_deref(),
       self.lookup.take(),
@@ -798,6 +878,19 @@ pub fn input_items(messages: &[Message]) -> Vec<Value> {
   out
 }
 
+/// Drops the reasoning items of the turns before the latest user message. OpenAI needs them only
+/// between the tool-call steps of one turn, and earlier ones may come from another model or, through
+/// the gateway, another organization, whose encrypted reasoning it refuses.
+fn drop_past_reasoning(items: &mut Vec<Value>) {
+  let turn = items.iter().rposition(|i| i["role"] == "user").unwrap_or(0);
+  let mut index = 0;
+  items.retain(|item| {
+    let past = index < turn;
+    index += 1;
+    !(past && item["type"] == "reasoning")
+  });
+}
+
 /// Function tool calls made since the latest user message.
 fn tool_calls_this_turn(messages: &[Message]) -> usize {
   messages
@@ -916,6 +1009,114 @@ mod tests {
       result("c2"),
     ];
     assert_eq!(tool_calls_this_turn(&messages), 1);
+  }
+
+  fn chat(model: AgentModel) -> GatewayChat {
+    GatewayChat::new(reqwest::Client::new(), Arc::from("key"), model).with_session("chat-1")
+  }
+
+  fn body(chat: &GatewayChat, effort: Option<ReasoningEffort>) -> Value {
+    let mut options = LanguageModelOptions::default();
+    options.system = Some("Be brief.".into());
+    options.reasoning_effort = effort;
+    chat.request_body(&options)
+  }
+
+  #[test]
+  fn asks_openai_directly_for_astra() {
+    let b = body(&chat(AgentModel::GptAstra), None);
+    assert_eq!(b["model"], "gpt-6.3-astra");
+    assert_eq!(b["store"], false);
+    assert_eq!(b["include"], json!(["reasoning.encrypted_content"]));
+    assert_eq!(b["prompt_cache_key"], "chat-1");
+    assert_eq!(b["stream"], true);
+    assert_eq!(b["input"][0]["role"], "system");
+    assert_eq!(
+      b["reasoning"],
+      json!({ "effort": "high", "summary": "auto" })
+    );
+    // OpenAI refuses fields it does not know.
+    assert!(b.get("session_id").is_none());
+    assert!(b.get("providerOptions").is_none());
+    // A request's own effort wins.
+    let b = body(&chat(AgentModel::GptAstra), Some(ReasoningEffort::Low));
+    assert_eq!(
+      b["reasoning"],
+      json!({ "effort": "low", "summary": "auto" })
+    );
+    // No session, no key; a long one is cut to what OpenAI takes.
+    let http = reqwest::Client::new();
+    let plain = GatewayChat::new(http, Arc::from("key"), AgentModel::GptAstra);
+    assert!(body(&plain, None).get("prompt_cache_key").is_none());
+    let long = plain.with_session(&"x".repeat(200));
+    let key = body(&long, None)["prompt_cache_key"].clone();
+    assert_eq!(key.as_str().unwrap().len(), PROMPT_CACHE_KEY_MAX);
+  }
+
+  #[test]
+  fn asks_the_gateway_as_before() {
+    let b = body(&chat(AgentModel::GptSol), None);
+    assert_eq!(b["model"], "openai/gpt-6.1-sol");
+    assert_eq!(b["session_id"], "chat-1");
+    assert_eq!(b["reasoning"], json!({ "summary": "auto" }));
+    for field in ["store", "include", "prompt_cache_key", "providerOptions"] {
+      assert!(b.get(field).is_none(), "{field}");
+    }
+    let b = body(&chat(AgentModel::GeminiNeon), None);
+    assert!(b.get("reasoning").is_none());
+    let b = body(&chat(AgentModel::GeminiNeon), Some(ReasoningEffort::Medium));
+    assert_eq!(b["reasoning"], json!({ "effort": "medium" }));
+    let b = body(&chat(AgentModel::SonnetFive), None);
+    assert_eq!(
+      b["providerOptions"],
+      json!({ "gateway": { "caching": "auto" } })
+    );
+  }
+
+  #[test]
+  fn overrides_the_provider() {
+    let direct = chat(AgentModel::GptLuna).with_provider(AgentProvider::OpenAi);
+    let b = body(&direct, Some(ReasoningEffort::None));
+    assert_eq!(b["model"], "gpt-6-luna");
+    assert_eq!(b["reasoning"], json!({ "effort": "none" }));
+    assert_eq!(b["store"], false);
+    assert!(b.get("session_id").is_none());
+    let routed = chat(AgentModel::GptAstra).with_provider(AgentProvider::Gateway);
+    let b = body(&routed, None);
+    assert_eq!(b["model"], "openai/gpt-6.3-astra");
+    assert_eq!(b["session_id"], "chat-1");
+    // Only the gateway has a record of what a call cost.
+    assert!(direct.cost_lookup().is_none());
+    assert!(chat(AgentModel::GptAstra).cost_lookup().is_none());
+    assert!(chat(AgentModel::GptLuna).cost_lookup().is_some());
+    assert!(routed.cost_lookup().is_some());
+  }
+
+  #[test]
+  fn replays_only_this_turns_reasoning_to_openai() {
+    let (a, b) = (new_step_tag(), new_step_tag());
+    let mut items = input_items(&[
+      Message::User(UserMessage::new("one")),
+      reasoning(a, vec![json!({ "type": "reasoning", "id": "old" })]),
+      text("ok"),
+      Message::User(UserMessage::new("two")),
+      reasoning(b, vec![json!({ "type": "reasoning", "id": "new" })]),
+      call(b, "c1"),
+      result("c1"),
+    ]);
+    drop_past_reasoning(&mut items);
+    assert_eq!(
+      kinds(&items),
+      [
+        "message:user",
+        "message:assistant",
+        "message:user",
+        "reasoning",
+        "function_call",
+        "function_call_output",
+      ]
+    );
+    assert_eq!(items[3]["id"], "new");
   }
 
   fn run(events: &[Value]) -> Vec<LanguageModelStreamChunk> {
@@ -1055,6 +1256,34 @@ mod tests {
     );
     let expected = AgentModel::GptLuna.estimate_cost(&record.usage);
     assert!(expected > 0.0 && (record.cost - expected).abs() < 1e-12);
+  }
+
+  #[test]
+  fn prices_direct_openai_calls_by_tier() {
+    // (input, cached, output) tokens and the cost: 60k × $8 + 40k × $0.40 + 2k × $40, then in the
+    // long-context tier 100k × $16 + 200k × $0.80 + 2k × $60.
+    for (input, cached, output, expected) in [
+      (100_000, 40_000, 2_000, 0.48 + 0.016 + 0.08),
+      (300_000, 200_000, 2_000, 1.6 + 0.16 + 0.12),
+    ] {
+      let chat = chat(AgentModel::GptAstra);
+      let (tx, _rx) = futures_channel::mpsc::unbounded();
+      // Spawning a lookup would panic here: there is no runtime.
+      let mut step = StepStream::new(tx, chat.model, chat.cost_lookup());
+      step
+        .event(&json!({ "type": "response.completed", "response": {
+          "id": "resp_1", "usage": {
+            "input_tokens": input, "output_tokens": output,
+            "input_tokens_details": { "cached_tokens": cached },
+            "output_tokens_details": { "reasoning_tokens": 1_500 } } } }))
+        .unwrap();
+      step.finish(&chat.meter);
+      let record = ReplyMeter::pop(&chat.meter).unwrap();
+      assert!((record.cost - expected).abs() < 1e-9, "{}", record.cost);
+      assert!(record.cost_lookup.is_none());
+      assert_eq!(record.usage.cached_input_tokens, cached);
+      assert_eq!(record.usage.reasoning_tokens, 1_500);
+    }
   }
 
   #[test]

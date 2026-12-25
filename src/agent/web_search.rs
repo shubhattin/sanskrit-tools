@@ -1,20 +1,25 @@
 //! Web search as an ordinary function tool, through OpenAI's Responses API with its native
-//! `web_search` tool (the `OPENAI_API_KEY` key). The main chat models stay on the AI Gateway; only
-//! the search call goes to OpenAI directly, so it works the same for both models.
+//! `web_search` tool (the `OPENAI_API_KEY` key). The search call goes to OpenAI directly whatever
+//! serves the chat model, so it works the same for all of them; what it cost comes with the result.
 
+use crate::agent::gateway::{OPENAI_RESPONSES_URL, StepUsage};
+use crate::agent::models::AgentModel;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Direct OpenAI model answering the search (the default chat model, via `OPENAI_API_KEY`).
+/// Direct OpenAI model answering the search (via `OPENAI_API_KEY`).
 pub const SEARCH_MODEL: &str = "gpt-6-luna";
+/// The same model, for its prices.
+const PRICED_AS: AgentModel = AgentModel::GptLuna;
+/// OpenAI's fee per web search call, in USD, on top of the tokens.
+const SEARCH_CALL_FEE: f64 = 0.01;
 
 /// Tool name in the UI stream, stored messages and history (a regular function tool now).
 pub const WEB_SEARCH_TOOL: &str = "web_search";
 
-const ENDPOINT: &str = "https://api.openai.com/v1/responses";
 const MAX_OUTPUT_TOKENS: u32 = 1_500;
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -39,7 +44,7 @@ impl WebSearch {
     }
     let resp = self
       .http
-      .post(ENDPOINT)
+      .post(OPENAI_RESPONSES_URL)
       .bearer_auth(self.key.as_ref())
       .json(&json!({
         "model": SEARCH_MODEL,
@@ -88,6 +93,25 @@ pub struct WebSource {
 pub struct WebSearchOutput {
   pub summary: String,
   pub sources: Vec<WebSource>,
+  /// USD for the search: tokens and search calls at OpenAI's list prices.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub cost: Option<f64>,
+}
+
+/// What a completed call cost; `None` when the response reports neither tokens nor searches.
+fn search_cost(body: &Value) -> Option<f64> {
+  let usage = &body["usage"];
+  let searches = body["tool_usage"]["web_search"]["num_requests"]
+    .as_u64()
+    .unwrap_or_else(|| {
+      let items = body["output"].as_array().into_iter().flatten();
+      items.filter(|i| i["type"] == "web_search_call").count() as u64
+    });
+  if !usage.is_object() && searches == 0 {
+    return None;
+  }
+  let tokens = PRICED_AS.estimate_cost(&StepUsage::from_responses(usage));
+  Some(tokens + searches as f64 * SEARCH_CALL_FEE)
 }
 
 /// Summary text plus `url_citation` annotations of a completed Responses-API call.
@@ -137,7 +161,11 @@ fn parse_response(body: &Value) -> Result<WebSearchOutput, String> {
   if summary.trim().is_empty() {
     return Err("web search returned no answer.".into());
   }
-  Ok(WebSearchOutput { summary, sources })
+  Ok(WebSearchOutput {
+    summary,
+    sources,
+    cost: search_cost(body),
+  })
 }
 
 #[cfg(test)]
@@ -167,6 +195,43 @@ mod tests {
     assert_eq!(out.sources[0].url, "https://a.org");
     assert_eq!(out.sources[0].title.as_deref(), Some("A"));
     assert_eq!(out.sources[1].title, None);
+  }
+
+  #[test]
+  fn costs_tokens_and_search_calls() {
+    assert!(PRICED_AS.provider_id().ends_with(SEARCH_MODEL));
+    let mut body = json!({
+      "status": "completed",
+      "output": [
+        { "type": "web_search_call", "id": "ws1", "status": "completed" },
+        { "type": "web_search_call", "id": "ws2", "status": "completed" },
+        { "type": "message", "content": [{ "type": "output_text", "text": "Found." }] },
+      ],
+      "usage": {
+        "input_tokens": 10_000, "output_tokens": 1_000,
+        "input_tokens_details": { "cached_tokens": 4_000, "cache_write_tokens": 2_000 },
+        "output_tokens_details": { "reasoning_tokens": 600 },
+      },
+      "tool_usage": { "web_search": { "num_requests": 3 } },
+    });
+    // 4k uncached × $0.10 + 4k read × $0.01 + 2k written × $0.125 + 1k out × $0.50.
+    let tokens = 0.0004 + 0.00004 + 0.00025 + 0.0005;
+    let cost = |body: &Value| parse_response(body).unwrap().cost;
+    let c = cost(&body).unwrap();
+    assert!((c - (tokens + 0.03)).abs() < 1e-12, "{c}");
+    // Without `tool_usage`, the search calls in the output are counted.
+    body.as_object_mut().unwrap().remove("tool_usage");
+    let c = cost(&body).unwrap();
+    assert!((c - (tokens + 0.02)).abs() < 1e-12, "{c}");
+    // Search calls alone still cost their fee.
+    body.as_object_mut().unwrap().remove("usage");
+    let c = cost(&body).unwrap();
+    assert!((c - 0.02).abs() < 1e-12, "{c}");
+    // Nothing reported: no cost, and none in the tool's output.
+    body["output"].as_array_mut().unwrap().drain(..2);
+    let out = parse_response(&body).unwrap();
+    assert_eq!(out.cost, None);
+    assert!(json!(out).get("cost").is_none());
   }
 
   #[test]

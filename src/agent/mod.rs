@@ -5,6 +5,7 @@ pub mod gateway;
 pub mod history;
 pub mod live;
 pub mod models;
+pub mod poetry;
 pub mod prompt;
 pub mod store;
 pub mod text;

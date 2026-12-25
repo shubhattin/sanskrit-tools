@@ -159,6 +159,8 @@ mod tests {
           json!({ "type": "step-start" }),
           json!({ "type": "reasoning", "text": "", "state": "done",
                   "providerMetadata": { "gateway": { "reasoning_items": [{ "type": "reasoning", "encrypted_content": "y" }] } } }),
+          json!({ "type": "reasoning", "text": "direct openai", "state": "done",
+                  "providerMetadata": { "openai": { "reasoning_items": [{ "type": "reasoning", "encrypted_content": "z" }] } } }),
           json!({ "type": "text", "text": "It means law.", "state": "done" }),
         ],
         metadata: None,

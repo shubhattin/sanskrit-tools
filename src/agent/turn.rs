@@ -4,7 +4,8 @@
 use crate::agent::gateway::GatewayChat;
 use crate::agent::history::{UiMessage, to_model_messages, user_text};
 use crate::agent::live::{self, LiveReply};
-use crate::agent::models::{AgentModel, UTILITY_MODEL};
+use crate::agent::models::{AgentModel, AgentProvider, UTILITY_MODEL};
+use crate::agent::poetry::AgentKind;
 use crate::agent::prompt::system_prompt;
 use crate::agent::store::{self, SaveTurn};
 use crate::agent::tools::{ToolCtx, agent_tools};
@@ -25,25 +26,36 @@ use tokio_util::sync::CancellationToken;
 
 /// Function tool calls per turn before the model is made to answer.
 pub const MAX_TOOL_CALLS: usize = 24;
+/// Extra headroom for poetry turns (synonym mining, batch scansion, multi-item prompts and self-fixes).
+pub const MAX_POETRY_TOOL_CALLS: usize = 48;
 const MAX_MESSAGE_CHARS: usize = 8_000;
 const STOP_POLL: Duration = Duration::from_secs(1);
 /// How long a new message waits for the previous reply to stop and save.
 const PREVIOUS_REPLY_WAIT: Duration = Duration::from_secs(15);
 
+fn max_tool_calls(kind: AgentKind) -> usize {
+  match kind {
+    AgentKind::General => MAX_TOOL_CALLS,
+    AgentKind::Poetry => MAX_POETRY_TOOL_CALLS,
+  }
+}
+
 pub struct TurnRequest {
   pub chat_id: String,
+  /// Mode for a brand-new chat; existing chats keep their stored kind.
+  pub kind: AgentKind,
   pub message: UiMessage,
   pub model: AgentModel,
   pub dicts: Vec<String>,
-  /// Who the model calls go out as.
+  /// Who gateway model calls go out as.
   pub gateway: GatewayAuth,
 }
 
 #[derive(Debug)]
 pub enum TurnError {
   BadRequest(String),
-  /// No AI Gateway key or OIDC token.
-  NotConfigured,
+  /// Missing API key or OIDC token for the chosen model's provider.
+  NotConfigured(String),
   Db(DbErr),
 }
 
@@ -123,31 +135,64 @@ fn known_dicts(dictionaries: &[Dictionary], dicts: Vec<String>) -> Vec<String> {
     .collect()
 }
 
-/// Exactly what the model is given for these preferred dictionaries: system prompt and the
-/// function tools (the Context dialog; no server tools are sent).
-pub async fn context(state: &AppState, dicts: Vec<String>) -> Result<Value, DbErr> {
+/// Exactly what the model is given for these preferred dictionaries and mode: system prompt and
+/// the function tools (the Context dialog; no server tools are sent).
+pub async fn context(
+  state: &AppState,
+  dicts: Vec<String>,
+  kind: AgentKind,
+) -> Result<Value, DbErr> {
   let dictionaries = state.dictionaries().await?;
   let dicts = known_dicts(&dictionaries, dicts);
-  let tools = agent_tools(&ToolCtx {
-    state: state.clone(),
-    preferred_dicts: dicts.clone().into(),
-    web_search: openai_key().map(|key| WebSearch::new(http(), key)),
-  });
+  let tools = agent_tools(
+    &ToolCtx {
+      state: state.clone(),
+      preferred_dicts: dicts.clone().into(),
+      web_search: openai_key().map(|key| WebSearch::new(http(), key)),
+    },
+    kind,
+  );
   let specs: Vec<Value> = tools
     .specs
     .iter()
     .map(|s| json!({ "name": s["name"], "description": s["description"], "parameters": s["parameters"] }))
     .collect();
+  let models: Vec<Value> = AgentModel::SELECTABLE
+    .iter()
+    .map(|m| {
+      let mut obj = json!({
+        "id": m.id(),
+        "provider_id": m.provider_id(),
+        "provider": m.provider(),
+      });
+      if let Some(effort) = m.default_effort_name() {
+        obj["effort"] = effort.into();
+      }
+      obj
+    })
+    .collect();
   Ok(json!({
-    "system_prompt": system_prompt(&dictionaries, &dicts),
+    "kind": kind,
+    "system_prompt": system_prompt(&dictionaries, &dicts, kind),
     "tools": specs,
     "server_tools": Vec::<Value>::new(),
-    "max_tool_calls": MAX_TOOL_CALLS,
-    "models": AgentModel::SELECTABLE
-      .iter()
-      .map(|m| json!({ "id": m.id(), "provider_id": m.provider_id() }))
-      .collect::<Vec<_>>(),
+    "max_tool_calls": max_tool_calls(kind),
+    "models": models,
   }))
+}
+
+/// API key for the model's provider.
+fn model_api_key(model: AgentModel, gateway: &GatewayAuth) -> Result<Arc<str>, TurnError> {
+  match model.provider() {
+    AgentProvider::OpenAi => openai_key().ok_or_else(|| {
+      TurnError::NotConfigured("OPENAI_API_KEY is not configured for GPT-6.3 Astra.".into())
+    }),
+    AgentProvider::Gateway => gateway.token().cloned().ok_or_else(|| {
+      TurnError::NotConfigured(
+        "The agent is not configured (AI_GATEWAY_API_KEY, or Vercel OIDC).".into(),
+      )
+    }),
+  }
 }
 
 /// Start a turn; the returned stream yields its SSE frames until the reply is saved.
@@ -155,19 +200,23 @@ pub async fn start(
   state: AppState,
   req: TurnRequest,
 ) -> Result<impl Stream<Item = Arc<str>> + Send + 'static, TurnError> {
-  let api_key = req
-    .gateway
-    .token()
-    .cloned()
-    .ok_or(TurnError::NotConfigured)?;
   let message = clean_user_message(req.message)?;
   let db = &state.db;
 
   let dictionaries = state.dictionaries().await?;
   let dicts = known_dicts(&dictionaries, req.dicts);
 
+  // Determine the chat's mode before resolving the model (retired models fall back per mode).
+  let existing = store::find_chat(db, &req.chat_id).await?;
+  let kind = existing
+    .as_ref()
+    .and_then(|c| AgentKind::from_id(&c.kind))
+    .unwrap_or(req.kind);
+  let chosen_model = req.model.for_chat_in(kind);
+  let api_key = model_api_key(chosen_model, &req.gateway)?;
+
   // A message sent while a reply is generating replaces that reply: stop it and let it save.
-  let chat = match store::find_chat(db, &req.chat_id).await? {
+  let chat = match existing {
     Some(chat) if chat.streaming => {
       stop(&state, &chat.id).await?;
       let deadline = tokio::time::Instant::now() + PREVIOUS_REPLY_WAIT;
@@ -194,7 +243,7 @@ pub async fn start(
       {
         return Err(TurnError::BadRequest("invalid chat id".into()));
       }
-      store::create_chat(db, &req.chat_id, req.model.id(), &dicts).await?
+      store::create_chat(db, &req.chat_id, kind.id(), chosen_model.id(), &dicts).await?
     }
   };
 
@@ -216,7 +265,7 @@ pub async fn start(
     SaveTurn {
       chat_id: &chat.id,
       messages: &conversation,
-      model: req.model.id(),
+      model: chosen_model.id(),
       dicts: &dicts,
       title: None,
     },
@@ -229,15 +278,15 @@ pub async fn start(
     preferred_dicts: dicts.clone().into(),
     web_search: openai_key().map(|key| WebSearch::new(http(), key)),
   };
-  let tools = agent_tools(&tool_ctx);
-  let model = GatewayChat::new(http(), api_key.clone(), req.model)
-    .with_tools(tools.specs, MAX_TOOL_CALLS)
+  let tools = agent_tools(&tool_ctx, kind);
+  let model = GatewayChat::new(http(), api_key, chosen_model)
+    .with_tools(tools.specs, max_tool_calls(kind))
     .with_cancel(cancel.clone())
     .with_session(&chat.id);
   let meter = model.meter();
   let mut builder = LanguageModelRequest::builder()
     .model(model)
-    .system(system_prompt(&dictionaries, &dicts))
+    .system(system_prompt(&dictionaries, &dicts, kind))
     .messages(to_model_messages(&conversation));
   for tool in tools.tools {
     builder = builder.with_tool(tool);
@@ -250,7 +299,14 @@ pub async fn start(
 
   let title = first_turn.then(|| {
     let text = user_text(conversation.last().expect("the new message"));
-    tokio::spawn(generate_title(api_key, text))
+    // Prefer the gateway for titles; if unavailable (Astra-only setup), call OpenAI directly.
+    let auth = req
+      .gateway
+      .token()
+      .cloned()
+      .map(|k| (k, AgentProvider::Gateway))
+      .or_else(|| openai_key().map(|k| (k, AgentProvider::OpenAi)));
+    tokio::spawn(generate_title(auth, text))
   });
 
   store::set_streaming(db, &chat.id, true).await?;
@@ -274,7 +330,7 @@ pub async fn start(
     let reply = encode(
       response.stream,
       &message_id,
-      req.model,
+      chosen_model,
       meter,
       cancel.clone(),
       tx,
@@ -302,7 +358,7 @@ pub async fn start(
       SaveTurn {
         chat_id: &chat_id,
         messages: &conversation,
-        model: req.model.id(),
+        model: chosen_model.id(),
         dicts: &dicts,
         title,
       },
@@ -356,11 +412,14 @@ fn fallback_title(text: &str) -> String {
 }
 
 /// A 2–6 word sidebar title from the first message, by the utility model without reasoning.
-async fn generate_title(api_key: Arc<str>, first_message: String) -> String {
+async fn generate_title(auth: Option<(Arc<str>, AgentProvider)>, first_message: String) -> String {
+  let Some((api_key, provider)) = auth else {
+    return fallback_title(&first_message);
+  };
   let prompt: String = first_message.chars().take(2_000).collect();
   let request = async {
     LanguageModelRequest::builder()
-      .model(GatewayChat::new(http(), api_key, UTILITY_MODEL))
+      .model(GatewayChat::new(http(), api_key, UTILITY_MODEL).with_provider(provider))
       .system(
         "You name chats. Reply with only a 2–6 word title for the chat whose first message is \
          given — never answer the message. Write the title in the language of the message \

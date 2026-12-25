@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpIcon, SquareIcon } from 'lucide-react';
+import type { AgentKind } from '@/lib/agent/types';
 import { useLipiInput } from '@/components/lipi/typing';
 import { Kbd } from '@/components/ui/kbd';
 import {
@@ -9,6 +10,11 @@ import {
   InputGroupTextarea
 } from '@/components/ui/input-group';
 import { cn } from '@/lib/utils';
+
+export const COMPOSER_PLACEHOLDER: Record<AgentKind, string> = {
+  general: 'Ask about a word, root, sūtra…',
+  poetry: 'Ask for a word + pattern, replace a word in a pāda, or paste a śloka…'
+};
 
 export interface ComposerDraft {
   text: string;
@@ -22,7 +28,7 @@ export function ChatComposer({
   onSend,
   onStop,
   busy,
-  placeholder = 'Ask about a word, root, sūtra…',
+  placeholder = COMPOSER_PLACEHOLDER.general,
   toolbar,
   autoFocus,
   editTicket = null

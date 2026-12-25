@@ -7,11 +7,15 @@ import type { Dhatu, ParadigmTable } from '@/lib/api/types';
 
 /** The models the picker offers. Saved chats and replies may name retired ones too
  * (`gpt-6-luna`, `claude-sonnet-5.5`), hence `string` there. */
-export type AgentModelId = 'gpt-6.1-sol' | 'gemini-helium' | 'gemini-4-neon';
+export type AgentModelId = 'gpt-6.1-sol' | 'gpt-6.3-astra' | 'gemini-helium' | 'gemini-4-neon';
+
+/** What a chat is for: it sets the system prompt and tools, and never changes. */
+export type AgentKind = 'general' | 'poetry';
 
 export interface AgentChatSummary {
   id: string;
   title: string;
+  kind: AgentKind;
   /** The model of its last turn; may be a retired one. */
   model: string;
   streaming: boolean;
@@ -27,7 +31,7 @@ export interface AgentChat extends AgentChatSummary {
 export interface AgentMessageMetadata {
   /** May be a retired model. */
   model?: string;
-  /** USD charged for the reply's model calls, as the gateway / provider reports it (estimated at list prices when it does not); web searches are billed to OpenAI separately. */
+  /** USD charged for the reply's model calls and web searches, as the gateway / provider reports it (estimated at list prices when it does not). */
   cost?: number;
   usage?: {
     inputTokens?: number;
@@ -43,9 +47,9 @@ export interface AgentMessageMetadata {
 
 export type AgentUITools = {
   web_search: {
-    /** Runs through OpenAI's web_search, the same for both models. */
+    /** Runs through OpenAI's web_search, the same for every model. */
     input: { query: string };
-    output: { summary: string; sources: { url: string; title?: string }[] };
+    output: { summary: string; sources: { url: string; title?: string }[]; cost?: number };
   };
   search_dictionaries: {
     input: { query: string; dicts?: string[]; mode?: 'sa' | 'en'; limit?: number };
@@ -241,6 +245,155 @@ export type AgentUITools = {
       page: string;
     };
   };
+  /** Laghu–guru scan of words, pādas or verses against a pattern and / or meter. */
+  vidyut_scan: {
+    input: {
+      items: string[];
+      target_pattern?: string;
+      allow_padanta?: boolean;
+      left_context?: string;
+      right_context?: string;
+      target_meter?: string;
+    };
+    output: {
+      target_pattern: string | null;
+      target_meter: string | null;
+      items: {
+        text: string;
+        syllables: PoetrySyllable[];
+        pattern: string;
+        pretty: string;
+        ganas: string;
+        matras: number;
+        matches_pattern: boolean | null;
+        mismatch: string | null;
+        boundary: {
+          starts_with_conjunct: boolean;
+          starts_with_vowel: boolean;
+          ends_with_hal_or_visarga: boolean;
+          warnings: string[];
+        };
+        in_context?: {
+          full_text: string;
+          pattern: string;
+          context_preserved: boolean;
+          meter: string | null;
+          note: string | null;
+        };
+        meter?: PoetryMeter | null;
+        matches_meter?: boolean | null;
+        lines?: { syllables: string; pattern: string; ganas: string; matras: number }[];
+        error?: string;
+      }[];
+    };
+  };
+  find_words_by_pattern: {
+    input: {
+      query: string;
+      mode?: 'auto' | 'sa' | 'en';
+      pattern?: string;
+      allow_padanta?: boolean;
+      linga?: VidyutLinga;
+      vibhakti?: string;
+      vacana?: 'eka' | 'dvi' | 'bahu';
+      limit?: number;
+    };
+    output: {
+      query: string;
+      mode: 'sa' | 'en';
+      target_pattern: string | null;
+      inflected: boolean;
+      total_scanned: number;
+      matches: {
+        word: string;
+        stem: string;
+        pattern: string;
+        pretty: string;
+        ganas: string;
+        source: string;
+        entry_id: number | null;
+        gloss: string;
+        starts_with_conjunct: boolean;
+        starts_with_vowel: boolean;
+      }[];
+      near_matches: {
+        word: string;
+        stem: string;
+        pattern: string;
+        pretty: string;
+        source: string;
+        entry_id: number | null;
+        gloss: string;
+      }[];
+    };
+  };
+  /** Suggestions for the reader; `ok: false` sends the draft back to the model with `errors`. */
+  propose_poetry: {
+    input: {
+      kind: PoetryProposalKind;
+      title: string;
+      target_pattern?: string;
+      target_meter?: string;
+      allow_padanta?: boolean;
+      original_text?: string;
+      replaced_span?: string;
+      revises_tool_call_id?: string;
+      items: {
+        text: string;
+        iast: string;
+        meaning: string;
+        vigraha?: string;
+        grammar?: string;
+        note?: string;
+        full_line?: string;
+        source_words?: string[];
+      }[];
+    };
+    output: {
+      ok: boolean;
+      errors: string[];
+      warnings: string[];
+      kind: PoetryProposalKind;
+      title: string;
+      target_pattern: string | null;
+      target_pattern_pretty: string | null;
+      target_meter: string | null;
+      original_text: string | null;
+      replaced_span: string | null;
+      original_scansion: {
+        meter: PoetryMeter | null;
+        lines: { text: string; pattern: string; pretty: string; ganas: string; matras: number }[];
+      } | null;
+      revises_tool_call_id?: string;
+      items: {
+        text: string;
+        iast: string;
+        meaning: string;
+        vigraha: string | null;
+        grammar: string | null;
+        note: string | null;
+        full_line: string | null;
+        /** One per pāda / line of `text`. */
+        lines: {
+          syllables: PoetrySyllable[];
+          pattern: string;
+          pretty: string;
+          ganas: string;
+          matras: number;
+        }[];
+        meter: PoetryMeter | null;
+        full_line_scansion: {
+          pattern: string;
+          pretty: string;
+          ganas: string;
+          matras: number;
+        } | null;
+        attestation: PoetryAttestation;
+        references: { word: string; entry_id: number; dict: string }[];
+        boundary_warnings: string[];
+      }[];
+    };
+  };
   get_sutra: {
     input: { id: string; commentaries?: string[] };
     output: {
@@ -251,6 +404,19 @@ export type AgentUITools = {
     };
   };
 };
+
+export type PoetryProposalKind = 'words' | 'replacements' | 'verses';
+export type PoetryAttestation = 'dictionary' | 'kosha' | 'compound';
+export interface PoetrySyllable {
+  text: string;
+  guru: boolean;
+}
+export interface PoetryMeter {
+  name: string;
+  kind: string;
+  fit: string;
+  note: string | null;
+}
 
 export type VidyutLakara =
   | 'lat'
@@ -278,6 +444,8 @@ export type AgentUIMessage = UIMessage<AgentMessageMetadata, never, AgentUITools
 
 /** Exactly what the model is given (for the Context dialog). Mirror of `docs/agent.md`. */
 export interface AgentContext {
+  /** Absent from servers older than the poetry mode. */
+  kind?: AgentKind;
   /** Full text, Markdown. */
   system_prompt: string;
   /** JSON Schema per tool. */
@@ -286,5 +454,11 @@ export interface AgentContext {
   server_tools: { type: string; parameters: unknown }[];
   /** Per turn. */
   max_tool_calls: number;
-  models: { id: AgentModelId; provider_id: string }[];
+  models: {
+    id: AgentModelId;
+    provider_id: string;
+    provider?: 'gateway' | 'openai';
+    /** Reasoning effort sent; absent = the model's default. */
+    effort?: string;
+  }[];
 }

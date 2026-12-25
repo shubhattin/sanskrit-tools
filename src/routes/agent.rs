@@ -4,6 +4,7 @@
 
 use crate::agent::history::UiMessage;
 use crate::agent::models::AgentModel;
+use crate::agent::poetry::AgentKind;
 use crate::agent::store;
 use crate::agent::turn::{self, TurnError, TurnRequest};
 use crate::entities::agent_chats;
@@ -39,6 +40,7 @@ pub fn router() -> Router<AppState> {
 struct ChatSummary {
   id: String,
   title: String,
+  kind: AgentKind,
   model: String,
   streaming: bool,
   created_at: String,
@@ -66,6 +68,7 @@ impl From<agent_chats::Model> for ChatSummary {
     ChatSummary {
       id: m.id,
       title: m.title,
+      kind: AgentKind::from_id(&m.kind).unwrap_or_default(),
       model: m.model,
       streaming: m.streaming,
       created_at: m.created_at.to_rfc3339(),
@@ -77,8 +80,10 @@ impl From<agent_chats::Model> for ChatSummary {
 #[derive(Deserialize)]
 struct ChatBody {
   id: String,
+  #[serde(default)]
+  kind: AgentKind,
   message: UiMessage,
-  /// Any known model; a retired one runs on the default ([`AgentModel::for_chat`]).
+  /// Any known model; a retired one falls back to the chat mode's default.
   model: AgentModel,
   #[serde(default)]
   dicts: Vec<String>,
@@ -95,19 +100,18 @@ async fn chat(
   };
   let request = TurnRequest {
     chat_id: body.id,
+    kind: body.kind,
     message: body.message,
-    model: body.model.for_chat(),
+    model: body.model,
     dicts: body.dicts,
     gateway,
   };
   match turn::start(state, request).await {
     Ok(frames) => sse_response(frames),
     Err(TurnError::BadRequest(msg)) => ApiError::bad_request(msg).into_response(),
-    Err(TurnError::NotConfigured) => ApiError(
-      StatusCode::SERVICE_UNAVAILABLE,
-      "The agent is not configured (AI_GATEWAY_API_KEY, or Vercel OIDC).".into(),
-    )
-    .into_response(),
+    Err(TurnError::NotConfigured(msg)) => {
+      ApiError(StatusCode::SERVICE_UNAVAILABLE, msg).into_response()
+    }
     Err(TurnError::Db(e)) => ApiError::from(e).into_response(),
   }
 }
@@ -116,6 +120,8 @@ async fn chat(
 struct ContextParams {
   /// Comma-separated preferred dictionary slugs.
   dicts: Option<String>,
+  #[serde(default)]
+  kind: AgentKind,
 }
 
 async fn context(
@@ -130,7 +136,7 @@ async fn context(
     .filter(|s| !s.is_empty())
     .map(str::to_owned)
     .collect();
-  Ok(Json(turn::context(&state, dicts).await?))
+  Ok(Json(turn::context(&state, dicts, p.kind).await?))
 }
 
 /// SSE response carrying an AI SDK UI message stream.

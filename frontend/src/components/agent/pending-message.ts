@@ -1,4 +1,4 @@
-import type { AgentModelId } from '@/lib/agent/models';
+import type { AgentKind, AgentModelId } from '@/lib/agent/models';
 
 /**
  * The first message of a chat started from the New chat screen. The chat row is
@@ -12,6 +12,8 @@ export interface PendingAgentMessage {
   text: string;
   /** The model picked on the New chat screen, for this chat only. */
   model?: AgentModelId;
+  /** What the chat is for, fixed from its first message on. */
+  kind?: AgentKind;
 }
 
 const pending = new Map<string, PendingAgentMessage>();
