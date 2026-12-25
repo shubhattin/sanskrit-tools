@@ -6,6 +6,7 @@ import {
   ArrowDownIcon,
   BrainIcon,
   CheckIcon,
+  CircleHelpIcon,
   CopyIcon,
   CpuIcon,
   DownloadIcon,
@@ -27,6 +28,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -407,6 +409,7 @@ function ReadingLegend({
           ? 'Point at a word to light up what agrees with it; click it for everything about it.'
           : 'Click a word for everything about it.'}
       </span>
+      <ColorGuide />
     </>
   );
   if (!underlined || display.underline === 'color') return <Legend>{help}</Legend>;
@@ -414,6 +417,109 @@ function ReadingLegend({
     <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {help}
     </p>
+  );
+}
+
+/** Explains the underline segments and the three hover-highlight colours right beside the legend. */
+function ColorGuide() {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            aria-label="What the colours and highlights mean"
+            title="What the colours and highlights mean"
+            className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          />
+        }
+      >
+        <CircleHelpIcon className="size-3.5" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={8}
+        className="w-80 gap-2.5 rounded-xl p-3.5 text-xs"
+      >
+        <PopoverTitle className="text-xs font-semibold text-foreground">
+          Colours &amp; highlights
+        </PopoverTitle>
+        <div className="flex flex-col gap-1.5 text-muted-foreground">
+          <p className="font-medium text-foreground/90">Underlines (word class)</p>
+          <ul className="flex flex-col gap-1">
+            <li className="flex items-center gap-2">
+              <span className="h-[3px] w-4 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+              <span>
+                <strong className="font-medium text-foreground">Green</strong> — verb (
+                <span className="font-devanagari">तिङन्तम्</span>)
+              </span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span className="h-[3px] w-4 shrink-0 rounded-full bg-sky-500" aria-hidden />
+              <span>
+                <strong className="font-medium text-foreground">Blue</strong> — noun / adjective (
+                <span className="font-devanagari">सुबन्तम्</span>)
+              </span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span className="h-[3px] w-4 shrink-0 rounded-full bg-amber-500" aria-hidden />
+              <span>
+                <strong className="font-medium text-foreground">Orange</strong> — indeclinable (
+                <span className="font-devanagari">अव्ययम्</span>)
+              </span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span
+                className="h-[3px] w-4 shrink-0 rounded-full bg-muted-foreground/50"
+                aria-hidden
+              />
+              <span>
+                <strong className="font-medium text-foreground">Gray</strong> — unknown / unanalysed
+              </span>
+            </li>
+          </ul>
+          <p className="leading-relaxed">
+            A written word joined by sandhi shows one underline segment per split word. Faint lines
+            are the grammar’s static guess; bright lines have been read by AI.
+          </p>
+        </div>
+        <div className="flex flex-col gap-1.5 border-t pt-2.5 text-muted-foreground">
+          <p className="font-medium text-foreground/90">On hover / focus (grammatical agreement)</p>
+          <ul className="flex flex-col gap-1.5">
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-sky-500/18 shadow-[0_0_0_1.5px_oklch(0.68_0.15_240/0.55)]"
+                aria-hidden
+              />
+              <span>
+                <strong className="font-medium text-foreground">Blue glow</strong> — nouns /
+                adjectives with the same gender, case &amp; number
+              </span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-emerald-500/20 shadow-[0_0_0_1.5px_oklch(0.72_0.17_160/0.65)]"
+                aria-hidden
+              />
+              <span>
+                <strong className="font-medium text-foreground">Green glow</strong> — finite verb
+                matching the pointed-at nominative subject
+              </span>
+            </li>
+            <li className="flex items-center gap-2">
+              <span
+                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-saffron/20 shadow-[0_0_0_1.5px_var(--saffron)]"
+                aria-hidden
+              />
+              <span>
+                <strong className="font-medium text-foreground">Saffron glow</strong> — nominative
+                subject matching the pointed-at verb
+              </span>
+            </li>
+          </ul>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

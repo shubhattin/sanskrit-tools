@@ -413,6 +413,17 @@ interface ChedaText extends ChedaTextSummary { text: string;
   passage, its words, the model and the effort, whatever the language.
 - The page reads the first 10 passages by itself, two streams of five side by side, and goes on when asked;
   readers who are not admins get those 10.
+- **Reader colours & hover highlights** (`frontend/src/components/vidyut/kinds.ts`, `cheda/highlight.ts`,
+  `lib/vidyut/reading.ts`): purely algorithmic in the browser from the chosen grammatical analyses:
+  - **Underlines**: green (`तिङन्तम्`, verb), blue (`सुबन्तम्`, noun / adjective), orange (`अव्ययम्`,
+    indeclinable), gray (unanalysed / unknown). A written chunk with sandhi gets one underline segment per
+    split word, sized proportionally to its length. Faint underlines show vidyut's static best guess; bright
+    underlines show chunks read by the AI (and pulse while streaming).
+  - **Hover / focus glow** (within a passage, across the verse, `अन्वयः`, `पदच्छेदः`, `खण्डान्वयः` and
+    `Table`): **blue** (`agrees`) lights up nouns/adjectives matching in gender, case and number; **green**
+    (`verb`) lights up a finite verb agreeing in person and number with a pointed-at nominative (`अस्मद्` →
+    uttama, `युष्मद्` → madhyama, others → prathama); **saffron** (`subject`) lights up a nominative
+    subject matching a pointed-at finite verb.
 - **Saved texts** (`cheda_texts`) belong to the admin who read them (`src/routes/cheda_texts.rs`). Saving
   the same text again returns the same row. Everyone else's open text stays in `localStorage`; it is never
   in the address (an old `?q=` link is taken in and cleared).
