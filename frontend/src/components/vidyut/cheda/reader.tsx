@@ -68,6 +68,7 @@ import { AiSignInPrompt } from '../ai';
 import { ErrorNote, Segmented } from '../controls';
 import { Legend } from '../reading';
 import { copy } from './copy';
+import { RELATION } from './highlight';
 import { OutlineBar } from './outline-bar';
 import { PassageRow, viewPassage, type Peek, type Place, type View } from './passage';
 import { useOutlines } from './use-outlines';
@@ -420,14 +421,36 @@ function ReadingLegend({
   const underlined = view !== 'table' && !(view === 'padas' && display.padaStyle === 'cards');
   const help = (
     <>
+      {display.hoverAgree ? (
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span aria-hidden className="text-border max-sm:hidden">
+            |
+          </span>
+          <span>Hover:</span>
+          <span
+            title="Nouns / adjectives with the same gender, case and number"
+            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.agrees)}
+          >
+            same case
+          </span>
+          <span
+            title="Finite verb agreeing with a pointed-at nominative subject"
+            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.verb)}
+          >
+            verb
+          </span>
+          <span
+            title="Nominative subject agreeing with a pointed-at finite verb"
+            className={cn('rounded px-1.5 py-px text-[11px] text-foreground/85', RELATION.subject)}
+          >
+            subject
+          </span>
+        </span>
+      ) : null}
       {guesses && underlined && display.underline !== 'off' ? (
         <span>Faint underline: the grammar’s guess; bright: read by AI.</span>
       ) : null}
-      <span className="max-sm:hidden">
-        {display.hoverAgree
-          ? 'Point at a word to light up what agrees with it; click it for everything about it.'
-          : 'Click a word for everything about it.'}
-      </span>
+      <span className="max-sm:hidden">Click a word for everything about it.</span>
       <ColorGuide />
     </>
   );
@@ -507,7 +530,7 @@ function ColorGuide() {
           <ul className="flex flex-col gap-1.5">
             <li className="flex items-center gap-2">
               <span
-                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-sky-500/18 shadow-[0_0_0_1.5px_oklch(0.68_0.15_240/0.55)]"
+                className={cn('inline-block h-3.5 w-4 shrink-0 rounded-sm', RELATION.agrees)}
                 aria-hidden
               />
               <span>
@@ -517,7 +540,7 @@ function ColorGuide() {
             </li>
             <li className="flex items-center gap-2">
               <span
-                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-emerald-500/20 shadow-[0_0_0_1.5px_oklch(0.72_0.17_160/0.65)]"
+                className={cn('inline-block h-3.5 w-4 shrink-0 rounded-sm', RELATION.verb)}
                 aria-hidden
               />
               <span>
@@ -527,7 +550,7 @@ function ColorGuide() {
             </li>
             <li className="flex items-center gap-2">
               <span
-                className="inline-block h-3.5 w-4 shrink-0 rounded-sm bg-saffron/20 shadow-[0_0_0_1.5px_var(--saffron)]"
+                className={cn('inline-block h-3.5 w-4 shrink-0 rounded-sm', RELATION.subject)}
                 aria-hidden
               />
               <span>

@@ -4,7 +4,7 @@ import type { Relation, Word } from '@/lib/vidyut/reading';
 import type { Shared, Surface } from './passage';
 
 /** How a word looks beside the one pointed at. */
-const RELATION: Record<Relation, string> = {
+export const RELATION: Record<Relation, string> = {
   agrees: 'bg-sky-500/18 shadow-[0_0_0_1.5px_oklch(0.68_0.15_240/0.55)]',
   verb: 'bg-emerald-500/20 shadow-[0_0_0_1.5px_oklch(0.72_0.17_160/0.65)]',
   subject: 'bg-saffron/20 shadow-[0_0_0_1.5px_var(--saffron)]'
