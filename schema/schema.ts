@@ -237,8 +237,10 @@ export const paradigmForms = pgTable(
     cells: smallint().array().notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.paradigmId, t.formSlp1] }),
-    index('paradigm_forms_form_idx').on(t.formSlp1),
+    // Form first: the key also serves every lookup by form (search, vidyut).
+    primaryKey({ columns: [t.formSlp1, t.paradigmId] }),
+    // For the cascade from `paradigms` (the importer replaces whole sources).
+    index('paradigm_forms_paradigm_idx').on(t.paradigmId),
   ],
 );
 
