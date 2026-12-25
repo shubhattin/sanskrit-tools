@@ -299,7 +299,9 @@ texts is described under Cheda below; the rules here hold for both.
   needed). 401 signed out, 403 for a cross-site write, 502 when the auth server is unreachable.
 - The server lists the candidates and checks the answer against them.
 - **Cache**: answers are kept in Postgres (`ai_cache`, keyed by a SHA-256 of prompt version, kind,
-  model and input), so a question is paid for once. Bump `PROMPT_VERSION` (picks) or `VERSION` in
+  model, reasoning effort and input), so a question is paid for once; changing a task's effort
+  (`READ_EFFORT` / `TRANSLATE_EFFORT` in `src/ai/reading.rs`, `EFFORT` in `src/ai/outline.rs`,
+  `Effort::Low` for the picks) asks anew. Bump `PROMPT_VERSION` (picks) or `VERSION` in
   `src/ai/reading.rs` when prompts change.
 - **Limits**: uncached answers per user and hour, one per passage read or translated or per pick: 60
   (`VIDYUT_AI_HOURLY_LIMIT`, 0 = none), 1,500 for admins; counted per process. 429 beyond.

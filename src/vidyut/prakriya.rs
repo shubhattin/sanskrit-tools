@@ -1195,33 +1195,47 @@ fn padas(words: &[String]) -> Vec<Pada> {
   words.iter().map(Pada::from_text).collect()
 }
 
-/// The joined phrase as it is usually printed: words stay apart after a vowel, visarga or
-/// anusvāra and run on after a consonant (तच्च, इत्यपि, देवेन्द्रः); an elided अ is written as
-/// avagraha (रामोऽस्ति). Relies on the last step keeping one term per word.
+/// The joined phrase as it is usually printed. Words run on after a consonant (तच्च, इत्यपि,
+/// देवेन्द्रः, हरयेहि). After a vowel, visarga or anusvāra they stay apart (रामो गच्छति, अहं
+/// गच्छामि), and so does the hiatus a dropped y, v or visarga leaves (हर एहि, तत एव). They are one
+/// written word where a vowel sandhi took the next word's first vowel into the sound before it
+/// (नास्ति, विद्यालयः, स चात्रास्ति); an अ dropped after ए / ओ is written as avagraha (रामोऽस्ति).
+///
+/// Each word is one term of the last step ([`Pada::from_text`]): the merged vowel of 6.1.101
+/// stays in the first (`nA` `sti`), the guṇa / vṛddhi of 6.1.87 / 6.1.88 goes to the second
+/// (`dev` `endraH`). An āgama between words (the tuk of ताञ्छत्रून्) is a term of its own and runs
+/// on with both.
 fn spaced(p: &Prakriya, words: &[String]) -> String {
-  let terms: Vec<&str> = match p.history().last() {
-    Some(step) => step
-      .result()
-      .iter()
-      .map(|t| t.text())
-      .filter(|t| !t.is_empty())
-      .collect(),
-    None => vec![],
-  };
-  if terms.len() != words.len() {
+  let terms = p.history().last().map_or(&[][..], |step| step.result());
+  if terms.iter().filter(|t| !t.is_agama()).count() != words.len() {
     return to_deva(&p.text());
   }
   let mut out = String::new();
-  for (i, t) in terms.iter().enumerate() {
-    if i > 0 {
-      let prev = terms[i - 1].chars().last();
-      if words[i].starts_with('a') && !t.starts_with('a') && matches!(prev, Some('e' | 'o')) {
+  let mut words = words.iter();
+  // The last term was an āgama (e.g. tuk of ताञ्छत्रून्), which runs on with both neighbours.
+  let mut run_on = false;
+  for t in terms {
+    let text = t.text();
+    if t.is_agama() {
+      out.push_str(text);
+      run_on |= !text.is_empty();
+      continue;
+    }
+    let word = words.next().expect("one term per word");
+    let Some(first) = text.chars().next() else {
+      continue;
+    };
+    let prev = out.chars().last();
+    if !out.is_empty() && !run_on {
+      let a_dropped = word.starts_with('a') && first != 'a';
+      if a_dropped && matches!(prev, Some('e' | 'o')) {
         out.push('\'');
-      } else if prev.is_some_and(|c| "aAiIuUfFxXeEoOHM".contains(c)) {
+      } else if prev.is_some_and(|c| "aAiIuUfFxXeEoOHM".contains(c)) && word.starts_with(first) {
         out.push(' ');
       }
     }
-    out.push_str(t);
+    run_on = false;
+    out.push_str(text);
   }
   to_deva(&out)
 }
@@ -1735,5 +1749,94 @@ mod tests {
     assert_eq!(j("विष्णो", "अत्र"), vec!["विष्णोऽत्र"]);
     assert_eq!(j("वाक्", "ईशः"), vec!["वागीशः"]);
     assert_eq!(j("तान्", "शत्रून्")[0], "ताञ्छत्रून्");
+  }
+
+  /// Every joined form of the words, as printed.
+  fn joined(words: &[&str]) -> Vec<String> {
+    let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+    join_words(&words).unwrap()
+  }
+
+  #[test]
+  fn vowel_sandhi_makes_one_word() {
+    let cases: &[(&[&str], &str)] = &[
+      // 6.1.101 savarṇa-dīrgha: the long vowel stays with the first word.
+      (&["न", "अस्ति"], "नास्ति"),
+      (&["तथा", "अपि"], "तथापि"),
+      (&["विद्या", "आलयः"], "विद्यालयः"),
+      (&["च", "आसनात्"], "चासनात्"),
+      (&["मुनि", "इन्द्रः"], "मुनीन्द्रः"),
+      (&["गुरु", "उपदेशः"], "गुरूपदेशः"),
+      // 6.1.87 guṇa, 6.1.88 vṛddhi: it goes to the second.
+      (&["देव", "इन्द्रः"], "देवेन्द्रः"),
+      (&["महा", "ईशः"], "महेशः"),
+      (&["सूर्य", "उदयः"], "सूर्योदयः"),
+      (&["महा", "ऋषिः"], "महर्षिः"),
+      (&["तथा", "एव"], "तथैव"),
+      (&["मम", "एव"], "ममैव"),
+      (&["जल", "ओघः"], "जलौघः"),
+      // 6.1.77 yaṇ.
+      (&["इति", "अपि"], "इत्यपि"),
+      (&["यदि", "अपि"], "यद्यपि"),
+      (&["मधु", "अरिः"], "मध्वरिः"),
+      // 6.1.109, 6.1.113 pūrvarūpa: avagraha.
+      (&["रामः", "अस्ति"], "रामोऽस्ति"),
+      (&["ते", "अत्र"], "तेऽत्र"),
+      (&["विष्णो", "अत्र"], "विष्णोऽत्र"),
+    ];
+    for (words, want) in cases {
+      // The first form: 8.4.56 also gives चासनाद्.
+      assert_eq!(joined(words)[0], *want, "{words:?}");
+    }
+  }
+
+  #[test]
+  fn hiatus_and_finals_keep_words_apart() {
+    let cases: &[(&[&str], &[&str])] = &[
+      // 6.1.78 ayādi, and 8.3.19 dropping its y / v: the hiatus keeps its space.
+      (&["हरे", "एहि"], &["हर एहि", "हरयेहि"]),
+      (&["विष्णो", "इह"], &["विष्ण इह", "विष्णविह"]),
+      // Visarga sandhi.
+      (&["रामः", "गच्छति"], &["रामो गच्छति"]),
+      (&["ततः", "एव"], &["तत एव"]),
+      (&["सः", "गच्छति"], &["स गच्छति"]),
+      (&["रामः", "आगच्छति"], &["राम आगच्छति"]),
+      // 1.1.12 pragṛhya, 6.1.125: no sandhi.
+      (&["अमी", "ईशाः"], &["अमी ईशाः"]),
+      (&["अमू", "अत्र"], &["अमू अत्र"]),
+      // Consonants and anusvāra.
+      (&["तत्", "च"], &["तच्च"]),
+      (&["वाक्", "ईशः"], &["वागीशः"]),
+      (&["अहम्", "गच्छामि"], &["अहं गच्छामि", "अहङ्गच्छामि"]),
+      // 6.1.122 - 6.1.123: go before a.
+      (&["गो", "अग्रम्"], &["गो अग्रम्", "गवाग्रम्", "गोऽग्रम्"]),
+    ];
+    for (words, want) in cases {
+      assert_eq!(joined(words), *want, "{words:?}");
+    }
+  }
+
+  #[test]
+  fn joins_phrases() {
+    let cases: &[(&[&str], &str)] = &[
+      (&["रामः", "न", "अस्ति"], "रामो नास्ति"),
+      (&["सः", "च", "अत्र", "अस्ति"], "स चात्रास्ति"),
+      (&["वृक्षे", "अपि", "अस्ति"], "वृक्षेऽप्यस्ति"),
+      (&["ततः", "एव", "अत्र"], "तत एवात्र"),
+      // A word taken in whole by the sandhi on both sides, or only on the left.
+      (&["न", "अ", "अस्ति"], "नास्ति"),
+      (&["न", "आ", "रामः"], "ना रामः"),
+      (&["अ", "अ", "अ"], "आ"),
+    ];
+    for (words, want) in cases {
+      assert_eq!(joined(words), [*want], "{words:?}");
+    }
+    // The tuk of 8.3.31 is a term of its own: the words around it still line up.
+    let with_tuk = joined(&["सः", "तान्", "शत्रून्", "पश्यति"]);
+    assert_eq!(with_tuk[0], "स ताञ्छत्रून्पश्यति");
+    assert!(
+      with_tuk.iter().all(|j| j.starts_with("स ताञ")),
+      "{with_tuk:?}"
+    );
   }
 }
