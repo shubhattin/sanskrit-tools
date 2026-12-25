@@ -11,11 +11,11 @@
 #                                        # empty our tables, load data only, restore the drizzle log
 #
 # Source mode: Cologne + ashtadhyayi.com + indic-dict downloads (pinned) → drizzle migrations → full import
-# (`--refs --force`) → verify.
+# (`--refs --force`) → REINDEX → verify.
 # Dump mode:   pg_restore --clean (schema + data + drizzle migration log) → verify.
 # Data-only:   TRUNCATE our tables → drizzle log (schema `drizzle`) → data of
-#              schema `public` (sequential, dependency order) → VACUUM ANALYZE
-#              → verify. Leaves extensions and table definitions untouched.
+#              schema `public` (sequential, dependency order) → REINDEX →
+#              VACUUM ANALYZE → verify. Leaves extensions and table definitions untouched.
 # Verify compares row counts per dictionary/table with scripts/expected-counts.tsv
 # and exits non-zero on any difference. Regenerate that file after an
 # intentional data change with: scripts/seed.sh --write-expected
@@ -32,7 +32,7 @@ while [[ $# -gt 0 ]]; do
     --dump) DUMP="$2"; shift 2 ;;
     --write-expected) WRITE_EXPECTED=1; shift ;;
     --data-only) DATA_ONLY=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -72,6 +72,19 @@ libpq_url() {
   printf '%s' "$u"
 }
 counts() { psql "$(libpq_url "$URL")" -XAt -F $'\t' -c "$COUNTS_SQL"; }
+# Tables the seed fills (data-only empties exactly these).
+OUR_TABLES="dictionaries entries entry_keys sutras dhatus paradigms paradigm_forms paradigm_layouts"
+# Rows COPYed into tables that already have indexes arrive in no particular key
+# order, so the B-trees grow by page splits and end up about half empty (prod's
+# paradigm_forms key: 380 MB where 215 MB suffice). Rebuilt in one pass, they are
+# packed. Plain REINDEX: it blocks reads of a table only while its indexes are
+# rebuilt, and a seed has emptied the tables anyway.
+reindex_ours() {
+  local t
+  for t in $OUR_TABLES; do
+    psql "$(libpq_url "$URL")" -v ON_ERROR_STOP=1 -XAq -c "reindex table $t"
+  done
+}
 
 if [[ $WRITE_EXPECTED -eq 1 ]]; then
   counts > scripts/expected-counts.tsv
@@ -89,8 +102,7 @@ if [[ -n "$DUMP" && $DATA_ONLY -eq 1 ]]; then
   echo "==> emptying tables (schema kept)"
   # Dictionary tables only: agent_*, ai_cache and cheda_texts are user data of the target
   # database (no foreign keys to these tables, so `cascade` cannot reach them).
-  psql "$L" -v ON_ERROR_STOP=1 -XAq -c "truncate dictionaries, entries, entry_keys, sutras, dhatus,
-    paradigms, paradigm_forms, paradigm_layouts restart identity cascade"
+  psql "$L" -v ON_ERROR_STOP=1 -XAq -c "truncate ${OUR_TABLES// /, } restart identity cascade"
   echo "==> drizzle migration log"
   # `pg_restore --schema=X` restores objects in X but not X itself.
   psql "$L" -v ON_ERROR_STOP=1 -XAq -c "drop schema if exists drizzle cascade; create schema drizzle"
@@ -116,6 +128,8 @@ if [[ -n "$DUMP" && $DATA_ONLY -eq 1 ]]; then
       ('entries', (select max(id) from entries)),
       ('paradigms', (select max(id) from paradigms)),
       ('paradigm_layouts', (select max(id) from paradigm_layouts))) v(t, m)" >/dev/null
+  echo "==> reindex"
+  reindex_ours
   echo "==> vacuum analyze"
   psql "$L" -v ON_ERROR_STOP=1 -XAq -c "vacuum analyze"
 elif [[ -n "$DUMP" ]]; then
@@ -135,6 +149,8 @@ else
   (cd schema && bunx drizzle-kit migrate)
   echo "==> import (all works, reference tables rebuilt)"
   cargo run --release --quiet --bin import -- --refs --force
+  echo "==> reindex"
+  reindex_ours
 fi
 
 echo "==> verify"
