@@ -291,8 +291,9 @@ needs it, any Sanskrit search included (~0.35 s, ~250 MB RAM, once per process).
 (github.com/shubhattin/vidyut).
 
 AI picks (`src/ai/mod.rs`, `/api/vidyut/ai/{meter,join}`): `google/gemini-helium` (override with
-`VIDYUT_AI_MODEL`) with `low` reasoning through OpenRouter's Chat Completions API
-(`OPENROUTER_API_KEY`), one call per request, the reply forced into a strict JSON schema. Reading whole
+`VIDYUT_AI_MODEL`) with `low` reasoning through Vercel AI Gateway's Chat Completions API
+(`https://ai-gateway.vercel.sh/v1/chat/completions`; auth: `AI_GATEWAY_API_KEY`, else the request's
+`x-vercel-oidc-token`, else `VERCEL_OIDC_TOKEN`), one call per request, the reply forced into a strict JSON schema. Reading whole
 texts is described under Cheda below; the rules here hold for both.
 - **Login**: any signed-in Better Auth user (`require_user` in `src/auth.rs`; no admin role
   needed). 401 signed out, 403 for a cross-site write, 502 when the auth server is unreachable.

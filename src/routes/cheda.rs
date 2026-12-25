@@ -22,6 +22,7 @@ use crate::ai::reading::{
 };
 use crate::ai::{self, AiError, Effort, Shelf};
 use crate::auth::AuthUser;
+use crate::gateway::GatewayAuth;
 use crate::state::AppState;
 use crate::vidyut::chandas::{self, Fit, MeterMatch};
 use crate::vidyut::sandhi::{self, Part, Reading};
@@ -339,6 +340,7 @@ fn report(tx: &Events, e: AiError) {
 pub async fn ai_cheda(
   State(state): State<AppState>,
   auth: AuthUser,
+  gateway: GatewayAuth,
   Json(r): Json<AiChedaRequest>,
 ) -> Result<Response, ApiError> {
   check_passages(
@@ -398,13 +400,14 @@ pub async fn ai_cheda(
     chunks.push((p, passage_chunks(&texts[p])?));
   }
   if wanted > 0 {
-    if !ai::configured() {
+    if !gateway.configured() {
       return Err(AiError::NotConfigured.into());
     }
     ai::check_rate_limit(&auth, wanted)?;
   }
   let job = Job {
     state,
+    gateway,
     shelf,
     model,
     lang: r.lang,
@@ -422,6 +425,8 @@ pub async fn ai_cheda(
 
 struct Job {
   state: AppState,
+  /// Who the model calls go out as.
+  gateway: GatewayAuth,
   shelf: Shelf,
   model: String,
   lang: GlossLang,
@@ -540,7 +545,7 @@ impl Job {
       }
     }
     let prompt = reading::read_prompt(self.lang);
-    let mut lines = ai::lines(&self.model, Effort::Minimal, &prompt, &input).await?;
+    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -645,7 +650,7 @@ impl Job {
       }
     }
     let prompt = reading::gloss_prompt(self.lang);
-    let mut lines = ai::lines(&self.model, Effort::Minimal, &prompt, &input).await?;
+    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -711,6 +716,7 @@ pub struct AiTranslateRequest {
 pub async fn ai_translate(
   State(state): State<AppState>,
   auth: AuthUser,
+  gateway: GatewayAuth,
   Json(r): Json<AiTranslateRequest>,
 ) -> Result<Response, ApiError> {
   check_passages(&r.passages, MAX_PASSAGES)?;
@@ -736,12 +742,13 @@ pub async fn ai_translate(
     let _ = tx.send(AiEvent::Done { missing: vec![] });
     return Ok(events_response(rx));
   }
-  if !ai::configured() {
+  if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
   ai::check_rate_limit(&auth, ask.len())?;
   let job = Job {
     state,
+    gateway,
     shelf,
     model,
     lang: r.lang,
@@ -768,7 +775,7 @@ impl Job {
   async fn translate_into(&self, ask: &mut Vec<usize>, keys: &[String]) -> Result<(), AiError> {
     let input = self.input(ask.iter().copied());
     let prompt = reading::translation_prompt(self.lang);
-    let mut lines = ai::lines(&self.model, Effort::Minimal, &prompt, &input).await?;
+    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -836,6 +843,7 @@ struct ToOutline {
 pub async fn ai_outline(
   State(state): State<AppState>,
   auth: AuthUser,
+  gateway: GatewayAuth,
   Json(r): Json<AiOutlineRequest>,
 ) -> Result<Response, ApiError> {
   let most = if r.cached_only {
@@ -888,12 +896,13 @@ pub async fn ai_outline(
     let _ = tx.send(AiEvent::Done { missing });
     return Ok(events_response(rx));
   }
-  if !ai::configured() {
+  if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
   ai::check_rate_limit(&auth, ask.len())?;
   let job = Job {
     state,
+    gateway,
     shelf,
     model,
     lang: r.lang,
@@ -949,7 +958,14 @@ impl Job {
       drafts.insert(o.passage, Draft::new(o.words.clone(), written));
     }
 
-    let mut lines = ai::lines(&self.model, Effort::Low, outline::PROMPT, &input).await?;
+    let mut lines = ai::lines(
+      &self.gateway,
+      &self.model,
+      Effort::Low,
+      outline::PROMPT,
+      &input,
+    )
+    .await?;
     let mut open: Option<usize> = None;
     while let Some(line) = lines.next().await {
       let line = line?;

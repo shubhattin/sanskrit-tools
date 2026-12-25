@@ -56,7 +56,7 @@ anyhow = "1"
 tower = "0.5"
 vercel_runtime = { version = "2", features = ["axum"] }
 # Dictionary agent: aisdk's tool loop (git main: async tools + streamed tool events,
-# custom LanguageModel support — not in the 0.5.2 release) over our OpenRouter model.
+# custom LanguageModel support — not in the 0.5.2 release) over our Vercel AI Gateway model.
 aisdk = { git = "https://github.com/lazy-hq/aisdk", rev = "c590512", default-features = false, features = ["language-model-request"] }
 async-trait = "0.1"
 schemars = "1"

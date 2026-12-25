@@ -23,12 +23,14 @@ export interface AgentChat extends AgentChatSummary {
 
 export interface AgentMessageMetadata {
   model?: AgentModelId;
-  /** USD actually charged by OpenRouter for the reply's model calls (web searches are billed to OpenAI separately). */
+  /** USD charged for the reply's model calls, as the gateway / provider reports it (estimated at list prices when it does not); web searches are billed to OpenAI separately. */
   cost?: number;
   usage?: {
     inputTokens?: number;
     outputTokens?: number;
     cachedInputTokens?: number;
+    /** Input tokens written to the provider's cache (Anthropic). */
+    cacheWriteTokens?: number;
     reasoningTokens?: number;
   };
   /** Finished web_search tool calls in this reply. */

@@ -1,16 +1,19 @@
-//! OpenRouter model (Responses API, `/api/v1/responses`) for aisdk's tool loop.
+//! Vercel AI Gateway model (Responses API, `/v1/responses`) for aisdk's tool loop.
 //!
-//! aisdk's bundled OpenRouter provider drops what this agent needs, so this is a small
-//! [`LanguageModel`] of our own:
+//! aisdk has no provider that keeps what this agent needs, so this is a small [`LanguageModel`]
+//! of our own:
 //! - Reasoning streams as reasoning-text / summary deltas; the finished reasoning items (Anthropic
 //!   signatures, OpenAI encrypted content) are replayed as input, which the providers require
 //!   between tool-call steps.
-//! - `usage.cost` is what OpenRouter actually charged (cache discounts included).
+//! - Cost, whichever way the endpoint reports it ([`step_cost`]): an inline `usage.cost` (as
+//!   OpenRouter sends), else the gateway's generation record looked up by the response id, else an
+//!   estimate from the token counts at the model's list prices.
 //!
 //! What aisdk's stream chunks can't carry (cost, reasoning items) goes to a shared
 //! [`ReplyMeter`]: one [`StepRecord`] per model call, in order.
 
 use crate::agent::models::AgentModel;
+use crate::gateway::{self, RESPONSES_URL};
 use aisdk::core::capabilities::{ReasoningSupport, TextInputSupport, ToolCallSupport};
 use aisdk::core::language_model::{
   LanguageModel, LanguageModelOptions, LanguageModelResponse, LanguageModelResponseContentType,
@@ -27,9 +30,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-
-const ENDPOINT: &str = "https://openrouter.ai/api/v1/responses";
 
 /// Identifies the model call (step) a reasoning / tool-call message came from, so the items of
 /// one step are replayed together. 0 = untagged.
@@ -51,14 +53,18 @@ pub struct StepUsage {
   pub input_tokens: u64,
   pub output_tokens: u64,
   pub cached_input_tokens: u64,
+  /// Input tokens written to the provider's cache (Anthropic), part of `input_tokens`.
+  pub cache_write_tokens: u64,
   pub reasoning_tokens: u64,
 }
 
 /// What one model call reported besides its stream chunks.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct StepRecord {
-  /// USD charged by OpenRouter for the call.
+  /// USD for the call: what the endpoint reported inline, else the estimate.
   pub cost: f64,
+  /// The gateway's charge for the call, still being looked up; replaces `cost` when it comes.
+  pub cost_lookup: Option<JoinHandle<Option<f64>>>,
   pub usage: StepUsage,
   pub reasoning_items: Vec<Value>,
 }
@@ -89,9 +95,9 @@ impl ReplyMeter {
   }
 }
 
-/// One OpenRouter model with its tools, for one reply.
+/// One gateway model with its tools, for one reply.
 #[derive(Clone, Debug)]
-pub struct OpenRouterChat {
+pub struct GatewayChat {
   http: reqwest::Client,
   api_key: Arc<str>,
   model: AgentModel,
@@ -101,17 +107,15 @@ pub struct OpenRouterChat {
   max_tool_calls: usize,
   cancel: CancellationToken,
   meter: SharedMeter,
-  /// Sticky-routing key (the chat id).
-  session: Option<Arc<str>>,
 }
 
-impl ToolCallSupport for OpenRouterChat {}
-impl TextInputSupport for OpenRouterChat {}
-impl ReasoningSupport for OpenRouterChat {}
+impl ToolCallSupport for GatewayChat {}
+impl TextInputSupport for GatewayChat {}
+impl ReasoningSupport for GatewayChat {}
 
-impl OpenRouterChat {
+impl GatewayChat {
   pub fn new(http: reqwest::Client, api_key: Arc<str>, model: AgentModel) -> Self {
-    OpenRouterChat {
+    GatewayChat {
       http,
       api_key,
       model,
@@ -119,13 +123,7 @@ impl OpenRouterChat {
       max_tool_calls: 0,
       cancel: CancellationToken::new(),
       meter: SharedMeter::default(),
-      session: None,
     }
-  }
-
-  pub fn with_session(mut self, session: &str) -> Self {
-    self.session = Some(session.chars().take(256).collect::<String>().into());
-    self
   }
 
   /// Function tools (`{ type: 'function', name, description, parameters }`).
@@ -158,14 +156,13 @@ impl OpenRouterChat {
 
     let mut body = Map::new();
     body.insert("model".into(), self.model.provider_id().into());
-    // Anthropic caches only when asked; the top-level form caches everything up to the latest
-    // input and moves forward each step / turn. OpenAI models cache on their own.
+    // Anthropic caches only when asked; the gateway's automatic caching marks the latest input,
+    // so the cached prefix moves forward each step / turn. OpenAI and Google cache on their own.
     if self.model.needs_cache_control() {
-      body.insert("cache_control".into(), json!({ "type": "ephemeral" }));
-    }
-    // Keeps a chat on one provider endpoint, where its cache lives.
-    if let Some(session) = &self.session {
-      body.insert("session_id".into(), session.as_ref().into());
+      body.insert(
+        "providerOptions".into(),
+        json!({ "gateway": { "caching": "auto" } }),
+      );
     }
     body.insert("input".into(), Value::Array(input));
     body.insert("stream".into(), true.into());
@@ -202,7 +199,7 @@ impl OpenRouterChat {
     loop {
       let sent = self
         .http
-        .post(ENDPOINT)
+        .post(RESPONSES_URL)
         .bearer_auth(self.api_key.as_ref())
         .header("X-Title", "Sanskrit Dictionary Agent")
         .json(body)
@@ -220,7 +217,7 @@ impl OpenRouterChat {
         }
         continue;
       }
-      let resp = sent.map_err(|e| Error::Other(format!("OpenRouter request failed: {e}")))?;
+      let resp = sent.map_err(|e| Error::Other(format!("AI Gateway request failed: {e}")))?;
       if resp.status().is_success() {
         return Ok(resp);
       }
@@ -230,7 +227,7 @@ impl OpenRouterChat {
         .ok()
         .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
         .unwrap_or(text);
-      return Err(Error::Other(format!("OpenRouter {status}: {detail}")));
+      return Err(Error::Other(format!("AI Gateway {status}: {detail}")));
     }
   }
 }
@@ -240,7 +237,7 @@ fn cancelled() -> Error {
 }
 
 #[async_trait]
-impl LanguageModel for OpenRouterChat {
+impl LanguageModel for GatewayChat {
   fn name(&self) -> String {
     self.model.provider_id().to_string()
   }
@@ -279,8 +276,13 @@ impl LanguageModel for OpenRouterChat {
     let (tx, rx) = futures_channel::mpsc::unbounded();
     let cancel = self.cancel.clone();
     let meter = self.meter.clone();
+    let lookup = CostLookup {
+      http: self.http.clone(),
+      token: self.api_key.clone(),
+    };
+    let model = self.model;
     tokio::spawn(async move {
-      let mut step = StepStream::new(tx);
+      let mut step = StepStream::new(tx, model, Some(lookup));
       let mut events = resp.bytes_stream().eventsource();
       loop {
         let event = tokio::select! {
@@ -289,7 +291,7 @@ impl LanguageModel for OpenRouterChat {
         };
         match event {
           None => break,
-          Some(Err(e)) => return step.fail(format!("OpenRouter stream error: {e}")),
+          Some(Err(e)) => return step.fail(format!("AI Gateway stream error: {e}")),
           Some(Ok(event)) if event.data.trim() == "[DONE]" => break,
           Some(Ok(event)) => match serde_json::from_str::<Value>(&event.data) {
             Ok(event) => {
@@ -297,7 +299,7 @@ impl LanguageModel for OpenRouterChat {
                 return step.fail(message);
               }
             }
-            Err(e) => return step.fail(format!("Unreadable OpenRouter event: {e}")),
+            Err(e) => return step.fail(format!("Unreadable AI Gateway event: {e}")),
           },
         }
       }
@@ -327,9 +329,44 @@ struct PendingCall {
   args: String,
 }
 
+/// Where a call's charge is looked up.
+struct CostLookup {
+  http: reqwest::Client,
+  token: Arc<str>,
+}
+
+/// A call's cost from its `usage`: the inline `usage.cost` when there is one; else the estimate,
+/// to be replaced by the generation record when `id` names one.
+fn step_cost(
+  model: AgentModel,
+  usage: &Value,
+  step_usage: &StepUsage,
+  id: Option<&str>,
+  lookup: Option<CostLookup>,
+) -> (f64, Option<JoinHandle<Option<f64>>>) {
+  if let Some(cost) = gateway::number(&usage["cost"]) {
+    return (cost, None);
+  }
+  let estimate = model.estimate_cost(step_usage);
+  let pending = match (id.filter(|id| !id.is_empty()), lookup) {
+    (Some(id), Some(lookup)) => {
+      let id = id.to_string();
+      Some(tokio::spawn(async move {
+        gateway::generation_cost(&lookup.http, &lookup.token, &id).await
+      }))
+    }
+    _ => None,
+  };
+  (estimate, pending)
+}
+
 /// Turns one model call's events into aisdk deltas, then one batch of `Done` messages.
 struct StepStream {
   tx: ChunkSender,
+  model: AgentModel,
+  lookup: Option<CostLookup>,
+  /// The response (gateway generation) id.
+  id: Option<String>,
   tag: StepTag,
   block: Block,
   reasoning: String,
@@ -341,9 +378,12 @@ struct StepStream {
 }
 
 impl StepStream {
-  fn new(tx: ChunkSender) -> Self {
+  fn new(tx: ChunkSender, model: AgentModel, lookup: Option<CostLookup>) -> Self {
     StepStream {
       tx,
+      model,
+      lookup,
+      id: None,
       tag: new_step_tag(),
       block: Block::None,
       reasoning: String::new(),
@@ -385,6 +425,9 @@ impl StepStream {
 
   fn event(&mut self, event: &Value) -> std::result::Result<(), String> {
     let mut out = Vec::new();
+    if let Some(id) = event["response"]["id"].as_str().filter(|id| !id.is_empty()) {
+      self.id = Some(id.to_string());
+    }
     match event["type"].as_str().unwrap_or("") {
       "response.reasoning_text.delta" | "response.reasoning_summary_text.delta" => {
         if let Some(d) = event["delta"].as_str().filter(|d| !d.is_empty()) {
@@ -486,7 +529,7 @@ impl StepStream {
           event["message"]
             .as_str()
             .or_else(|| event["error"]["message"].as_str())
-            .unwrap_or("OpenRouter reported an error.")
+            .unwrap_or("The AI Gateway reported an error.")
             .to_string(),
         );
       }
@@ -509,14 +552,23 @@ impl StepStream {
       input_tokens: n(&u["input_tokens"]),
       output_tokens: n(&u["output_tokens"]),
       cached_input_tokens: n(&u["input_tokens_details"]["cached_tokens"]),
+      cache_write_tokens: n(&u["input_tokens_details"]["cache_write_tokens"]),
       reasoning_tokens: n(&u["output_tokens_details"]["reasoning_tokens"]),
     };
+    let (cost, cost_lookup) = step_cost(
+      self.model,
+      u,
+      &step_usage,
+      self.id.as_deref(),
+      self.lookup.take(),
+    );
     // Recorded before the `Done` batch is sent, so the record exists by the time the UI stream
     // sees this step end.
     ReplyMeter::push(
       meter,
       StepRecord {
-        cost: u["cost"].as_f64().unwrap_or(0.0),
+        cost,
+        cost_lookup,
         usage: step_usage,
         reasoning_items: self.reasoning_items.clone(),
       },
@@ -839,12 +891,16 @@ mod tests {
   }
 
   fn run(events: &[Value]) -> Vec<LanguageModelStreamChunk> {
+    run_metered(events, &SharedMeter::default())
+  }
+
+  fn run_metered(events: &[Value], meter: &SharedMeter) -> Vec<LanguageModelStreamChunk> {
     let (tx, mut rx) = futures_channel::mpsc::unbounded();
-    let mut step = StepStream::new(tx);
+    let mut step = StepStream::new(tx, AgentModel::GptLuna, None);
     for e in events {
       step.event(e).unwrap();
     }
-    step.finish(&SharedMeter::default());
+    step.finish(meter);
     let mut out = Vec::new();
     while let Ok(batch) = rx.try_recv() {
       out.extend(batch.unwrap());
@@ -909,5 +965,59 @@ mod tests {
         "done:call:{\"id\":1}",
       ]
     );
+  }
+
+  #[test]
+  fn costs_inline_else_estimated() {
+    let usage = StepUsage {
+      input_tokens: 1_000_000,
+      ..Default::default()
+    };
+    // Inline (OpenRouter-style), as a number or a numeric string.
+    for inline in [json!(0.25), json!("0.25")] {
+      let (cost, lookup) = step_cost(
+        AgentModel::GptLuna,
+        &json!({ "cost": inline }),
+        &usage,
+        Some("gen_1"),
+        None,
+      );
+      assert_eq!(cost, 0.25);
+      assert!(lookup.is_none());
+    }
+    // No inline cost and nowhere to look it up: the list-price estimate.
+    let (cost, lookup) = step_cost(AgentModel::GptLuna, &json!({}), &usage, Some("gen_1"), None);
+    assert!((cost - 0.10).abs() < 1e-9, "{cost}");
+    assert!(lookup.is_none());
+  }
+
+  #[test]
+  fn records_gateway_usage() {
+    let meter = SharedMeter::default();
+    run_metered(
+      &[
+        json!({ "type": "response.created", "response": { "id": "gen_abc" } }),
+        json!({ "type": "response.output_text.delta", "delta": "ok" }),
+        json!({ "type": "response.completed",
+                "response": { "id": "gen_abc", "usage": {
+                  "input_tokens": 1000, "output_tokens": 100,
+                  "input_tokens_details": { "cached_tokens": 600, "cache_write_tokens": 200 },
+                  "output_tokens_details": { "reasoning_tokens": 40 } } } }),
+      ],
+      &meter,
+    );
+    let record = ReplyMeter::pop(&meter).unwrap();
+    assert_eq!(
+      record.usage,
+      StepUsage {
+        input_tokens: 1000,
+        output_tokens: 100,
+        cached_input_tokens: 600,
+        cache_write_tokens: 200,
+        reasoning_tokens: 40,
+      }
+    );
+    let expected = AgentModel::GptLuna.estimate_cost(&record.usage);
+    assert!(expected > 0.0 && (record.cost - expected).abs() < 1e-12);
   }
 }

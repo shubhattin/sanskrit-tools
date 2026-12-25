@@ -155,7 +155,8 @@ function InfoButton({ messages }: { messages: AgentUIMessage[] }) {
                 </p>
               ) : null}
               <p className="text-muted-foreground/70">
-                As charged by OpenRouter, cache discounts included.
+                As charged by the model provider, cache discounts included (estimated at list prices
+                when no charge is reported).
               </p>
             </>
           )}

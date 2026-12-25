@@ -1,5 +1,5 @@
 //! Web search as an ordinary function tool, through OpenAI's Responses API with its native
-//! `web_search` tool (the `OPENAI_API_KEY` key). The main chat models stay on OpenRouter; only
+//! `web_search` tool (the `OPENAI_API_KEY` key). The main chat models stay on the AI Gateway; only
 //! the search call goes to OpenAI directly, so it works the same for both models.
 
 use schemars::JsonSchema;

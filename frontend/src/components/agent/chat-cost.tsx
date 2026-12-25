@@ -101,7 +101,8 @@ export function ReplyCost({ metadata }: { metadata: AgentMessageMetadata | undef
           </span>
         ) : null}
         <span className="text-muted-foreground/70">
-          As charged by OpenRouter, cache discounts included.
+          As charged by the model provider, cache discounts included (estimated at list prices when
+          no charge is reported).
         </span>
       </PopoverContent>
     </Popover>
