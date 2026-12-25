@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { Dictionary } from '@/lib/api/types';
 
 /**
- * Search preferences persisted in localStorage: which dictionaries to search
- * and whether to analyse inflected forms. Parsed defensively so a stale or
+ * Search preferences persisted in localStorage: which dictionaries to search,
+ * in which order their results are shown, and whether to analyse inflected forms. Parsed defensively so a stale or
  * hand-edited value never breaks the page (it falls back per field).
  */
 
@@ -21,9 +21,15 @@ export interface SearchPrefs {
   dicts: string[] | 'all';
   /** Look up inflected forms (रामेण → राम, गतेन → गम्). */
   forms: boolean;
+  /**
+   * The reader's ranking: slugs, first shown first. Works it does not name follow in library order;
+   * empty is library order throughout. It may name works that are switched off (they keep their
+   * rank) or gone.
+   */
+  order: string[];
 }
 
-export const DEFAULT_PREFS: SearchPrefs = { dicts: [...DEFAULT_DICTS], forms: true };
+export const DEFAULT_PREFS: SearchPrefs = { dicts: [...DEFAULT_DICTS], forms: true, order: [] };
 
 const slugSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
 const prefsSchema = z.object({
@@ -31,7 +37,9 @@ const prefsSchema = z.object({
   dicts: z
     .union([z.literal('all'), z.array(slugSchema).min(1).max(200)])
     .catch(DEFAULT_PREFS.dicts),
-  forms: z.boolean().catch(DEFAULT_PREFS.forms)
+  forms: z.boolean().catch(DEFAULT_PREFS.forms),
+  // Missing in values stored before the ranking existed.
+  order: z.array(slugSchema).max(200).catch([])
 });
 
 function parse(raw: string | null): SearchPrefs {
@@ -40,7 +48,7 @@ function parse(raw: string | null): SearchPrefs {
     const r = prefsSchema.safeParse(JSON.parse(raw));
     if (!r.success) return DEFAULT_PREFS;
     const dicts = r.data.dicts === 'all' ? 'all' : [...new Set(r.data.dicts)];
-    return { dicts, forms: r.data.forms };
+    return { dicts, forms: r.data.forms, order: [...new Set(r.data.order)] };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -60,7 +68,8 @@ function readRaw(): string | null {
   }
 }
 
-function getSnapshot(): SearchPrefs {
+/** The stored preferences, outside React. */
+export function getSearchPrefs(): SearchPrefs {
   if (memoryOnly) return memoryOnly;
   const raw = readRaw();
   if (raw !== cachedRaw) {
@@ -84,7 +93,7 @@ function subscribe(cb: () => void): () => void {
 }
 
 export function setSearchPrefs(patch: Partial<SearchPrefs>): void {
-  const next = { ...getSnapshot(), ...patch };
+  const next = { ...getSearchPrefs(), ...patch };
   if (Array.isArray(next.dicts) && next.dicts.length === 0) next.dicts = [...DEFAULT_DICTS];
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 1, ...next }));
@@ -96,10 +105,72 @@ export function setSearchPrefs(patch: Partial<SearchPrefs>): void {
 }
 
 export function useSearchPrefs(): SearchPrefs {
-  return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULT_PREFS);
+  return useSyncExternalStore(subscribe, getSearchPrefs, () => DEFAULT_PREFS);
 }
 
-type KindOf = Pick<Dictionary, 'slug' | 'kind'>;
+/* ───────────────────────────── Ranking ───────────────────────────── */
+
+function sortByRank<T>(
+  items: readonly T[],
+  order: readonly string[],
+  slugOf: (item: T) => string
+): T[] {
+  const rank = new Map(order.map((slug, i) => [slug, i]));
+  // Stable: works without a rank keep the order they came in.
+  return [...items].sort(
+    (a, b) => (rank.get(slugOf(a)) ?? order.length) - (rank.get(slugOf(b)) ?? order.length)
+  );
+}
+
+/** Works in the reader's ranking; the unranked ones follow in the order given. */
+export function sortByDictOrder<T extends { slug: string; sort_order?: number }>(
+  items: readonly T[],
+  order: readonly string[]
+): T[] {
+  return sortByRank(items, order, (d) => d.slug);
+}
+
+/** The same for results grouped by work (`SearchResponse.groups`). */
+export function sortDictGroups<T extends { dictionary: { slug: string; sort_order: number } }>(
+  groups: readonly T[],
+  order: readonly string[]
+): T[] {
+  return sortByRank(groups, order, (g) => g.dictionary.slug);
+}
+
+export function setDictOrder(order: readonly string[]): void {
+  setSearchPrefs({ order: [...new Set(order)] });
+}
+
+/** Back to library order. */
+export function resetDictOrder(): void {
+  setDictOrder([]);
+}
+
+/**
+ * Move a work to position `toIndex` of the list on screen (`visibleSlugs`, in its current order).
+ * Ranked works that are not on screen (switched off) keep their places in the ranking.
+ */
+export function moveDictOrder(
+  slug: string,
+  toIndex: number,
+  visibleSlugs: readonly string[]
+): void {
+  const from = visibleSlugs.indexOf(slug);
+  const to = Math.max(0, Math.min(toIndex, visibleSlugs.length - 1));
+  if (from < 0 || from === to) return;
+  const moved = visibleSlugs.filter((s) => s !== slug);
+  moved.splice(to, 0, slug);
+  const visible = new Set(moved);
+  // The places of the visible works, refilled in their new order; those without one yet go last.
+  const next = moved.values();
+  const order = getSearchPrefs().order.map((s) => (visible.has(s) ? next.next().value! : s));
+  setDictOrder([...order, ...next]);
+}
+
+/* ───────────────────────────── Selection ───────────────────────────── */
+
+type KindOf = Pick<Dictionary, 'slug' | 'kind'> & { sort_order?: number };
 
 /** Lexicons and thesauri (the Gaṇapāṭha is grammar, not a thesaurus to look words up in). */
 export function isPrimaryDictionary(d: KindOf): boolean {
@@ -122,17 +193,30 @@ export function isSearchableDictionary(d: KindOf): boolean {
 /**
  * Resolve stored slugs against the live dictionary list: unknown slugs and works outside the
  * dictionary search are dropped; if nothing survives, the defaults (or every primary dictionary)
- * are used. Always pass the result to the API: no `dicts` there means every work, commentaries
- * included.
+ * are used. In the reader's ranking, else library order. Always pass the result to the API: no
+ * `dicts` there means every work, commentaries included.
+ *
+ * While the list loads (`undefined`), the stored slugs are returned as they are; none for 'all'.
  */
-export function resolveSelectedSlugs(prefs: SearchPrefs, available: readonly KindOf[]): string[] {
-  const primary = available.filter(isPrimaryDictionary).map((d) => d.slug);
-  if (prefs.dicts === 'all') return primary;
-  const known = new Set(available.filter(isSearchableDictionary).map((d) => d.slug));
-  const picked = prefs.dicts.filter((s) => known.has(s));
-  if (picked.length > 0) return picked;
-  const defaults = DEFAULT_DICTS.filter((s) => known.has(s));
-  return defaults.length > 0 ? defaults : primary;
+export function resolveSelectedSlugs(
+  prefs: SearchPrefs,
+  available: readonly KindOf[] | undefined
+): string[] {
+  if (!available) {
+    const stored = prefs.dicts === 'all' ? [] : prefs.dicts;
+    return sortByRank(stored, prefs.order, (slug) => slug);
+  }
+  const library = [...available].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const ranked = sortByDictOrder(library, prefs.order);
+  const pick = (slugs: readonly string[]) =>
+    ranked.filter((d) => isSearchableDictionary(d) && slugs.includes(d.slug)).map((d) => d.slug);
+  if (prefs.dicts !== 'all') {
+    const picked = pick(prefs.dicts);
+    if (picked.length > 0) return picked;
+    const defaults = pick(DEFAULT_DICTS);
+    if (defaults.length > 0) return defaults;
+  }
+  return ranked.filter(isPrimaryDictionary).map((d) => d.slug);
 }
 
 /** Every primary dictionary is selected (concordances or not). */
@@ -142,7 +226,7 @@ export function isEveryPrimary(selected: readonly string[], available: readonly 
   return primary.length > 0 && primary.every((d) => on.has(d.slug));
 }
 
-/** Save a selection, in library order. An empty one is ignored: one work always stays selected. */
+/** Save a selection (its order is `prefs.order`, left alone here). An empty one is ignored: one work always stays selected. */
 export function saveSelectedDicts(next: Iterable<string>, available: readonly KindOf[]): void {
   const on = new Set(next);
   const works = available.filter((d) => isSearchableDictionary(d) && on.has(d.slug));

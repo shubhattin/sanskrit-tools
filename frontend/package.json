@@ -11,6 +11,7 @@
     "sync-api": "bash ../scripts/sync-api.sh",
     "check-api": "bash ../scripts/check-api-codegen.sh",
     "check": "bun run check-api && tsc --noEmit",
+    "test": "bun test src",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt --write"

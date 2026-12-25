@@ -56,7 +56,10 @@ export function dictionariesQuery() {
 }
 
 export function searchQuery(params: SearchParams) {
-  const { q, mode, dicts, forms } = params;
+  const { q, mode, forms } = params;
+  // The answer does not depend on the order of `dicts` (`sortDictGroups` ranks it here): one key
+  // for all, so ranking them again does not search again.
+  const dicts = params.dicts?.split(',').sort().join(',');
   const withForms = mode === 'sa' && forms;
   return queryOptions({
     queryKey: ['search', q, mode, dicts ?? '', withForms],
