@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS "dhatus_root_slp1_idx";

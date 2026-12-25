@@ -116,7 +116,6 @@ export const dhatus = pgTable(
     seq: integer().notNull(),
   },
   (t) => [
-    index('dhatus_root_slp1_idx').on(t.rootSlp1),
     index('dhatus_number_idx').on(t.number),
     index('dhatus_gana_idx').on(t.gana, t.seq),
   ],
