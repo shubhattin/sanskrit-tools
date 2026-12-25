@@ -147,14 +147,15 @@ impl Drop for Meter {
 }
 
 impl Call {
-  /// USD and where the figure is from: the reply itself, else the gateway's record of the call, else
-  /// list prices. None for most calls whose reader left: the gateway finishes those on its own, and
-  /// has their record only then (`generation_id` finds it).
+  /// USD and where the figure is from: the reply itself, else the gateway's record of the call
+  /// (only for completed calls — abandoned or failed streams skip the lookup so they write before
+  /// Vercel freezes the function and never stall `done`), else list prices.
   async fn charge(&self, gateway: &GatewayAuth) -> Option<(f64, &'static str)> {
     if let Some(cost) = self.cost {
       return Some((cost, "inline"));
     }
-    if let (Some(id), Some(token)) = (&self.generation_id, gateway.token())
+    if self.completed
+      && let (Some(id), Some(token)) = (&self.generation_id, gateway.token())
       && let Some(cost) = gateway::generation_cost(&HTTP, token, id).await
     {
       return Some((cost, "generation"));

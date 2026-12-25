@@ -27,9 +27,11 @@ interface State {
   /** Passages now being laid out. */
   asking: number[];
   error: string | null;
+  /** Per-passage error for inline peeks, so one failed passage never blames another. */
+  errors: Record<number, string>;
 }
 
-const EMPTY: State = { of: {}, asking: [], error: null };
+const EMPTY: State = { of: {}, asking: [], error: null, errors: {} };
 
 type Action =
   | { do: 'reset'; of: State['of'] }
@@ -42,28 +44,44 @@ function reduce(s: State, a: Action): State {
   switch (a.do) {
     case 'reset':
       return { ...EMPTY, of: a.of };
-    case 'ask':
-      return { ...s, asking: [...s.asking, ...a.passages], error: null };
-    case 'take':
+    case 'ask': {
+      const errors = { ...s.errors };
+      for (const p of a.passages) delete errors[p];
+      return { ...s, asking: [...s.asking, ...a.passages], error: null, errors };
+    }
+    case 'take': {
+      const errors = a.outline.whole && s.errors[a.passage] ? { ...s.errors } : s.errors;
+      if (a.outline.whole) delete errors[a.passage];
       return {
         ...s,
         of: { ...s.of, [a.passage]: a.outline },
-        asking: a.outline.whole ? s.asking.filter((p) => p !== a.passage) : s.asking
+        asking: a.outline.whole ? s.asking.filter((p) => p !== a.passage) : s.asking,
+        errors
       };
+    }
     case 'end': {
       // Half an outline says the wrong thing about the verse: it goes.
       const of = { ...s.of };
-      for (const p of a.passages) if (!of[p]?.whole) delete of[p];
+      const errors = { ...s.errors };
+      for (const p of a.passages) {
+        if (!of[p]?.whole) {
+          delete of[p];
+          if (a.error) errors[p] = a.error;
+        }
+      }
       return {
         of,
         asking: s.asking.filter((p) => !a.passages.includes(p)),
-        error: a.error ?? s.error
+        error: a.error ?? s.error,
+        errors
       };
     }
     case 'forget': {
       const of = { ...s.of };
+      const errors = { ...s.errors };
       delete of[a.passage];
-      return { ...s, of };
+      delete errors[a.passage];
+      return { ...s, of, errors };
     }
   }
 }

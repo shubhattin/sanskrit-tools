@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use utoipa::ToSchema;
 
-/// Part of the cache keys here: bump when a prompt or the line format changes.
-pub(super) const VERSION: &str = "4";
+/// Part of the cache keys here: bump when a prompt, the line format or the splitter's candidates
+/// change.
+pub(super) const VERSION: &str = "5";
 
 /// How long the model thinks over a reading (and its meanings in another language) unless the
 /// request says otherwise: [`Effort::default`]. The effort is part of the reading's cache key.

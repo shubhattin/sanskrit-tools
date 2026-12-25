@@ -435,7 +435,7 @@ pub async fn ai_cheda(
     if !gateway.configured() {
       return Err(AiError::NotConfigured.into());
     }
-    ai::check_rate_limit(&auth, wanted)?;
+    ai::check_rate_limit(&auth, wanted * r.effort.weight())?;
   }
   let job = Job {
     ledger: Ledger::of(&auth),
@@ -445,6 +445,7 @@ pub async fn ai_cheda(
     model,
     lang: r.lang,
     effort: r.effort,
+    force: r.force,
     texts,
     before: tail(&r.before),
     tx,
@@ -466,6 +467,8 @@ struct Job {
   model: String,
   lang: GlossLang,
   effort: Effort,
+  /// Clear other-language cached copies at this effort when a re-read succeeds.
+  force: bool,
   texts: Vec<String>,
   before: Vec<String>,
   tx: Events,
@@ -540,6 +543,14 @@ impl Job {
       reading,
     )
     .await;
+    if self.force {
+      let stale = GlossLang::ALL
+        .into_iter()
+        .filter(|&l| l != self.lang)
+        .map(|l| read_key(&self.model, l, self.effort, &self.texts[passage]))
+        .collect();
+      ai::forget(&self.state.db, &self.shelf, stale).await;
+    }
   }
 
   /// Sends a passage that is through, and keeps it when nothing is missing.
@@ -812,7 +823,7 @@ pub async fn ai_translate(
   if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
-  ai::check_rate_limit(&auth, ask.len())?;
+  ai::check_rate_limit(&auth, ask.len() * r.effort.weight())?;
   let job = Job {
     ledger: Ledger::of(&auth),
     state,
@@ -821,6 +832,7 @@ pub async fn ai_translate(
     model,
     lang: r.lang,
     effort: r.effort,
+    force: false,
     texts,
     before: tail(&r.before),
     tx,
@@ -974,7 +986,7 @@ pub async fn ai_outline(
   if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
-  ai::check_rate_limit(&auth, ask.len())?;
+  ai::check_rate_limit(&auth, ask.len() * r.effort.weight())?;
   let job = Job {
     ledger: Ledger::of(&auth),
     state,
@@ -983,6 +995,7 @@ pub async fn ai_outline(
     model,
     lang: r.lang,
     effort: r.effort,
+    force: false,
     texts,
     before: vec![],
     tx,

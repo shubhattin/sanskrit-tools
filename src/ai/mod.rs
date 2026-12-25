@@ -411,6 +411,21 @@ pub async fn store<T: Serialize>(
   }
 }
 
+/// Drops cached rows for these keys on `shelf` (e.g., stale other-language copies after `force`).
+pub async fn forget(db: &DatabaseConnection, shelf: &Shelf, keys: Vec<String>) {
+  if keys.is_empty() {
+    return;
+  }
+  let places: Vec<String> = keys.iter().map(|k| shelf.place(k)).collect();
+  if let Err(e) = ai_cache::Entity::delete_many()
+    .filter(ai_cache::Column::Key.is_in(places))
+    .exec(db)
+    .await
+  {
+    eprintln!("ai cache delete: {e}");
+  }
+}
+
 /// How long the model thinks before it writes. Any signed-in reader can choose it for a text; each
 /// effort has its own answers in the cache.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -432,6 +447,15 @@ impl Effort {
       Effort::Low => "low",
       Effort::Medium => "medium",
       Effort::High => "high",
+    }
+  }
+
+  /// Rate-limit weight per passage: deeper thinking costs more output tokens.
+  pub fn weight(self) -> usize {
+    match self {
+      Effort::Minimal | Effort::Low => 1,
+      Effort::Medium => 2,
+      Effort::High => 3,
     }
   }
 
@@ -510,6 +534,8 @@ pub struct Lines {
   events: BoxStream<'static, Result<String, String>>,
   pending: String,
   ended: bool,
+  /// Set when the provider reports a non-`"stop"` finish reason (`content_filter`, `error`, …).
+  bad_finish: bool,
   meter: Meter,
 }
 
@@ -542,6 +568,7 @@ pub async fn lines(
     events: events.boxed(),
     pending: String::new(),
     ended: false,
+    bad_finish: false,
     meter,
   })
 }
@@ -563,7 +590,9 @@ impl Lines {
         Some(Err(e)) => return Some(Err(self.fail(format!("stream: {e}")))),
         Some(Ok(data)) if data.trim() == "[DONE]" => {
           self.ended = true;
-          self.meter.complete(true);
+          if !self.bad_finish {
+            self.meter.complete(true);
+          }
         }
         Some(Ok(data)) => {
           if let Err(e) = self.read(&data) {
@@ -585,7 +614,11 @@ impl Lines {
     self.pending += choice["delta"]["content"].as_str().unwrap_or("");
     match choice["finish_reason"].as_str() {
       Some("length") => return Err("the answer was cut off".into()),
-      Some(_) => self.meter.complete(true),
+      Some("stop") => self.meter.complete(true),
+      Some(_) => {
+        self.bad_finish = true;
+        self.meter.complete(false);
+      }
       None => {}
     }
     Ok(())
@@ -621,7 +654,7 @@ async fn complete(
   let choice = &v["choices"][0];
   match choice["message"]["content"].as_str() {
     Some(c) if choice["finish_reason"] != "length" => {
-      meter.complete(true);
+      meter.complete(choice["finish_reason"].as_str().is_none_or(|r| r == "stop"));
       Ok(c.to_string())
     }
     _ => Err(AiError::Upstream(format!(
@@ -741,6 +774,7 @@ mod tests {
       events: futures_util::stream::iter(events).boxed(),
       pending: String::new(),
       ended: false,
+      bad_finish: false,
       meter: ledger.open("cheda", "m", Effort::Low, 1),
     };
     let read = async |events: Vec<Result<String, String>>| {
@@ -777,6 +811,13 @@ mod tests {
       ]
     );
     assert_eq!(completed().await, [true]);
+    // A content-filter finish reason is not recorded as a clean completion.
+    let filtered = vec![
+      event("#0.0 A | 0 x\n", json!("content_filter")),
+      Ok("[DONE]".into()),
+    ];
+    assert_eq!(read(filtered).await, [ok("#0.0 A | 0 x")]);
+    assert_eq!(completed().await, [false]);
     // What was said before a failure stands; half a line does not.
     let cut = vec![
       event("#0.0 A | 0 knowledge\n#0.1 A", Value::Null),

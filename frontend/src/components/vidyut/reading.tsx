@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useIsSignedIn } from '@/lib/auth-client';
 import { splitQuery, type ChunkSplit } from '@/lib/vidyut/api';
+import { DEFAULT_EFFORT } from '@/lib/vidyut/cheda';
 import { type Choices, useChedaPrefs } from '@/lib/vidyut/cheda-store';
 import type { Passage } from '@/lib/vidyut/passages';
 import { choiceKey, viewChunk, type ChunkView, type ReadingView } from '@/lib/vidyut/reading';
@@ -123,14 +124,15 @@ export function Legend({ children }: { children?: React.ReactNode }) {
  * readers. `askAi: false` holds the AI back (a text still being typed). */
 export function useReading(q: string, askAi = true) {
   const { signedIn, pending: authPending } = useIsSignedIn();
-  const { lang, effort } = useChedaPrefs();
+  const { lang } = useChedaPrefs();
   const split = useQuery({ ...splitQuery(q), enabled: !!q });
   const words = split.data?.length ?? 0;
   const passages = useMemo<Passage[]>(
     () => (words ? [{ index: 0, key: q, lines: [], text: q, words }] : []),
     [q, words]
   );
-  const ai = useAiReading(passages, lang, effort, signedIn && askAi);
+  // Sandhi's split tab has no effort picker of its own: keep it on the default effort.
+  const ai = useAiReading(passages, lang, DEFAULT_EFFORT, signedIn && askAi);
   const [choices, setChoices] = useState<Choices>({});
   const read = ai.passages[0];
   const chunks = (split.data ?? []).map((c, i): { split: ChunkSplit; view: ChunkView } => ({

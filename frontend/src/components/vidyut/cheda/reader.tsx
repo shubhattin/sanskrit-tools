@@ -51,7 +51,7 @@ import {
   type DisplayPrefs
 } from '@/lib/vidyut/cheda-store';
 import { toPassages, type Passage } from '@/lib/vidyut/passages';
-import { choiceKey } from '@/lib/vidyut/reading';
+import { choiceKey, proseOrder } from '@/lib/vidyut/reading';
 import { cn } from '@/lib/utils';
 import { AiSignInPrompt } from '../ai';
 import { ErrorNote, Segmented } from '../controls';
@@ -148,13 +148,44 @@ export function Reader({
 
   const choose = (key: string, value: string) => onChoices({ ...choices, [key]: value });
 
-  /** The word before (-1) or after (1) the open one, across passages. */
+  /** The word before (-1) or after (1) the open one, in the layout's order, across passages. */
   const step = (by: 1 | -1): (() => void) | undefined => {
     if (!open || !shown) return undefined;
-    const at = (p: number, list: typeof shown) =>
-      list
+    const at = (p: number, list: typeof shown): Place[] => {
+      if (
+        open.surface === 'prose' ||
+        (open.surface === 'padas' && view === 'padas' && order === 'prose')
+      ) {
+        const prose = proseOrder(list, ai.passages[p]?.anvaya);
+        if (prose)
+          return prose.flatMap((x) =>
+            'word' in x
+              ? [{ passage: p, chunk: x.word.chunk, word: x.word.index, surface: open.surface }]
+              : []
+          );
+      }
+      if (open.surface === 'outline') {
+        const outline = outlines.of[p];
+        if (outline?.lines.length) {
+          const seen = new Set<string>();
+          const places: Place[] = [];
+          for (const line of outline.lines) {
+            for (const w of line.words) {
+              const first = w.at[0];
+              if (!first) continue;
+              const key = `${first[0]}.${first[1]}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              places.push({ passage: p, chunk: first[0], word: first[1], surface: open.surface });
+            }
+          }
+          if (places.length) return places;
+        }
+      }
+      return list
         .flatMap((c) => c.words)
         .map((w): Place => ({ passage: p, chunk: w.chunk, word: w.index, surface: open.surface }));
+    };
     const here = at(open.passage, shown);
     const i = here.findIndex((w) => w.chunk === open.chunk && w.word === open.word) + by;
     const beyond = here[i] ? null : viewOf(open.passage + by);
@@ -228,7 +259,7 @@ export function Reader({
       outlining={outlines.asking.includes(p.index)}
       onOutline={readable.includes(p.index) ? outlines.makeOne : undefined}
       outlineError={
-        view === 'text' && peeks[p.index] === 'outline' ? (outlines.error ?? undefined) : undefined
+        view === 'text' && peeks[p.index] === 'outline' ? outlines.errors[p.index] : undefined
       }
       peek={peeks[p.index] ?? undefined}
       onPeek={onPeek}

@@ -386,13 +386,15 @@ interface ChedaText extends ChedaTextSummary { text: string;
   tag; the server then finds or builds the analysis, so such a word declines and derives like any other.
 - **Effort** (`effort`, default `low`, for every signed-in reader): how long the model thinks before it
   writes. Two verses of the Gītā, measured on Gemini Helium: `minimal` 8 s, `low` 8–9 s (the first words
-  after about 7 s) for $0.008 a verse, `medium` 10 s, `high` 17 s for $0.014 a verse.
+  after about 7 s) for $0.008 a verse, `medium` 10 s, `high` 17 s for $0.014 a verse. Against the hourly
+  rate limit, `minimal` and `low` count 1 per passage, `medium` 2, and `high` 3.
 - **Cache** per passage, language and effort. In a new language the reading (of the same effort) stands
   and only the meanings are asked for. Texts sent along with a passage can steer what the model says of it, so answers to an admin
   serve everyone and answers to another reader only that reader (`ai::Shelf`).
 - **Reading again** (`force: true`, admins only, else 403; 400 with `cached_only`): the passages are read
   afresh, in this language and effort, whatever the cache has, and each one that comes out whole takes
-  the place of the cached reading for everyone. Readings in other languages and efforts stay as they are.
+  the place of the cached reading for everyone and drops stale other-language copies at the same effort
+  so switching languages rewords the fresh reading. Readings at other efforts stay as they are.
 - **Translation** only when the reader asks (`/translate`).
 - **खण्डान्वयः** (`/outline`, `src/ai/outline.rs`): the words of a passage laid out for explaining, the verb first
   and every word a step in under the one it explains, compounds hyphenated into their members; plus clear
