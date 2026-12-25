@@ -8,8 +8,8 @@
 //!
 //! This file is the text side: the prompt, and lines → [`AiOutline`]. `routes::cheda` runs it.
 
-use super::cache_key;
 use super::reading::{AiPassage, AiWord, VERSION as READING};
+use super::{Effort, cache_key};
 use crate::translit::{canon_key, deva_key, has_devanagari};
 use crate::vidyut::sandhi::canonical;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,9 @@ use utoipa::ToSchema;
 
 /// Part of the cache key: bump when the prompt or the line format changes.
 const VERSION: &str = "1";
+
+/// How long the model thinks over an outline: it orders the words itself. Part of the cache key.
+pub const EFFORT: Effort = Effort::Low;
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
 pub struct OutlineWord {
@@ -55,7 +58,7 @@ pub fn outline_key(model: &str, passage: &str, words: &Words) -> String {
   // The numbers mean words of this very reading.
   let texts: Vec<String> = words.0.iter().map(Numbered::text).collect();
   let input = format!("{READING}.{VERSION}|{passage}|{}", texts.join(" "));
-  cache_key("outline", model, &input)
+  cache_key("outline", model, EFFORT, &input)
 }
 
 pub const PROMPT: &str = "\
@@ -644,5 +647,19 @@ mod tests {
     let key = |c: &[&[&str]]| outline_key("m", "तथैव", &Words::of(&passage(c)));
     assert_eq!(key(&[&["तथा", "एव"]]), key(&[&["तथा", "एव"]]));
     assert_ne!(key(&[&["तथा", "एव"]]), key(&[&["तथैव"]]));
+  }
+
+  #[test]
+  fn the_key_follows_the_effort() {
+    let words = Words::of(&passage(&[&["तथा", "एव"]]));
+    let texts: Vec<String> = words.0.iter().map(Numbered::text).collect();
+    let input = format!("{READING}.{VERSION}|तथैव|{}", texts.join(" "));
+    let key = outline_key("m", "तथैव", &words);
+    assert_eq!(key, cache_key("outline", "m", EFFORT, &input));
+    let other = match EFFORT {
+      Effort::Low => Effort::Minimal,
+      Effort::Minimal => Effort::Low,
+    };
+    assert_ne!(key, cache_key("outline", "m", other, &input));
   }
 }

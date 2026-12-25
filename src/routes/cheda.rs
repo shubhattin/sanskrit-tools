@@ -20,7 +20,7 @@ use crate::ai::outline::{
 use crate::ai::reading::{
   self, AiChunk, AiPassage, AiWord, GlossLang, Line, align_anvaya, read_key, translation_key,
 };
-use crate::ai::{self, AiError, Effort, Shelf};
+use crate::ai::{self, AiError, Shelf};
 use crate::auth::AuthUser;
 use crate::gateway::GatewayAuth;
 use crate::state::AppState;
@@ -545,7 +545,8 @@ impl Job {
       }
     }
     let prompt = reading::read_prompt(self.lang);
-    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
+    let effort = reading::READ_EFFORT;
+    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -649,8 +650,10 @@ impl Job {
         w.gloss.clear();
       }
     }
+    // Kept as a reading (`read_key`), so asked as one.
     let prompt = reading::gloss_prompt(self.lang);
-    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
+    let effort = reading::READ_EFFORT;
+    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -775,7 +778,8 @@ impl Job {
   async fn translate_into(&self, ask: &mut Vec<usize>, keys: &[String]) -> Result<(), AiError> {
     let input = self.input(ask.iter().copied());
     let prompt = reading::translation_prompt(self.lang);
-    let mut lines = ai::lines(&self.gateway, &self.model, Effort::Minimal, &prompt, &input).await?;
+    let effort = reading::TRANSLATE_EFFORT;
+    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -961,7 +965,7 @@ impl Job {
     let mut lines = ai::lines(
       &self.gateway,
       &self.model,
-      Effort::Low,
+      outline::EFFORT,
       outline::PROMPT,
       &input,
     )

@@ -8,7 +8,7 @@
 //!
 //! This file is the text side: prompts, and lines → [`ChunkLine`]. `routes::cheda` runs it.
 
-use super::cache_key;
+use super::{Effort, cache_key};
 use crate::translit::{canon_key, deva_key, has_devanagari};
 use crate::vidyut::kosha::{PadaInfo, PadaKind, PadaTag};
 use crate::vidyut::prakriya::{LakaraId, LingaId, PrayogaId, PurushaId, VacanaId, VibhaktiId};
@@ -20,6 +20,12 @@ use utoipa::ToSchema;
 
 /// Part of the cache keys here: bump when a prompt or the line format changes.
 pub(super) const VERSION: &str = "4";
+
+/// How long the model thinks over a reading (and its meanings in another language): the options
+/// are listed. Part of the reading's cache key.
+pub const READ_EFFORT: Effort = Effort::Minimal;
+/// How long it thinks over a translation; part of its cache key.
+pub const TRANSLATE_EFFORT: Effort = Effort::Minimal;
 
 /// Languages the model writes meanings and translations in.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -128,11 +134,13 @@ impl AiPassage {
 }
 
 pub fn read_key(model: &str, lang: GlossLang, passage: &str) -> String {
-  cache_key("cheda", model, &format!("{VERSION}|{lang:?}|{passage}"))
+  let input = format!("{VERSION}|{lang:?}|{passage}");
+  cache_key("cheda", model, READ_EFFORT, &input)
 }
 
 pub fn translation_key(model: &str, lang: GlossLang, passage: &str) -> String {
-  cache_key("translate", model, &format!("{VERSION}|{lang:?}|{passage}"))
+  let input = format!("{VERSION}|{lang:?}|{passage}");
+  cache_key("translate", model, TRANSLATE_EFFORT, &input)
 }
 
 // ---- prompts --------------------------------------------------------------------------------

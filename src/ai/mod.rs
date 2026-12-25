@@ -207,11 +207,18 @@ pub fn model() -> String {
     .unwrap_or_else(|| DEFAULT_MODEL.into())
 }
 
-pub fn cache_key(kind: &str, model: &str, input: &str) -> String {
-  Sha256::digest(format!("{PROMPT_VERSION}|{kind}|{model}|{input}"))
+fn sha256_hex(s: &str) -> String {
+  Sha256::digest(s)
     .iter()
     .map(|b| format!("{b:02x}"))
     .collect()
+}
+
+/// Where the answer to a question is kept: the model and how long it thought are part of the
+/// question, so a change of either asks anew.
+pub fn cache_key(kind: &str, model: &str, effort: Effort, input: &str) -> String {
+  let effort = effort.level();
+  sha256_hex(&format!("{PROMPT_VERSION}|{kind}|{model}|{effort}|{input}"))
 }
 
 /// A question for the model: what it is for (cache `kind`, schema name), and how to answer it.
@@ -219,6 +226,7 @@ struct Task {
   kind: &'static str,
   prompt: &'static str,
   schema: Value,
+  effort: Effort,
 }
 
 /// The meter of a verse among `options` (names, in the order of `input`'s options).
@@ -233,6 +241,7 @@ pub async fn meter(
     kind: "meter",
     prompt: METER_PROMPT,
     schema: pick_schema(),
+    effort: Effort::Low,
   };
   ask(db, user, gateway, task, input, |p: &mut AiPick| {
     p.check(options)
@@ -252,6 +261,7 @@ pub async fn join(
     kind: "join",
     prompt: JOIN_PROMPT,
     schema: pick_schema(),
+    effort: Effort::Low,
   };
   let listed: Vec<Value> = options
     .iter()
@@ -276,7 +286,7 @@ async fn ask<T: Serialize + DeserializeOwned>(
 ) -> Result<T, AiError> {
   let model = model();
   let input = input.to_string();
-  let key = cache_key(task.kind, &model, &input);
+  let key = cache_key(task.kind, &model, task.effort, &input);
   match ai_cache::Entity::find_by_id(&key).one(db).await {
     Ok(Some(row)) => {
       if let Ok(mut hit) = serde_json::from_value::<T>(row.response)
@@ -316,7 +326,7 @@ impl Shelf {
   /// The key an answer is kept under.
   fn place(&self, key: &str) -> String {
     match &self.0 {
-      Some(user) => cache_key("own", user, key),
+      Some(user) => sha256_hex(&format!("{PROMPT_VERSION}|own|{user}|{key}")),
       None => key.to_string(),
     }
   }
@@ -394,21 +404,62 @@ pub async fn store<T: Serialize>(
   }
 }
 
-fn request_body(model: &str, task: &Task, input: &str) -> Value {
+/// How long the model thinks before it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effort {
+  /// The options are listed: choosing needs no thinking aloud, and the first line comes in a third
+  /// of the time.
+  Minimal,
+  Low,
+}
+
+impl Effort {
+  /// As `reasoning.effort` names it.
+  fn level(self) -> &'static str {
+    match self {
+      Effort::Minimal => "minimal",
+      Effort::Low => "low",
+    }
+  }
+}
+
+/// A Chat Completions request: the system prompt, the input, and how long to think.
+///
+/// The gateway's docs say Gemini 3+ thinks `high` for any effort but `low`; measured on
+/// `google/gemini-helium` (2026-12-25), `minimal` thinks not at all (0 reasoning tokens, the
+/// answer in about 2 s), `low` a little (0 to 500), and no effort as long as `high` (over 1,000).
+/// Gemini's own `thinkingLevel` (`providerOptions.google.thinkingConfig`) would pin the level too,
+/// but other models refuse it with a 400 (`gemini-2.5-flash`: none; `gemini-3.1-pro-preview`: no
+/// `minimal`), while `reasoning.effort` is mapped to what each model has: `VIDYUT_AI_MODEL` can
+/// name any.
+fn chat_body(model: &str, effort: Effort, prompt: &str, input: &str) -> Value {
   json!({
     "model": model,
-    "reasoning": { "effort": "low" },
+    "reasoning": { "effort": effort.level() },
     "temperature": 0.0,
     "max_tokens": MAX_TOKENS,
-    "response_format": {
-      "type": "json_schema",
-      "json_schema": { "name": task.kind, "strict": true, "schema": task.schema },
-    },
     "messages": [
-      { "role": "system", "content": task.prompt },
+      { "role": "system", "content": prompt },
       { "role": "user", "content": input },
     ],
   })
+}
+
+/// A question whose answer must fit the task's JSON schema.
+fn request_body(model: &str, task: &Task, input: &str) -> Value {
+  let mut body = chat_body(model, task.effort, task.prompt, input);
+  body["response_format"] = json!({
+    "type": "json_schema",
+    "json_schema": { "name": task.kind, "strict": true, "schema": task.schema },
+  });
+  body
+}
+
+/// A question answered in plain lines, streamed.
+fn lines_body(model: &str, effort: Effort, prompt: &str, input: &str) -> Value {
+  let mut body = chat_body(model, effort, prompt, input);
+  body["stream"] = json!(true);
+  body
 }
 
 /// Sends a request; a refusal comes back as the provider's message.
@@ -438,15 +489,6 @@ pub struct Lines {
   ended: bool,
 }
 
-/// How long the model thinks before it writes.
-#[derive(Clone, Copy)]
-pub enum Effort {
-  /// The options are listed: choosing needs no thinking aloud, and the first line comes in a third
-  /// of the time.
-  Minimal,
-  Low,
-}
-
 /// Asks for an answer in plain lines.
 pub async fn lines(
   gateway: &GatewayAuth,
@@ -455,21 +497,7 @@ pub async fn lines(
   prompt: &str,
   input: &str,
 ) -> Result<Lines, AiError> {
-  let effort = match effort {
-    Effort::Minimal => "minimal",
-    Effort::Low => "low",
-  };
-  let body = json!({
-    "model": model,
-    "stream": true,
-    "reasoning": { "effort": effort },
-    "temperature": 0.0,
-    "max_tokens": MAX_TOKENS,
-    "messages": [
-      { "role": "system", "content": prompt },
-      { "role": "user", "content": input },
-    ],
-  });
+  let body = lines_body(model, effort, prompt, input);
   let events = send(gateway, &body)
     .await?
     .bytes_stream()
@@ -702,12 +730,31 @@ mod tests {
       kind: "meter",
       prompt: METER_PROMPT,
       schema: pick_schema(),
+      effort: Effort::Low,
     };
     let b = request_body(DEFAULT_MODEL, &task, "{}");
     assert_eq!(b["model"], "google/gemini-helium");
-    assert_eq!(b["reasoning"]["effort"], "low");
+    assert_eq!(b["reasoning"], json!({ "effort": "low" }));
+    assert_eq!(b["temperature"], 0.0);
+    assert_eq!(b["max_tokens"], MAX_TOKENS);
+    assert_eq!(b["response_format"]["json_schema"]["name"], "meter");
     assert_eq!(b["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(b["messages"][0]["content"], METER_PROMPT);
     assert_eq!(b["messages"][1]["content"], "{}");
+    assert!(b.get("stream").is_none());
+    // Only `reasoning.effort`: a model-specific option (Gemini's `thinkingLevel`) is a 400 on
+    // the models that lack it.
+    assert!(b.get("providerOptions").is_none());
+
+    for (effort, level) in [(Effort::Minimal, "minimal"), (Effort::Low, "low")] {
+      let b = lines_body(DEFAULT_MODEL, effort, "prompt", "input");
+      assert_eq!(b["stream"], true);
+      assert_eq!(b["reasoning"], json!({ "effort": level }));
+      assert_eq!(b["messages"][0]["content"], "prompt");
+      assert_eq!(b["messages"][1]["content"], "input");
+      assert!(b.get("response_format").is_none());
+      assert!(b.get("providerOptions").is_none());
+    }
   }
 
   #[test]
@@ -738,11 +785,35 @@ mod tests {
 
   #[test]
   fn cache_keys_tell_questions_apart() {
-    let k = cache_key("join", "m", "{}");
+    let k = cache_key("join", "m", Effort::Low, "{}");
     assert_eq!(k.len(), 64);
-    assert_eq!(k, cache_key("join", "m", "{}"));
-    assert_ne!(k, cache_key("meter", "m", "{}"));
-    assert_ne!(k, cache_key("join", "n", "{}"));
+    assert_eq!(k, cache_key("join", "m", Effort::Low, "{}"));
+    assert_ne!(k, cache_key("meter", "m", Effort::Low, "{}"));
+    assert_ne!(k, cache_key("join", "n", Effort::Low, "{}"));
+    assert_ne!(k, cache_key("join", "m", Effort::Minimal, "{}"));
+    assert_ne!(k, cache_key("join", "m", Effort::Low, "[]"));
+  }
+
+  #[test]
+  fn cache_keys_follow_each_tasks_effort() {
+    use reading::{GlossLang, READ_EFFORT, TRANSLATE_EFFORT, read_key, translation_key};
+    let input = format!("{}|{:?}|{}", reading::VERSION, GlossLang::En, "तथैव");
+    let read = read_key("m", GlossLang::En, "तथैव");
+    assert_eq!(read, cache_key("cheda", "m", READ_EFFORT, &input));
+    let translated = translation_key("m", GlossLang::En, "तथैव");
+    assert_eq!(
+      translated,
+      cache_key("translate", "m", TRANSLATE_EFFORT, &input)
+    );
+    // Asked at another effort, the same question is another key: no answer from before is served.
+    for other in [Effort::Minimal, Effort::Low] {
+      if other != READ_EFFORT {
+        assert_ne!(read, cache_key("cheda", "m", other, &input));
+      }
+      if other != TRANSLATE_EFFORT {
+        assert_ne!(translated, cache_key("translate", "m", other, &input));
+      }
+    }
   }
 
   #[test]
