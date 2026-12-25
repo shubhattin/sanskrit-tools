@@ -5,9 +5,10 @@
 //! - Reasoning streams as reasoning-text / summary deltas; the finished reasoning items (Anthropic
 //!   signatures, OpenAI encrypted content) are replayed as input, which the providers require
 //!   between tool-call steps.
-//! - Cost, whichever way the endpoint reports it ([`step_cost`]): an inline `usage.cost` (as
-//!   OpenRouter sends), else the gateway's generation record looked up by the response id, else an
-//!   estimate from the token counts at the model's list prices.
+//! - Cost, whichever way the endpoint reports it ([`step_cost`]): inline in the finished response
+//!   (the gateway's `provider_metadata.gateway.{gatewayCost, cost}`, or OpenRouter's
+//!   `usage.cost`), else the gateway's generation record looked up by its id, else an estimate
+//!   from the token counts at the model's list prices.
 //!
 //! What aisdk's stream chunks can't carry (cost, reasoning items) goes to a shared
 //! [`ReplyMeter`]: one [`StepRecord`] per model call, in order.
@@ -107,6 +108,8 @@ pub struct GatewayChat {
   max_tool_calls: usize,
   cancel: CancellationToken,
   meter: SharedMeter,
+  /// Sticky-routing key (the chat id): keeps a chat on the provider endpoint holding its cache.
+  session: Option<Arc<str>>,
 }
 
 impl ToolCallSupport for GatewayChat {}
@@ -123,7 +126,13 @@ impl GatewayChat {
       max_tool_calls: 0,
       cancel: CancellationToken::new(),
       meter: SharedMeter::default(),
+      session: None,
     }
+  }
+
+  pub fn with_session(mut self, session: &str) -> Self {
+    self.session = Some(session.chars().take(256).collect::<String>().into());
+    self
   }
 
   /// Function tools (`{ type: 'function', name, description, parameters }`).
@@ -164,6 +173,9 @@ impl GatewayChat {
         json!({ "gateway": { "caching": "auto" } }),
       );
     }
+    if let Some(session) = &self.session {
+      body.insert("session_id".into(), session.as_ref().into());
+    }
     body.insert("input".into(), Value::Array(input));
     body.insert("stream".into(), true.into());
     let tools = self.tools.as_ref().clone();
@@ -175,8 +187,11 @@ impl GatewayChat {
         if budget_left { "auto" } else { "none" }.into(),
       );
     }
-    // No `reasoning` field: both models reason at their default effort. Only explicit
-    // requests (chat titles) set one.
+    // The models reason at their default effort: only explicit requests (chat titles) set one.
+    // GPT-6 Luna streams no reasoning text unless asked for a summary.
+    if options.reasoning_effort.is_none() && self.model.wants_reasoning_summary() {
+      body.insert("reasoning".into(), json!({ "summary": "auto" }));
+    }
     if let Some(effort) = options.reasoning_effort {
       let effort = match effort {
         ReasoningEffort::None => "none",
@@ -335,16 +350,21 @@ struct CostLookup {
   token: Arc<str>,
 }
 
-/// A call's cost from its `usage`: the inline `usage.cost` when there is one; else the estimate,
-/// to be replaced by the generation record when `id` names one.
+/// A call's cost: inline when the response carries one (the gateway's `provider_metadata.gateway`,
+/// or OpenRouter's `usage.cost`); else the estimate, to be replaced by the generation record when
+/// `id` names one.
 fn step_cost(
   model: AgentModel,
+  gateway_meta: &Value,
   usage: &Value,
   step_usage: &StepUsage,
   id: Option<&str>,
   lookup: Option<CostLookup>,
 ) -> (f64, Option<JoinHandle<Option<f64>>>) {
-  if let Some(cost) = gateway::number(&usage["cost"]) {
+  let inline = gateway::number(&gateway_meta["gatewayCost"])
+    .or_else(|| gateway::number(&gateway_meta["cost"]))
+    .or_else(|| gateway::number(&usage["cost"]));
+  if let Some(cost) = inline {
     return (cost, None);
   }
   let estimate = model.estimate_cost(step_usage);
@@ -365,8 +385,10 @@ struct StepStream {
   tx: ChunkSender,
   model: AgentModel,
   lookup: Option<CostLookup>,
-  /// The response (gateway generation) id.
+  /// The gateway generation id (else the response id).
   id: Option<String>,
+  /// `response.provider_metadata.gateway` of the finished response.
+  gateway_meta: Value,
   tag: StepTag,
   block: Block,
   reasoning: String,
@@ -384,6 +406,7 @@ impl StepStream {
       model,
       lookup,
       id: None,
+      gateway_meta: Value::Null,
       tag: new_step_tag(),
       block: Block::None,
       reasoning: String::new(),
@@ -514,6 +537,13 @@ impl StepStream {
       }
       "response.completed" | "response.incomplete" => {
         self.usage = event["response"]["usage"].clone();
+        self.gateway_meta = event["response"]["provider_metadata"]["gateway"].clone();
+        if let Some(id) = self.gateway_meta["generationId"]
+          .as_str()
+          .filter(|id| !id.is_empty())
+        {
+          self.id = Some(id.to_string());
+        }
         self.finished = true;
       }
       "response.failed" => {
@@ -557,6 +587,7 @@ impl StepStream {
     };
     let (cost, cost_lookup) = step_cost(
       self.model,
+      &self.gateway_meta,
       u,
       &step_usage,
       self.id.as_deref(),
@@ -977,6 +1008,7 @@ mod tests {
     for inline in [json!(0.25), json!("0.25")] {
       let (cost, lookup) = step_cost(
         AgentModel::GptLuna,
+        &Value::Null,
         &json!({ "cost": inline }),
         &usage,
         Some("gen_1"),
@@ -986,7 +1018,14 @@ mod tests {
       assert!(lookup.is_none());
     }
     // No inline cost and nowhere to look it up: the list-price estimate.
-    let (cost, lookup) = step_cost(AgentModel::GptLuna, &json!({}), &usage, Some("gen_1"), None);
+    let (cost, lookup) = step_cost(
+      AgentModel::GptLuna,
+      &Value::Null,
+      &json!({}),
+      &usage,
+      Some("gen_1"),
+      None,
+    );
     assert!((cost - 0.10).abs() < 1e-9, "{cost}");
     assert!(lookup.is_none());
   }
@@ -1019,5 +1058,40 @@ mod tests {
     );
     let expected = AgentModel::GptLuna.estimate_cost(&record.usage);
     assert!(expected > 0.0 && (record.cost - expected).abs() < 1e-12);
+  }
+
+  #[test]
+  fn takes_the_gateways_inline_cost() {
+    let (tx, _rx) = futures_channel::mpsc::unbounded();
+    // A lookup source is given: with the cost inline, none may be spawned.
+    let lookup = CostLookup {
+      http: reqwest::Client::new(),
+      token: Arc::from("token"),
+    };
+    let mut step = StepStream::new(tx, AgentModel::SonnetFive, Some(lookup));
+    step
+      .event(&json!({ "type": "response.completed", "response": {
+        "id": "resp_1",
+        "usage": { "input_tokens": 1000, "output_tokens": 10 },
+        "provider_metadata": { "gateway": {
+          "cost": "0.0000150", "gatewayCost": "0.0000143", "generationId": "gen_xyz" } } } }))
+      .unwrap();
+    assert_eq!(step.id.as_deref(), Some("gen_xyz"));
+    let meter = SharedMeter::default();
+    step.finish(&meter);
+    let record = ReplyMeter::pop(&meter).unwrap();
+    assert!((record.cost - 0.0000143).abs() < 1e-15, "{}", record.cost);
+    assert!(record.cost_lookup.is_none());
+    // `cost` when `gatewayCost` is missing.
+    let meta = json!({ "cost": "0.0000150" });
+    let (cost, lookup) = step_cost(
+      AgentModel::SonnetFive,
+      &meta,
+      &json!({ "cost": 9.0 }),
+      &StepUsage::default(),
+      Some("gen_xyz"),
+      None,
+    );
+    assert!((cost - 0.000015).abs() < 1e-15 && lookup.is_none());
   }
 }

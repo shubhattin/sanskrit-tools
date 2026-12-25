@@ -61,6 +61,11 @@ impl AgentModel {
     }
   }
 
+  /// GPT-6 Luna streams reasoning only as summaries, and only when asked for them.
+  pub fn wants_reasoning_summary(self) -> bool {
+    matches!(self, AgentModel::GptLuna)
+  }
+
   /// Anthropic caches only when the request asks (OpenAI and Google cache on their own).
   pub fn needs_cache_control(self) -> bool {
     matches!(self, AgentModel::SonnetFive)

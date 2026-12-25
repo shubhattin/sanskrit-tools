@@ -232,7 +232,8 @@ pub async fn start(
   let tools = agent_tools(&tool_ctx);
   let model = GatewayChat::new(http(), api_key.clone(), req.model)
     .with_tools(tools.specs, MAX_TOOL_CALLS)
-    .with_cancel(cancel.clone());
+    .with_cancel(cancel.clone())
+    .with_session(&chat.id);
   let meter = model.meter();
   let mut builder = LanguageModelRequest::builder()
     .model(model)

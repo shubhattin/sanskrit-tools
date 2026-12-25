@@ -11,11 +11,17 @@ plus web search.
 - Model calls use Vercel AI Gateway's **Responses API** (`https://ai-gateway.vercel.sh/v1/responses`;
   `src/agent/gateway.rs`, endpoints and auth in `src/gateway.rs`). Claude is sent
   `providerOptions.gateway.caching = "auto"` (Anthropic caches only when asked).
-- Cost per model call, first found: an inline `usage.cost` (OpenRouter-style), else the gateway's
-  charge for the response id (`GET /v1/generation?id=…` → `data.total_cost`, looked up in the
-  background, 3 s per try), else an estimate from the token counts at the model's list prices
-  (`AgentModel::rates`). Per-step `message-metadata` may carry the estimate; the `finish` metadata
-  (and the stored message) carries the looked-up charges that arrived within 6 s.
+- Requests carry `session_id` (the chat id) for sticky routing to the provider holding the chat's
+  cache, and for GPT-6 Luna `reasoning: { summary: "auto" }` (default effort; without it no
+  reasoning text streams).
+- Cost per model call, first found: inline in `response.completed`, as
+  `response.provider_metadata.gateway.gatewayCost`, then `.cost` (decimal strings), then an
+  OpenRouter-style `usage.cost`; else the gateway's charge for the generation
+  (`provider_metadata.gateway.generationId`, else `response.id`; `GET /v1/generation?id=…` →
+  `data.total_cost`, looked up in the background, 3 s per try); else an estimate from the token
+  counts at the model's list prices (`AgentModel::rates`). When a lookup runs, per-step
+  `message-metadata` carries the estimate; the `finish` metadata (and the stored message) carries
+  the charges that arrived within 6 s (none waited for after Stop).
 - Web search: the `web_search` function tool, through OpenAI's Responses API with its native
   `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs; the same
   for both chat models. Needs `OPENAI_API_KEY`.

@@ -229,14 +229,15 @@ impl Encoder {
     }
   }
 
-  /// Swaps estimates for the gateway's charges that arrive in time; the rest stay estimates.
-  async fn settle_costs(&mut self) {
-    let deadline = tokio::time::Instant::now() + COST_WAIT;
+  /// Swaps estimates for the gateway's charges that arrive in time; the rest stay estimates. A
+  /// stopped reply takes only those already in.
+  async fn settle_costs(&mut self, stopped: bool) {
+    let now = tokio::time::Instant::now();
+    let deadline = if stopped { now } else { now + COST_WAIT };
     for (estimate, lookup) in std::mem::take(&mut self.pending_costs) {
-      match tokio::time::timeout_at(deadline, lookup).await {
-        Ok(Ok(Some(charged))) => self.cost += charged - estimate,
-        Ok(_) => {}
-        Err(_) => break,
+      // A lookup past the deadline is dropped; later ones may already be in.
+      if let Ok(Ok(Some(charged))) = tokio::time::timeout_at(deadline, lookup).await {
+        self.cost += charged - estimate;
       }
     }
     // Rounding must not show a tiny negative total.
@@ -371,7 +372,7 @@ pub async fn encode(
   while let Some(record) = ReplyMeter::pop(&e.meter) {
     e.apply_record(record);
   }
-  e.settle_costs().await;
+  e.settle_costs(cancel.is_cancelled()).await;
   let why = if cancel.is_cancelled() {
     "Stopped"
   } else {
@@ -553,6 +554,41 @@ mod tests {
     assert!(reply.parts.iter().all(|p| p.get("_id").is_none()));
     assert!((reply.metadata["cost"].as_f64().unwrap() - 0.03).abs() < 1e-9);
     assert_eq!(reply.metadata["webSearches"], 1);
+  }
+
+  #[tokio::test]
+  async fn stopped_reply_takes_the_charges_already_in() {
+    let meter = SharedMeter::default();
+    // A lookup that never answers, then one that has.
+    let stuck = StepRecord {
+      cost: 0.05,
+      cost_lookup: Some(tokio::spawn(std::future::pending())),
+      ..Default::default()
+    };
+    let done = StepRecord {
+      cost: 0.04,
+      cost_lookup: Some(tokio::spawn(async { Some(0.01) })),
+      ..Default::default()
+    };
+    for r in [stuck, done] {
+      ReplyMeter::push(&meter, r);
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let started = std::time::Instant::now();
+    let reply = encode(
+      stream::iter(Vec::<Chunk>::new()),
+      "m1",
+      AgentModel::GptLuna,
+      meter,
+      cancel,
+      tx,
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!((reply.metadata["cost"].as_f64().unwrap() - 0.06).abs() < 1e-9);
   }
 
   #[test]
