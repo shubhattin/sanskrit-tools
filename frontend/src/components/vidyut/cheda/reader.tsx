@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import { Link } from '@tanstack/react-router';
 import {
   ArrowDownIcon,
+  BrainIcon,
   CheckIcon,
   CopyIcon,
   DownloadIcon,
@@ -28,11 +29,14 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
-import { GLOSS_LANGS, type GlossLang } from '@/lib/vidyut/cheda';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { AI_EFFORTS, GLOSS_LANGS, type AiEffort, type GlossLang } from '@/lib/vidyut/cheda';
 import {
   toCsv,
   toMarkdown,
@@ -40,19 +44,26 @@ import {
   toPlainText,
   type ReadPassage
 } from '@/lib/vidyut/cheda-export';
-import { setChedaPrefs, type Choices, useChedaPrefs } from '@/lib/vidyut/cheda-store';
+import {
+  setChedaPrefs,
+  useChedaPrefs,
+  type Choices,
+  type DisplayPrefs
+} from '@/lib/vidyut/cheda-store';
 import { toPassages, type Passage } from '@/lib/vidyut/passages';
-import { choiceKey } from '@/lib/vidyut/reading';
+import { choiceKey, proseOrder } from '@/lib/vidyut/reading';
 import { cn } from '@/lib/utils';
 import { AiSignInPrompt } from '../ai';
 import { ErrorNote, Segmented } from '../controls';
 import { Legend } from '../reading';
 import { copy } from './copy';
 import { OutlineBar } from './outline-bar';
-import { PassageRow, viewPassage, type Place, type View } from './passage';
+import { PassageRow, viewPassage, type Peek, type Place, type View } from './passage';
 import { useOutlines } from './use-outlines';
 import { AI_STEP, useAiReading, useSplits, type AiReading } from './use-reader';
+import { ViewOptions } from './view-options';
 import { WordPanel, elementOf } from './word-panel';
+import { TableHead } from './word-table';
 
 export interface Account {
   signedIn: boolean;
@@ -79,14 +90,21 @@ export function Reader({
   onView: (v: View) => void;
 }) {
   const passages = useMemo(() => toPassages(text), [text]);
-  const { lang, order } = useChedaPrefs();
+  const { lang, effort, order } = useChedaPrefs();
+  const display = useDisplay();
   const splits = useSplits(passages);
-  const ai = useAiReading(passages, lang, account.signedIn);
+  const ai = useAiReading(passages, lang, effort, account.signedIn);
   // A breakdown is made of the words as the AI read them.
   const readable = passages.map((p) => p.index).filter((p) => ai.passages[p]?.status === 'done');
-  const outlines = useOutlines(passages, lang, readable, view === 'outline');
+  const outlines = useOutlines(passages, lang, effort, readable, view === 'outline');
   const [open, setOpen] = useState<Place | null>(null);
   const [translating, setTranslating] = useState(false);
+  /** What is open under each passage of the text as written. */
+  const [peeks, setPeeks] = useState<Record<number, Peek | null>>({});
+  const onPeek = useCallback(
+    (passage: number, peek: Peek | null) => setPeeks((old) => ({ ...old, [passage]: peek })),
+    []
+  );
 
   const viewOf = (p: number | undefined) => {
     const passage = p === undefined ? undefined : passages[p];
@@ -109,20 +127,65 @@ export function Reader({
         o.passage === at.passage &&
         o.chunk === at.chunk &&
         o.word === at.word &&
-        !!o.prose === !!at.prose
+        o.surface === at.surface
           ? null
           : at
       ),
     []
   );
 
+  const { rereadOne } = ai;
+  const { forget } = outlines;
+  const onReread = useCallback(
+    async (p: number) => {
+      if (await rereadOne(p)) forget(p);
+    },
+    [rereadOne, forget]
+  );
+  /** Whether a passage can be read anew now: its breakdown is made of the reading it has. */
+  const mayReread = (p: number) =>
+    account.admin && !ai.reading && !!ai.passages[p] && !outlines.asking.includes(p);
+
   const choose = (key: string, value: string) => onChoices({ ...choices, [key]: value });
 
-  /** The word before (-1) or after (1) the open one, across passages. */
+  /** The word before (-1) or after (1) the open one, in the layout's order, across passages. */
   const step = (by: 1 | -1): (() => void) | undefined => {
     if (!open || !shown) return undefined;
-    const at = (p: number, list: typeof shown) =>
-      list.flatMap((c) => c.words).map((w) => ({ passage: p, chunk: w.chunk, word: w.index }));
+    const at = (p: number, list: typeof shown): Place[] => {
+      if (
+        open.surface === 'prose' ||
+        (open.surface === 'padas' && view === 'padas' && order === 'prose')
+      ) {
+        const prose = proseOrder(list, ai.passages[p]?.anvaya);
+        if (prose)
+          return prose.flatMap((x) =>
+            'word' in x
+              ? [{ passage: p, chunk: x.word.chunk, word: x.word.index, surface: open.surface }]
+              : []
+          );
+      }
+      if (open.surface === 'outline') {
+        const outline = outlines.of[p];
+        if (outline?.lines.length) {
+          const seen = new Set<string>();
+          const places: Place[] = [];
+          for (const line of outline.lines) {
+            for (const w of line.words) {
+              const first = w.at[0];
+              if (!first) continue;
+              const key = `${first[0]}.${first[1]}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              places.push({ passage: p, chunk: first[0], word: first[1], surface: open.surface });
+            }
+          }
+          if (places.length) return places;
+        }
+      }
+      return list
+        .flatMap((c) => c.words)
+        .map((w): Place => ({ passage: p, chunk: w.chunk, word: w.index, surface: open.surface }));
+    };
     const here = at(open.passage, shown);
     const i = here.findIndex((w) => w.chunk === open.chunk && w.word === open.word) + by;
     const beyond = here[i] ? null : viewOf(open.passage + by);
@@ -130,7 +193,10 @@ export function Reader({
     if (!target) return undefined;
     return () => {
       setOpen(target);
-      elementOf(target)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      const el = elementOf(target);
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      // Focus on a word goes along, so that what is lit up belongs to the word shown.
+      if (document.activeElement?.closest('[data-w]')) el?.focus({ preventScroll: true });
     };
   };
 
@@ -183,6 +249,7 @@ export function Reader({
       choices={choices}
       view={view}
       order={order}
+      display={display}
       open={open?.passage === p.index ? open : undefined}
       onOpen={onOpen}
       translation={ai.translations[p.index]}
@@ -191,6 +258,12 @@ export function Reader({
       outline={outlines.of[p.index]}
       outlining={outlines.asking.includes(p.index)}
       onOutline={readable.includes(p.index) ? outlines.makeOne : undefined}
+      outlineError={
+        view === 'text' && peeks[p.index] === 'outline' ? outlines.errors[p.index] : undefined
+      }
+      peek={peeks[p.index] ?? undefined}
+      onPeek={onPeek}
+      onReread={mayReread(p.index) ? onReread : undefined}
       numbered={passages.length > 1}
     />
   ));
@@ -217,11 +290,11 @@ export function Reader({
         }}
         read={read}
       />
-      <Legend>
-        <span className="max-sm:hidden">
-          Point at a word to light up what agrees with it; click it for everything about it.
-        </span>
-      </Legend>
+      <ReadingLegend
+        view={view}
+        display={display}
+        guesses={account.signedIn && passages.some((p) => ai.passages[p.index]?.status !== 'done')}
+      />
       <Notices
         splits={splits}
         ai={goOn ? null : ai}
@@ -264,6 +337,75 @@ export function Reader({
         onClose={() => setOpen(null)}
       />
     </section>
+  );
+}
+
+/** How the passages look, the same object until one of these changes: every passage is drawn anew by
+ * it, and the other preferences are not its business. */
+function useDisplay(): DisplayPrefs {
+  const {
+    underline,
+    showAnvaya,
+    hoverAgree,
+    padaStyle,
+    padaGlosses,
+    outlineBoxed,
+    outlineVerse,
+    outlineGlosses
+  } = useChedaPrefs();
+  return useMemo(
+    () => ({
+      underline,
+      showAnvaya,
+      hoverAgree,
+      padaStyle,
+      padaGlosses,
+      outlineBoxed,
+      outlineVerse,
+      outlineGlosses
+    }),
+    [
+      underline,
+      showAnvaya,
+      hoverAgree,
+      padaStyle,
+      padaGlosses,
+      outlineBoxed,
+      outlineVerse,
+      outlineGlosses
+    ]
+  );
+}
+
+/** What the colours mean, as far as the open tab shows them, and what a word does. */
+function ReadingLegend({
+  view,
+  display,
+  guesses
+}: {
+  view: View;
+  display: DisplayPrefs;
+  /** Some passages stand as the grammar reads them, in fainter underlines. */
+  guesses: boolean;
+}) {
+  const underlined = view !== 'table' && !(view === 'padas' && display.padaStyle === 'cards');
+  const help = (
+    <>
+      {guesses && underlined && display.underline !== 'off' ? (
+        <span>Faint underline: the grammar’s guess; bright: read by AI.</span>
+      ) : null}
+      <span className="max-sm:hidden">
+        {display.hoverAgree
+          ? 'Point at a word to light up what agrees with it; click it for everything about it.'
+          : 'Click a word for everything about it.'}
+      </span>
+    </>
+  );
+  if (!underlined || display.underline === 'color') return <Legend>{help}</Legend>;
+  return (
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {help}
+    </p>
   );
 }
 
@@ -323,15 +465,7 @@ function Body({
       <>
         <div className="overflow-x-auto rounded-2xl border bg-card shadow-sm">
           <table className="w-full text-sm">
-            <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-              <tr>
-                {['Word', 'Base form', 'Grammar', 'Meaning here'].map((h) => (
-                  <th key={h} scope="col" className="px-3 py-2 font-semibold">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
+            <TableHead />
             {rows}
           </table>
         </div>
@@ -475,6 +609,7 @@ function Toolbar({
       <span className="ml-auto flex items-center gap-1">
         {account.signedIn ? (
           <>
+            <EffortSelect />
             <LangSelect onLang={onLang} />
             <Button
               variant="ghost"
@@ -488,6 +623,7 @@ function Toolbar({
             </Button>
           </>
         ) : null}
+        <ViewOptions view={view} />
         <ExportMenu read={read} />
       </span>
       <Progress ai={ai} total={total} />
@@ -499,7 +635,7 @@ const doneCount = (ai: AiReading) =>
   Object.values(ai.passages).filter((p) => p.status === 'done').length;
 
 function Status({ ai, total }: { ai: AiReading; total: number }) {
-  if (!ai.reading) return null;
+  if (!ai.reading) return <Paused done={doneCount(ai)} total={total} />;
   return (
     <span role="status" className="inline-flex items-center gap-1.5 text-xs text-iris tabular-nums">
       <span className="size-1.5 animate-ping rounded-full bg-iris" aria-hidden />
@@ -517,10 +653,26 @@ function Status({ ai, total }: { ai: AiReading; total: number }) {
   );
 }
 
-/** How much of the text the AI has read, along the bar's lower edge. */
+/** How far the AI has come, while it is not reading and has not read everything. */
+function Paused({ done, total }: { done: number; total: number }) {
+  if (done === 0 || done >= total) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger className="cursor-default rounded-full bg-iris/10 px-2 py-0.5 text-xs text-iris tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {done} / {total} <span className="max-sm:sr-only">read</span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        The AI has read {done} of {total} passages. The others show the grammar’s likeliest
+        readings.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** How much of the text the AI has read, along the bar's lower edge while it reads. */
 function Progress({ ai, total }: { ai: AiReading; total: number }) {
+  if (!ai.reading) return null;
   const done = doneCount(ai);
-  if (!ai.reading && (done === 0 || done === total)) return null;
   // A passage counts as soon as its first word is there.
   const begun = Object.values(ai.passages).filter((p) => p.chunks.some(Boolean)).length;
   return (
@@ -530,6 +682,38 @@ function Progress({ ai, total }: { ai: AiReading; total: number }) {
         style={{ width: `${Math.max(3, ((done + begun) / 2 / total) * 100)}%` }}
       />
     </span>
+  );
+}
+
+function EffortSelect() {
+  const { effort } = useChedaPrefs();
+  return (
+    <Select
+      value={effort}
+      onValueChange={(v) => v && setChedaPrefs({ effort: v as AiEffort })}
+      items={AI_EFFORTS.map((e) => ({ value: e.id, label: e.label }))}
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label="How long the AI thinks"
+        title="Thinking effort: more is slower and reads hard passages better. A change reads the text anew."
+        className="border-transparent bg-transparent hover:bg-muted dark:bg-transparent"
+      >
+        <BrainIcon className="size-3.5 text-muted-foreground max-sm:hidden" aria-hidden />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end" alignItemWithTrigger={false} className="min-w-60">
+        <SelectGroup>
+          <SelectLabel>Thinking effort</SelectLabel>
+          {AI_EFFORTS.map((e) => (
+            <SelectItem key={e.id} value={e.id}>
+              <span>{e.label}</span>
+              <span className="text-muted-foreground">{e.hint}</span>
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
 

@@ -21,7 +21,8 @@ use utoipa::ToSchema;
 /// Part of the cache key: bump when the prompt or the line format changes.
 const VERSION: &str = "1";
 
-/// How long the model thinks over an outline: it orders the words itself. Part of the cache key.
+/// How long the model thinks over an outline (it orders the words itself) unless the request says
+/// otherwise: [`Effort::default`]. The effort is part of the cache key.
 pub const EFFORT: Effort = Effort::Low;
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
@@ -54,11 +55,11 @@ pub struct AiOutline {
   pub misprints: Vec<Misprint>,
 }
 
-pub fn outline_key(model: &str, passage: &str, words: &Words) -> String {
+pub fn outline_key(model: &str, effort: Effort, passage: &str, words: &Words) -> String {
   // The numbers mean words of this very reading.
   let texts: Vec<String> = words.0.iter().map(Numbered::text).collect();
   let input = format!("{READING}.{VERSION}|{passage}|{}", texts.join(" "));
-  cache_key("outline", model, EFFORT, &input)
+  cache_key("outline", model, effort, &input)
 }
 
 pub const PROMPT: &str = "\
@@ -644,7 +645,7 @@ mod tests {
 
   #[test]
   fn the_key_follows_the_reading() {
-    let key = |c: &[&[&str]]| outline_key("m", "तथैव", &Words::of(&passage(c)));
+    let key = |c: &[&[&str]]| outline_key("m", EFFORT, "तथैव", &Words::of(&passage(c)));
     assert_eq!(key(&[&["तथा", "एव"]]), key(&[&["तथा", "एव"]]));
     assert_ne!(key(&[&["तथा", "एव"]]), key(&[&["तथैव"]]));
   }
@@ -654,12 +655,11 @@ mod tests {
     let words = Words::of(&passage(&[&["तथा", "एव"]]));
     let texts: Vec<String> = words.0.iter().map(Numbered::text).collect();
     let input = format!("{READING}.{VERSION}|तथैव|{}", texts.join(" "));
-    let key = outline_key("m", "तथैव", &words);
-    assert_eq!(key, cache_key("outline", "m", EFFORT, &input));
-    let other = match EFFORT {
-      Effort::Low => Effort::Minimal,
-      Effort::Minimal => Effort::Low,
-    };
-    assert_ne!(key, cache_key("outline", "m", other, &input));
+    let key = |effort| outline_key("m", effort, "तथैव", &words);
+    assert_eq!(key(EFFORT), cache_key("outline", "m", EFFORT, &input));
+    for other in [Effort::Minimal, Effort::Medium, Effort::High] {
+      assert_eq!(key(other), cache_key("outline", "m", other, &input));
+      assert_ne!(key(EFFORT), key(other));
+    }
   }
 }

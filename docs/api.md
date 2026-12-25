@@ -235,6 +235,7 @@ interface Reading { parts: Part[];
   label: string;               // 'तथा✓ + एव✓' (✓ = known)
   cheda: boolean;              // cheda's segmentation
   likelihood: number }         // share among the chunk's readings (they add up to 1); a rough ranking
+type Effort = 'minimal'|'low'|'medium'|'high';               // how long the AI thinks
 interface ChunkSplit { chunk: string;
   aksharas: { varnas: { text: string; at: number }[] }[];   // the chunk's sounds, for split-at
   readings: Reading[];        // the optimizer's best whole readings and cheda's (max 5), likeliest first
@@ -271,10 +272,13 @@ Split optimizer: every phonetic split (sandhi-rule reversals, plus plain cuts wh
 ends as a word can) forms a lattice per chunk (≤ 48 SLP1 letters); all its parts are checked
 against `entry_keys` / `paradigm_forms` in one query (nasals in either spelling) and against vidyut's kosha (every form the
 grammar generates), and readings are ranked by cost (particle च न वा हि तु 0.8, known word 1–1.2, other
-one-syllable word 2.2, unknown stretch 3 and more with its length). A chunk's last word may take its
+one-syllable word 2.2, unknown stretch 3, and 0.3 more for every letter past the eleventh: a name stays
+whole, a long fusion like कृपयाविष्टमश्रुपूर्णाकुलेक्षणम् comes apart). Among readings that cost the same the
+one with fewer, then with commoner words leads (कृपया + आविष्टम् before कृपय + अविष्टम्; frequencies from cheda's
+model). A chunk's last word may take its
 pre-sandhi final (रामो → रामः), and a chunk-final ं is normalized to pausal म् (वनं → वनम्) so the two
 spellings stay one reading. cheda (vidyut's statistical segmenter) adds its own reading; its vote is
-worth 1 in cost.
+worth 1 in cost, and the AI always gets to see it, however unlikely it ranks.
 
 Verbs with an upasarga the kosha has no entry for (अनुशोचन्ति, समुपैति) are read by taking one upasarga
 off (`kosha::prefixed`); this feeds splits, `/pada` and dictionary search alike.
@@ -299,10 +303,18 @@ texts is described under Cheda below; the rules here hold for both.
   needed). 401 signed out, 403 for a cross-site write, 502 when the auth server is unreachable.
 - The server lists the candidates and checks the answer against them.
 - **Cache**: answers are kept in Postgres (`ai_cache`, keyed by a SHA-256 of prompt version, kind,
-  model, reasoning effort and input), so a question is paid for once; changing a task's effort
-  (`READ_EFFORT` / `TRANSLATE_EFFORT` in `src/ai/reading.rs`, `EFFORT` in `src/ai/outline.rs`,
-  `Effort::Low` for the picks) asks anew. Bump `PROMPT_VERSION` (picks) or `VERSION` in
-  `src/ai/reading.rs` when prompts change.
+  model, reasoning effort and input), so a question is paid for once; the same question at another
+  effort is another question. The picks are always asked at `low`; Cheda's requests name the effort
+  (default `low`). Bump `PROMPT_VERSION` (picks) or `VERSION` in `src/ai/reading.rs` when prompts change.
+- **Usage** (`src/ai/usage.rs`): every call the gateway takes adds a row to `ai_usage`: who, what for
+  (`kind`: `cheda`, `reword` (meanings in another language), `translate`, `outline`, `meter`, `join`),
+  model, effort, number of passages, the gateway's `generation_id`, tokens (cached and reasoning ones
+  apart) and `cost_usd` with its `cost_source`: `inline` (in the reply), else `generation` (the gateway's
+  record of the call), else `estimate` (list prices, for the models of `src/agent/models.rs`).
+  `completed` is false when the call failed under way or the reader left; its tokens are then mostly 0
+  and its cost null, though the gateway may finish and charge it: its record is there a little later,
+  under `generation_id`. The row is written before the stream's `done` (or the JSON reply); a failed
+  write is only logged. Answers from the cache add none.
 - **Limits**: uncached answers per user and hour, one per passage read or translated or per pick: 60
   (`VIDYUT_AI_HOURLY_LIMIT`, 0 = none), 1,500 for admins; counted per process. 429 beyond.
 - 503 without the key, 502 when the model fails or answers with something unusable (inside a stream:
@@ -359,9 +371,9 @@ interface ChedaText extends ChedaTextSummary { text: string;
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/api/vidyut/cheda` | `{ passages: string[] }` (1–12, each ≤ 80 words, together ≤ 400) | `ChedaPassage[]` (public, no AI) |
-| POST | `/api/vidyut/ai/cheda` | `{ passages, before?: string[], lang?, cached_only? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login) |
-| POST | `/api/vidyut/ai/translate` | `{ passages, before?, lang? }` (1–12) | `AiEvent` stream (login) |
-| POST | `/api/vidyut/ai/outline` | `{ passages, lang?, cached_only? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login) |
+| POST | `/api/vidyut/ai/cheda` | `{ passages, before?: string[], lang?, effort?: Effort, cached_only?, force? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login; `force`: admin) |
+| POST | `/api/vidyut/ai/translate` | `{ passages, before?, lang?, effort? }` (1–12) | `AiEvent` stream (login) |
+| POST | `/api/vidyut/ai/outline` | `{ passages, lang?, effort?, cached_only? }` (1–12; 60 with `cached_only`) | `AiEvent` stream (login) |
 | GET / POST | `/api/vidyut/texts` | POST `{ text, lang? }` | `ChedaTextSummary[]` / `ChedaText` (admin) |
 | GET / PATCH / DELETE | `/api/vidyut/texts/{id}` | PATCH any of `{ title, text, lang, pinned, choices }` | `ChedaText` / `{ deleted }` (admin) |
 
@@ -370,21 +382,28 @@ interface ChedaText extends ChedaTextSummary { text: string;
 - **The model's side** (`src/ai/reading.rs`): it gets the text, what stands `before`, and per chunk the likely
   readings (A, B, …) with numbered analyses, and answers in short lines, one per chunk
   (`#0.3 A | 0 from humility | 0 attains`), then the prose order. The server turns each line into a `chunk`
-  event as it arrives. Reasoning is `minimal`: the first words come after about 3 s, ten verses in about
-  10 s, for about $0.005 a verse. When nothing listed is right the model states the word with stem and
+  event as it arrives. When nothing listed is right the model states the word with stem and
   tag; the server then finds or builds the analysis, so such a word declines and derives like any other.
-- **Cache** per passage and language. In a new language the reading stands and only the meanings are
-  asked for. Texts sent along with a passage can steer what the model says of it, so answers to an admin
+- **Effort** (`effort`, default `low`, for every signed-in reader): how long the model thinks before it
+  writes. Two verses of the Gītā, measured on Gemini Helium: `minimal` 8 s, `low` 8–9 s (the first words
+  after about 7 s) for $0.008 a verse, `medium` 10 s, `high` 17 s for $0.014 a verse. Against the hourly
+  rate limit, `minimal` and `low` count 1 per passage, `medium` 2, and `high` 3.
+- **Cache** per passage, language and effort. In a new language the reading (of the same effort) stands
+  and only the meanings are asked for. Texts sent along with a passage can steer what the model says of it, so answers to an admin
   serve everyone and answers to another reader only that reader (`ai::Shelf`).
+- **Reading again** (`force: true`, admins only, else 403; 400 with `cached_only`): the passages are read
+  afresh, in this language and effort, whatever the cache has, and each one that comes out whole takes
+  the place of the cached reading for everyone and drops stale other-language copies at the same effort
+  so switching languages rewords the fresh reading. Readings at other efforts stay as they are.
 - **Translation** only when the reader asks (`/translate`).
 - **खण्डान्वयः** (`/outline`, `src/ai/outline.rs`): the words of a passage laid out for explaining, the verb first
   and every word a step in under the one it explains, compounds hyphenated into their members; plus clear
   misprints of the text, as suggestions. Only when the reader asks: opening the tab sends `cached_only`, which
-  never calls the model. It is made from the AI's reading of the passage (in `lang`), so passages not read yet
-  come back in `missing`. The model gets those words numbered and answers with depths and numbers
+  never calls the model. It is made from the AI's reading of the passage (in `lang`, at the same `effort`), so
+  passages not read yet come back in `missing`. The model gets those words numbered and answers with depths and numbers
   (`2 | 3 श्री-शारदाम्बा-अभिधया`); the server keeps only members that join into the word, uses each word once and
-  drops an outline that leaves out more than a fifth of them. Reasoning is `low`, about $0.001 a verse on
-  GPT-6 Luna. Cached per passage and its words, whatever the language.
+  drops an outline that leaves out more than a fifth of them. At `low` about $0.005 a verse. Cached per
+  passage, its words and the effort, whatever the language.
 - The page reads the first 10 passages by itself, two streams of five side by side, and goes on when asked;
   readers who are not admins get those 10.
 - **Saved texts** (`cheda_texts`) belong to the admin who read them (`src/routes/cheda_texts.rs`). Saving

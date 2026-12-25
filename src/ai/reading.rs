@@ -2,9 +2,9 @@
 //!
 //! vidyut has done the work: each written chunk comes with its candidate splits (A, B, …) and each
 //! word with its possible analyses (0, 1, …). The model answers one line per chunk with the letter,
-//! the numbers and a meaning per word, so an answer is a few tokens a word and the first words are
-//! there after about three seconds. Stem, case, tense, derivation all come from the analysis picked,
-//! never from the model; only a word the grammar did not list is stated by it (stem + tag).
+//! the numbers and a meaning per word, so an answer is a few tokens a word. Stem, case, tense,
+//! derivation all come from the analysis picked, never from the model; only a word the grammar did
+//! not list is stated by it (stem + tag).
 //!
 //! This file is the text side: prompts, and lines → [`ChunkLine`]. `routes::cheda` runs it.
 
@@ -18,14 +18,15 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 use utoipa::ToSchema;
 
-/// Part of the cache keys here: bump when a prompt or the line format changes.
-pub(super) const VERSION: &str = "4";
+/// Part of the cache keys here: bump when a prompt, the line format or the splitter's candidates
+/// change.
+pub(super) const VERSION: &str = "5";
 
-/// How long the model thinks over a reading (and its meanings in another language): the options
-/// are listed. Part of the reading's cache key.
-pub const READ_EFFORT: Effort = Effort::Minimal;
-/// How long it thinks over a translation; part of its cache key.
-pub const TRANSLATE_EFFORT: Effort = Effort::Minimal;
+/// How long the model thinks over a reading (and its meanings in another language) unless the
+/// request says otherwise: [`Effort::default`]. The effort is part of the reading's cache key.
+pub const READ_EFFORT: Effort = Effort::Low;
+/// The same for a translation.
+pub const TRANSLATE_EFFORT: Effort = Effort::Low;
 
 /// Languages the model writes meanings and translations in.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -133,14 +134,14 @@ impl AiPassage {
   }
 }
 
-pub fn read_key(model: &str, lang: GlossLang, passage: &str) -> String {
+pub fn read_key(model: &str, lang: GlossLang, effort: Effort, passage: &str) -> String {
   let input = format!("{VERSION}|{lang:?}|{passage}");
-  cache_key("cheda", model, READ_EFFORT, &input)
+  cache_key("cheda", model, effort, &input)
 }
 
-pub fn translation_key(model: &str, lang: GlossLang, passage: &str) -> String {
+pub fn translation_key(model: &str, lang: GlossLang, effort: Effort, passage: &str) -> String {
   let input = format!("{VERSION}|{lang:?}|{passage}");
-  cache_key("translate", model, TRANSLATE_EFFORT, &input)
+  cache_key("translate", model, effort, &input)
 }
 
 // ---- prompts --------------------------------------------------------------------------------
@@ -225,21 +226,29 @@ pub fn text_input(before: &[String], passages: &[(usize, &str)]) -> String {
 const MAX_READINGS: usize = 4;
 const MIN_LIKELIHOOD: f32 = 0.04;
 
-/// The readings of a chunk the model sees: the first ones that are likely enough (they are in
-/// order, so a letter is an index).
-fn offered(readings: &[Reading]) -> &[Reading] {
-  let n = readings
+/// The readings of a chunk the model sees, in order (a letter is an index): the first ones that are
+/// likely enough, and always cheda's. It weighs how words follow each other, which the optimizer
+/// cannot, so it can be right where the ranking has it far down; if need be it takes the last place.
+fn offered(readings: &[Reading]) -> Vec<&Reading> {
+  let likely = readings
     .iter()
     .take(MAX_READINGS)
     .take_while(|r| r.likelihood >= MIN_LIKELIHOOD)
     .count();
-  &readings[..n.max(1).min(readings.len())]
+  let mut out: Vec<&Reading> = readings.iter().take(likely.max(1)).collect();
+  if !out.iter().any(|r| r.cheda)
+    && let Some(cheda) = readings.iter().find(|r| r.cheda)
+  {
+    out.truncate(MAX_READINGS - 1);
+    out.push(cheda);
+  }
+  out
 }
 
 /// Each word of the offered readings once, with the analyses it has in any of them.
 fn listed(readings: &[Reading]) -> Vec<(&str, Vec<&PadaInfo>)> {
   let mut out: Vec<(&str, Vec<&PadaInfo>)> = Vec::new();
-  for p in offered(readings).iter().flat_map(|r| &r.parts) {
+  for p in offered(readings).into_iter().flat_map(|r| &r.parts) {
     let at = match out.iter().position(|(w, _)| *w == p.text) {
       Some(i) => i,
       None => {
@@ -841,6 +850,63 @@ mod tests {
     );
     assert_eq!(out.matches("\n तथा: ").count(), 1, "{out}");
     assert!(out.contains("0=तथा ind"), "{out}");
+  }
+
+  #[test]
+  fn chedas_reading_is_always_offered() {
+    let reading = |word: &str, likelihood, cheda| {
+      let mut r = Reading::new(vec![own(word).unwrap()], cheda);
+      r.likelihood = likelihood;
+      r
+    };
+    let offered_words = |rs: &[Reading]| -> Vec<String> {
+      let of = |r: &&Reading| r.parts[0].text.clone();
+      offered(rs).iter().map(of).collect()
+    };
+    let list = |likelihoods: &[f32], cheda: usize| -> Vec<Reading> {
+      let words = ["रामः", "वनम्", "फलम्", "गजः", "नदी", "कविः"];
+      (likelihoods.iter().zip(words).enumerate())
+        .map(|(i, (l, w))| reading(w, *l, i == cheda))
+        .collect()
+    };
+    // Among the likely ones: nothing changes.
+    let rs = list(&[0.5, 0.3, 0.15, 0.04, 0.01], 1);
+    assert_eq!(offered_words(&rs), ["रामः", "वनम्", "फलम्", "गजः"]);
+    // Hardly likely: after the likely ones.
+    let rs = list(&[0.6, 0.38, 0.01, 0.01], 3);
+    assert_eq!(offered_words(&rs), ["रामः", "वनम्", "गजः"]);
+    // Past the last place: it takes that place.
+    let rs = list(&[0.25, 0.2, 0.2, 0.2, 0.15], 4);
+    assert_eq!(offered_words(&rs), ["रामः", "वनम्", "फलम्", "नदी"]);
+    // cheda failed: as many as are likely, at least one.
+    let rs = list(&[0.02, 0.01], 9);
+    assert_eq!(offered_words(&rs), ["रामः"]);
+    assert!(offered(&[]).is_empty());
+
+    // Its letter resolves to its words, and its analyses are numbered.
+    let rs = list(&[0.6, 0.38, 0.01, 0.01], 3);
+    let mut out = String::new();
+    describe_chunk(&mut out, 0, 0, "गजः", &rs);
+    assert!(out.contains("\nC: गजः\n"), "{out}");
+    let (letter, words) = chunk("#0.0 C | 0 an elephant");
+    let c = resolve("गजः", &rs, letter, words, own).unwrap();
+    assert_eq!(c.words[0].word, "गजः");
+    assert_eq!(
+      c.words[0].analysis_key.as_deref(),
+      Some("गज pum prathama eka")
+    );
+  }
+
+  #[test]
+  fn long_fusions_are_offered_apart() {
+    // Gītā 2.1.
+    let text = "कृपयाविष्टमश्रुपूर्णाकुलेक्षणम्";
+    let mut out = String::new();
+    describe_chunk(&mut out, 0, 2, text, &split(text));
+    assert!(out.contains("\nA: कृपया + आविष्टम् + अश्रुपूर्ण"), "{out}");
+    assert!(out.contains("=कृपा f3sg"), "{out}");
+    // cheda finds no words in it; so the chunk itself is among the readings too.
+    assert!(out.contains(&format!("\nD: {text}\n")), "{out}");
   }
 
   #[test]

@@ -9,7 +9,8 @@ import {
   isSearchableDictionary,
   resolveSelectedSlugs,
   toggleDict,
-  useSearchPrefs
+  useSearchPrefs,
+  type SearchPrefs
 } from '@/lib/search-prefs';
 import {
   DictionaryInfo,
@@ -22,6 +23,7 @@ import {
   selectionLabel,
   type LangGroup
 } from '@/components/dict/filter';
+import { DictionaryOrder, ResetOrderButton } from '@/components/dict/dictionary-order';
 import { KIND_ACCENT } from '@/components/dict/kind';
 import { NewTabRouteIcon } from '@/components/grammar/term-info';
 import { Button } from '@/components/ui/button';
@@ -70,11 +72,14 @@ function LibraryPage() {
     () => (all ?? []).filter(isSearchableDictionary).sort((a, b) => a.sort_order - b.sort_order),
     [all]
   );
-  const selected = all ? resolveSelectedSlugs(prefs, all) : [];
+  const selected = resolveSelectedSlugs(prefs, all);
 
   return (
     <div className="flex flex-col gap-6 sm:gap-8">
       <LibraryHero dictionaries={all} selected={selected} />
+      {all && selected.length > 1 ? (
+        <SearchOrder dictionaries={all} selected={selected} prefs={prefs} />
+      ) : null}
       {dicts.isError ? (
         <Empty>
           <EmptyHeader>
@@ -132,6 +137,37 @@ function LibraryHero({
         </p>
         <DictionaryPresets dictionaries={dictionaries ?? []} selected={selected} long />
       </div>
+    </section>
+  );
+}
+
+/** The works in search as a ranking: results everywhere on the site follow it. */
+function SearchOrder({
+  dictionaries,
+  selected,
+  prefs
+}: {
+  dictionaries: Dictionary[];
+  selected: string[];
+  prefs: SearchPrefs;
+}) {
+  return (
+    <section
+      aria-labelledby="library-order"
+      className="overflow-hidden rounded-2xl border bg-card/85"
+    >
+      <div className="flex min-h-14 items-center justify-between gap-3 border-b px-4 py-2.5">
+        <div>
+          <h2 id="library-order" className="text-sm font-semibold">
+            Search order
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Results come in this order. Drag a work, or use its arrows.
+          </p>
+        </div>
+        <ResetOrderButton prefs={prefs} />
+      </div>
+      <DictionaryOrder dictionaries={dictionaries} selected={selected} className="max-h-80 p-2" />
     </section>
   );
 }

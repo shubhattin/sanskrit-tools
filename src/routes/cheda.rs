@@ -20,7 +20,8 @@ use crate::ai::outline::{
 use crate::ai::reading::{
   self, AiChunk, AiPassage, AiWord, GlossLang, Line, align_anvaya, read_key, translation_key,
 };
-use crate::ai::{self, AiError, Shelf};
+use crate::ai::usage::Ledger;
+use crate::ai::{self, AiError, Effort, Shelf};
 use crate::auth::AuthUser;
 use crate::gateway::GatewayAuth;
 use crate::state::AppState;
@@ -30,7 +31,7 @@ use crate::vidyut::{InputError, to_deva, to_slp1};
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
@@ -261,9 +262,34 @@ pub struct AiChedaRequest {
   /// Language of the meanings.
   #[serde(default)]
   lang: GlossLang,
+  /// How long the model thinks. Each effort has its own readings.
+  #[serde(default)]
+  effort: Effort,
   /// Only what was read before: no model call.
   #[serde(default)]
   cached_only: bool,
+  /// Read the passages again, also those read before; the new readings take the place of the old
+  /// ones, for everyone. Admins only, and not with `cached_only`.
+  #[serde(default)]
+  force: bool,
+}
+
+impl AiChedaRequest {
+  /// Who may have passages read again, and when it makes sense.
+  fn check_force(&self, admin: bool) -> Result<(), ApiError> {
+    if self.force && !admin {
+      return Err(ApiError(
+        StatusCode::FORBIDDEN,
+        "Only an admin can have passages read again".into(),
+      ));
+    }
+    if self.force && self.cached_only {
+      return Err(ApiError::bad_request(
+        "`force` reads again, `cached_only` never reads: send one of them",
+      ));
+    }
+    Ok(())
+  }
 }
 
 /// One spacing, so that the same passage is the same question.
@@ -331,8 +357,9 @@ fn report(tx: &Events, e: AiError) {
     request_body = AiChedaRequest,
     responses(
         (status = 200, description = "The passages read in context, as server-sent events: `chunk` for each written word, `passage` when one is whole (at once if it was read before), `error`, `done`", body = AiEvent, content_type = "text/event-stream"),
-        (status = 400, description = "Bad text", body = super::ErrorBody),
+        (status = 400, description = "Bad text, or `force` with `cached_only`", body = super::ErrorBody),
         (status = 401, description = "Not signed in", body = super::ErrorBody),
+        (status = 403, description = "`force` without the admin role", body = super::ErrorBody),
         (status = 429, description = "Rate limit exceeded", body = super::ErrorBody),
         (status = 503, description = "AI not configured", body = super::ErrorBody),
     )
@@ -343,6 +370,7 @@ pub async fn ai_cheda(
   gateway: GatewayAuth,
   Json(r): Json<AiChedaRequest>,
 ) -> Result<Response, ApiError> {
+  r.check_force(auth.admin)?;
   check_passages(
     &r.passages,
     if r.cached_only {
@@ -354,7 +382,7 @@ pub async fn ai_cheda(
   let model = ai::model();
   let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
-  let key = |lang, p: usize| read_key(&model, lang, &texts[p]);
+  let key = |lang, p: usize| read_key(&model, lang, r.effort, &texts[p]);
   let all = 0..texts.len();
 
   // In this language, and (for meanings alone) in any other.
@@ -367,7 +395,11 @@ pub async fn ai_cheda(
     .flat_map(|&l| all.clone().map(move |p| (l, p)))
     .map(|(l, p)| key(l, p))
     .collect();
-  let cached: HashMap<String, AiPassage> = ai::cached(&state.db, &shelf, keys).await;
+  let cached: HashMap<String, AiPassage> = if r.force {
+    HashMap::new()
+  } else {
+    ai::cached(&state.db, &shelf, keys).await
+  };
 
   let (tx, rx) = unbounded_channel();
   let mut ask: Vec<usize> = Vec::new();
@@ -403,22 +435,24 @@ pub async fn ai_cheda(
     if !gateway.configured() {
       return Err(AiError::NotConfigured.into());
     }
-    ai::check_rate_limit(&auth, wanted)?;
+    ai::check_rate_limit(&auth, wanted * r.effort.weight())?;
   }
   let job = Job {
+    ledger: Ledger::of(&auth),
     state,
     gateway,
     shelf,
     model,
     lang: r.lang,
+    effort: r.effort,
+    force: r.force,
     texts,
     before: tail(&r.before),
     tx,
   };
   tokio::spawn(async move {
     let (read, reworded) = tokio::join!(job.read(chunks), job.reword(reword));
-    let missing = [read, reworded].concat();
-    let _ = job.tx.send(AiEvent::Done { missing });
+    job.end([read, reworded].concat()).await;
   });
   Ok(events_response(rx))
 }
@@ -427,9 +461,14 @@ struct Job {
   state: AppState,
   /// Who the model calls go out as.
   gateway: GatewayAuth,
+  /// Its model calls, for `ai_usage`.
+  ledger: Ledger,
   shelf: Shelf,
   model: String,
   lang: GlossLang,
+  effort: Effort,
+  /// Clear other-language cached copies at this effort when a re-read succeeds.
+  force: bool,
   texts: Vec<String>,
   before: Vec<String>,
   tx: Events,
@@ -467,8 +506,34 @@ impl Job {
     reading::text_input(&self.before, &texts)
   }
 
+  /// Puts a question about some of the passages to the model.
+  async fn lines(
+    &self,
+    kind: &'static str,
+    passages: usize,
+    prompt: &str,
+    input: &str,
+  ) -> Result<ai::Lines, AiError> {
+    let question = ai::Question {
+      kind,
+      model: &self.model,
+      effort: self.effort,
+      passages,
+      prompt,
+      input,
+    };
+    ai::lines(&self.gateway, &self.ledger, question).await
+  }
+
+  /// Ends the stream. What the model calls used is written down first: on Vercel nothing runs
+  /// after the response is through.
+  async fn end(&self, missing: Vec<usize>) {
+    self.ledger.settle(&self.state.db, &self.gateway).await;
+    let _ = self.tx.send(AiEvent::Done { missing });
+  }
+
   async fn keep(&self, passage: usize, reading: &AiPassage) {
-    let key = read_key(&self.model, self.lang, &self.texts[passage]);
+    let key = read_key(&self.model, self.lang, self.effort, &self.texts[passage]);
     ai::store(
       &self.state.db,
       &self.shelf,
@@ -478,6 +543,14 @@ impl Job {
       reading,
     )
     .await;
+    if self.force {
+      let stale = GlossLang::ALL
+        .into_iter()
+        .filter(|&l| l != self.lang)
+        .map(|l| read_key(&self.model, l, self.effort, &self.texts[passage]))
+        .collect();
+      ai::forget(&self.state.db, &self.shelf, stale).await;
+    }
   }
 
   /// Sends a passage that is through, and keeps it when nothing is missing.
@@ -545,12 +618,11 @@ impl Job {
       }
     }
     let prompt = reading::read_prompt(self.lang);
-    let effort = reading::READ_EFFORT;
-    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
+    let mut lines = self.lines("cheda", open.len(), &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
-        // The reader left: stop paying.
+        // The reader left.
         return Ok(());
       }
       match reading::read_line(&line) {
@@ -650,10 +722,10 @@ impl Job {
         w.gloss.clear();
       }
     }
-    // Kept as a reading (`read_key`), so asked as one.
     let prompt = reading::gloss_prompt(self.lang);
-    let effort = reading::READ_EFFORT;
-    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
+    let mut lines = self
+      .lines("reword", passages.len(), &prompt, &input)
+      .await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -700,6 +772,9 @@ pub struct AiTranslateRequest {
   before: Vec<String>,
   #[serde(default)]
   lang: GlossLang,
+  /// How long the model thinks. Each effort has its own translations.
+  #[serde(default)]
+  effort: Effort,
 }
 
 #[utoipa::path(
@@ -728,7 +803,7 @@ pub async fn ai_translate(
   let texts = tidy(&r.passages);
   let keys: Vec<String> = texts
     .iter()
-    .map(|t| translation_key(&model, r.lang, t))
+    .map(|t| translation_key(&model, r.lang, r.effort, t))
     .collect();
   let cached: HashMap<String, String> = ai::cached(&state.db, &shelf, keys.clone()).await;
   let (tx, rx) = unbounded_channel();
@@ -748,20 +823,23 @@ pub async fn ai_translate(
   if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
-  ai::check_rate_limit(&auth, ask.len())?;
+  ai::check_rate_limit(&auth, ask.len() * r.effort.weight())?;
   let job = Job {
+    ledger: Ledger::of(&auth),
     state,
     gateway,
     shelf,
     model,
     lang: r.lang,
+    effort: r.effort,
+    force: false,
     texts,
     before: tail(&r.before),
     tx,
   };
   tokio::spawn(async move {
     let missing = job.translate(ask, &keys).await;
-    let _ = job.tx.send(AiEvent::Done { missing });
+    job.end(missing).await;
   });
   Ok(events_response(rx))
 }
@@ -778,8 +856,7 @@ impl Job {
   async fn translate_into(&self, ask: &mut Vec<usize>, keys: &[String]) -> Result<(), AiError> {
     let input = self.input(ask.iter().copied());
     let prompt = reading::translation_prompt(self.lang);
-    let effort = reading::TRANSLATE_EFFORT;
-    let mut lines = ai::lines(&self.gateway, &self.model, effort, &prompt, &input).await?;
+    let mut lines = self.lines("translate", ask.len(), &prompt, &input).await?;
     while let Some(line) = lines.next().await {
       let line = line?;
       if self.tx.is_closed() {
@@ -816,6 +893,9 @@ pub struct AiOutlineRequest {
   /// Language they were read in: the outline is of that reading's words.
   #[serde(default)]
   lang: GlossLang,
+  /// How long the model thinks: also the effort they were read with. Each has its own outlines.
+  #[serde(default)]
+  effort: Effort,
   /// Only outlines made before: no model call.
   #[serde(default)]
   cached_only: bool,
@@ -859,7 +939,10 @@ pub async fn ai_outline(
   let model = ai::model();
   let shelf = Shelf::of(&auth);
   let texts = tidy(&r.passages);
-  let reading_keys: Vec<String> = texts.iter().map(|t| read_key(&model, r.lang, t)).collect();
+  let reading_keys: Vec<String> = texts
+    .iter()
+    .map(|t| read_key(&model, r.lang, r.effort, t))
+    .collect();
   let readings: HashMap<String, AiPassage> =
     ai::cached(&state.db, &shelf, reading_keys.clone()).await;
   let mut missing: Vec<usize> = Vec::new();
@@ -869,7 +952,7 @@ pub async fn ai_outline(
       Some(reading) => {
         let words = Words::of(&reading);
         read.push(ToOutline {
-          key: outline_key(&model, &texts[passage], &words),
+          key: outline_key(&model, r.effort, &texts[passage], &words),
           passage,
           reading,
           words,
@@ -903,20 +986,23 @@ pub async fn ai_outline(
   if !gateway.configured() {
     return Err(AiError::NotConfigured.into());
   }
-  ai::check_rate_limit(&auth, ask.len())?;
+  ai::check_rate_limit(&auth, ask.len() * r.effort.weight())?;
   let job = Job {
+    ledger: Ledger::of(&auth),
     state,
     gateway,
     shelf,
     model,
     lang: r.lang,
+    effort: r.effort,
+    force: false,
     texts,
     before: vec![],
     tx,
   };
   tokio::spawn(async move {
     missing.extend(job.outline(ask).await);
-    let _ = job.tx.send(AiEvent::Done { missing });
+    job.end(missing).await;
   });
   Ok(events_response(rx))
 }
@@ -962,14 +1048,9 @@ impl Job {
       drafts.insert(o.passage, Draft::new(o.words.clone(), written));
     }
 
-    let mut lines = ai::lines(
-      &self.gateway,
-      &self.model,
-      outline::EFFORT,
-      outline::PROMPT,
-      &input,
-    )
-    .await?;
+    let mut lines = self
+      .lines("outline", ask.len(), outline::PROMPT, &input)
+      .await?;
     let mut open: Option<usize> = None;
     while let Some(line) = lines.next().await {
       let line = line?;
@@ -1041,6 +1122,51 @@ mod tests {
     assert!(check_passages(&["अ".repeat(MAX_PASSAGE_CHARS + 1)], 1).is_err());
     assert!(passage_chunks(&"च ".repeat(MAX_PASSAGE_WORDS)).is_ok());
     assert!(passage_chunks(&"च ".repeat(MAX_PASSAGE_WORDS + 1)).is_err());
+  }
+
+  #[test]
+  fn requests_name_an_effort_or_get_the_default() {
+    let effort = |body: &str| {
+      let r: Result<AiChedaRequest, _> = serde_json::from_str(body);
+      r.map(|r| r.effort).ok()
+    };
+    assert_eq!(effort(r#"{"passages":[]}"#), Some(Effort::Low));
+    for (name, is) in [
+      ("minimal", Effort::Minimal),
+      ("low", Effort::Low),
+      ("medium", Effort::Medium),
+      ("high", Effort::High),
+    ] {
+      let body = format!(r#"{{"passages":[],"effort":"{name}"}}"#);
+      assert_eq!(effort(&body), Some(is));
+      let r: AiTranslateRequest = serde_json::from_str(&body).unwrap();
+      assert_eq!(r.effort, is);
+      let r: AiOutlineRequest = serde_json::from_str(&body).unwrap();
+      assert_eq!(r.effort, is);
+    }
+    assert_eq!(effort(r#"{"passages":[],"effort":"max"}"#), None);
+  }
+
+  #[test]
+  fn only_admins_read_again() {
+    let status = |body: &str, admin| {
+      let r: AiChedaRequest = serde_json::from_str(body).unwrap();
+      r.check_force(admin).err().map(|e| e.0)
+    };
+    let (force, both) = (
+      r#"{"passages":[],"force":true}"#,
+      r#"{"passages":[],"force":true,"cached_only":true}"#,
+    );
+    assert_eq!(status(force, true), None);
+    assert_eq!(status(force, false), Some(StatusCode::FORBIDDEN));
+    assert_eq!(status(both, false), Some(StatusCode::FORBIDDEN));
+    assert_eq!(status(both, true), Some(StatusCode::BAD_REQUEST));
+    for body in [
+      r#"{"passages":[]}"#,
+      r#"{"passages":[],"cached_only":true}"#,
+    ] {
+      assert_eq!(status(body, false), None);
+    }
   }
 
   #[test]

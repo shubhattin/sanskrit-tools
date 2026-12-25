@@ -2,7 +2,7 @@
 // page keeps it; it is never in the address) and how the reader likes to read.
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
-import { GLOSS_LANGS, type GlossLang } from './cheda';
+import { AI_EFFORTS, DEFAULT_EFFORT, GLOSS_LANGS, type AiEffort, type GlossLang } from './cheda';
 
 function store<T>(key: string, parse: (raw: unknown) => T) {
   let raw: string | null | undefined;
@@ -67,8 +67,33 @@ export const useOpenText = () =>
   useSyncExternalStore(openTextStore.subscribe, openTextStore.get, openTextStore.initial);
 
 export type WordOrder = 'text' | 'prose';
-interface ChedaPrefs {
+export type UnderlineStyle = 'color' | 'subtle' | 'off';
+export type PadaStyle = 'inline' | 'cards';
+
+/** How the passages look, tab by tab. */
+export interface DisplayPrefs {
+  /** The line under a word: its class in colour, one quiet line, or none. */
+  underline: UnderlineStyle;
+  /** The prose order under the text. */
+  showAnvaya: boolean;
+  /** Pointing at a word lights up what agrees with it. */
+  hoverAgree: boolean;
+  /** पदच्छेदः: running words, or a card each. */
+  padaStyle: PadaStyle;
+  /** Meanings under the running words; cards always have them. */
+  padaGlosses: boolean;
+  /** खण्डान्वयः in a tinted box. */
+  outlineBoxed: boolean;
+  /** The verse above its खण्डान्वयः. */
+  outlineVerse: boolean;
+  /** Meanings beside the words of the खण्डान्वयः. */
+  outlineGlosses: boolean;
+}
+
+interface ChedaPrefs extends DisplayPrefs {
   lang: GlossLang;
+  /** How long the AI thinks. */
+  effort: AiEffort;
   order: WordOrder;
   /** The dictionary last read in a word's panel; the next word opens on it too. */
   dict: string;
@@ -76,8 +101,17 @@ interface ChedaPrefs {
 
 const prefs = z.object({
   lang: z.enum(GLOSS_LANGS.map((l) => l.id) as [GlossLang, ...GlossLang[]]).catch('en'),
+  effort: z.enum(AI_EFFORTS.map((e) => e.id) as [AiEffort, ...AiEffort[]]).catch(DEFAULT_EFFORT),
   order: z.enum(['text', 'prose']).catch('text'),
-  dict: z.string().catch('')
+  dict: z.string().catch(''),
+  underline: z.enum(['color', 'subtle', 'off']).catch('color'),
+  showAnvaya: z.boolean().catch(true),
+  hoverAgree: z.boolean().catch(true),
+  padaStyle: z.enum(['inline', 'cards']).catch('inline'),
+  padaGlosses: z.boolean().catch(false),
+  outlineBoxed: z.boolean().catch(false),
+  outlineVerse: z.boolean().catch(true),
+  outlineGlosses: z.boolean().catch(true)
 });
 
 export const chedaPrefs = store<ChedaPrefs>('cheda-prefs', (raw) => prefs.parse(raw ?? {}));

@@ -1,5 +1,5 @@
 // The dictionaries on a word's base form, inside its panel: the works the reader has chosen for
-// search (changeable here), one tab each, scrolled in place.
+// search (changeable here), one tab each in the reader's ranking, scrolled in place.
 import { useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { BookOpenIcon } from 'lucide-react';
@@ -10,7 +10,7 @@ import { NewTabRouteIcon } from '@/components/grammar/term-info';
 import { Skeleton } from '@/components/ui/skeleton';
 import { dictionariesQuery, searchQuery } from '@/lib/api/client';
 import type { DictionaryHits, SearchResponse } from '@/lib/api/types';
-import { resolveSelectedSlugs, useSearchPrefs } from '@/lib/search-prefs';
+import { resolveSelectedSlugs, sortDictGroups, useSearchPrefs } from '@/lib/search-prefs';
 import { joinQuery, type PadaInfo, type Part } from '@/lib/vidyut/api';
 import { setChedaPrefs, useChedaPrefs } from '@/lib/vidyut/cheda-store';
 import { cn } from '@/lib/utils';
@@ -90,7 +90,7 @@ export function DictionaryPanel({ part, analysis }: { part: Part; analysis?: Pad
   });
   const found = heads.map((head, i) => ({
     head,
-    hits: exactHits(results[i]?.data, analysis?.kind)
+    hits: sortDictGroups(exactHits(results[i]?.data, analysis?.kind), prefs.order)
   }));
   // The reader's pick, else the first headword the dictionaries have.
   const shown =

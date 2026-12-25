@@ -17,6 +17,7 @@ import { Kbd } from '@/components/ui/kbd';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Segmented } from '@/components/vidyut/controls';
 import { cn } from '@/lib/utils';
 import type { Dictionary } from '@/lib/api/types';
 import { DICT_KIND_LABELS, DICT_KIND_ORDER } from '@/lib/api/types';
@@ -31,6 +32,7 @@ import {
   toggleDict,
   type SearchPrefs
 } from '@/lib/search-prefs';
+import { DictionaryOrder, ResetOrderButton } from './dictionary-order';
 
 export function groupByKind(dicts: Dictionary[]): Map<string, Dictionary[]> {
   const map = new Map<string, Dictionary[]>();
@@ -208,14 +210,17 @@ export function FilterPill({
 /** The selection in a few words: `All 22`, `MW + Apte`, `5 of 22 + 1 concordance`. */
 export function selectionLabel(selected: string[], dictionaries: Dictionary[]): string {
   const primary = dictionaries.filter(isPrimaryDictionary);
-  const on = primary.filter((d) => selected.includes(d.slug));
+  const bySlug = new Map(primary.map((d) => [d.slug, d]));
+  // As ranked: `Apte + MW` when Apte comes first.
+  const on = selected.map((slug) => bySlug.get(slug)).filter((d) => d !== undefined);
   const indexes = dictionaries.filter((d) => isConcordance(d) && selected.includes(d.slug)).length;
   const extra = indexes ? `${indexes} concordance${indexes > 1 ? 's' : ''}` : '';
   if (on.length === 0) return extra;
   const slugs = on.map((d) => d.slug);
   let words = `${on.length} of ${primary.length}`;
   if (on.length === primary.length) words = `All ${primary.length}`;
-  else if (isPresetOn('default', slugs, dictionaries)) words = 'MW + Apte';
+  else if (isPresetOn('default', slugs, dictionaries))
+    words = slugs.indexOf('apte') < slugs.indexOf('mw') ? 'Apte + MW' : 'MW + Apte';
   else if (on.length <= 2) words = on.map((d) => d.short_name).join(' + ');
   return extra ? `${words} + ${extra}` : words;
 }
@@ -352,6 +357,7 @@ export function DictionaryPicker({
   /** Only an icon, for a tight corner. */
   compact?: boolean;
 }) {
+  const [view, setView] = useState<'choose' | 'order'>('choose');
   const [filter, setFilter] = useState('');
   const [indexesOpen, setIndexesOpen] = useState(false);
   const primary = dictionaries.filter(isPrimaryDictionary);
@@ -395,8 +401,8 @@ export function DictionaryPicker({
               size="icon-sm"
               type="button"
               className="text-muted-foreground hover:text-primary data-popup-open:bg-primary/10 data-popup-open:text-primary"
-              aria-label={`Choose dictionaries (now: ${label})`}
-              title={`Choose dictionaries (now: ${label})`}
+              aria-label={`Choose and order dictionaries (now: ${label})`}
+              title={`Choose and order dictionaries (now: ${label})`}
             />
           ) : (
             <Button
@@ -424,95 +430,126 @@ export function DictionaryPicker({
         className="max-h-(--available-height) w-[min(25rem,calc(100vw-1.5rem))] gap-0 overflow-hidden rounded-xl p-0"
       >
         <div className="flex flex-col gap-2.5 border-b p-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-sm font-semibold">Search in</p>
+          <div className="flex items-center justify-between gap-2">
+            <Segmented
+              label="Choose or order the dictionaries"
+              size="sm"
+              value={view}
+              onChange={setView}
+              options={[
+                { id: 'choose', label: 'Choose', hint: 'Which dictionaries to search' },
+                { id: 'order', label: 'Order', hint: 'Which results come first' }
+              ]}
+            />
             <p className="text-xs text-muted-foreground">Saved on this device</p>
           </div>
-          <DictionaryPresets dictionaries={dictionaries} selected={selected} />
-          <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-2.5 focus-within:ring-2 focus-within:ring-ring/50">
-            <SearchIcon className="size-3.5 text-muted-foreground" aria-hidden />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Find a dictionary…"
-              aria-label="Find a dictionary"
-              className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-            />
-          </div>
-          {formsLocked ? (
-            <p className="text-[11px] text-muted-foreground">
-              Inflected forms are always looked up.
-            </p>
-          ) : null}
-        </div>
-        <div className="flex max-h-[min(24dvh,16rem)] min-h-32 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-2">
-          {dictionaries.length === 0 ? (
-            <div
-              className="flex flex-col gap-1.5 p-1"
-              role="status"
-              aria-label="Loading dictionaries"
-            >
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 rounded-lg" />
-              ))}
+          {view === 'order' ? (
+            <div className="flex min-h-6 items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                Results are shown in this order, first to last.
+              </p>
+              <ResetOrderButton prefs={prefs} />
             </div>
-          ) : byKind.size === 0 && shownIndexes.length === 0 ? (
-            <p className="px-2 py-6 text-center text-sm text-muted-foreground">No match</p>
-          ) : null}
-          {DICT_KIND_ORDER.filter((k) => byKind.has(k)).map((kind) => {
-            const group = byKind.get(kind)!;
-            const on = group.filter((d) => selectedSet.has(d.slug)).length;
-            return (
-              <div key={kind} className="flex flex-col gap-0.5">
-                <div className="flex items-center justify-between px-2 pb-1">
-                  <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                    {DICT_KIND_LABELS[kind]}
-                  </p>
-                  <GroupToggle
-                    all={on === group.length}
-                    onClick={() => toggleGroup(group, on < group.length)}
-                  />
-                </div>
-                {group.map(row)}
+          ) : (
+            <>
+              <DictionaryPresets dictionaries={dictionaries} selected={selected} />
+              <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-2.5 focus-within:ring-2 focus-within:ring-ring/50">
+                <SearchIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Find a dictionary…"
+                  aria-label="Find a dictionary"
+                  className="h-8 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                />
               </div>
-            );
-          })}
-          {shownIndexes.length > 0 ? (
-            <Collapsible
-              // A filter that matches one shows it without a click.
-              open={indexesOpen || f.length > 0}
-              onOpenChange={setIndexesOpen}
-              className="flex flex-col gap-0.5 border-t pt-2"
-            >
-              <div className="flex items-center justify-between gap-2 px-2">
-                <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left text-[11px] font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-                  <ChevronRightIcon
-                    className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90"
-                    aria-hidden
-                  />
-                  <span className="truncate">Concordances &amp; Vedic Indexes</span>
-                  <span className="font-normal tabular-nums">· {concordances.length}</span>
-                  {indexesOn > 0 ? (
-                    <span className="rounded-full bg-primary px-1.5 text-[10px] tracking-normal text-primary-foreground normal-case tabular-nums">
-                      {indexesOn} on
-                    </span>
-                  ) : null}
-                </CollapsibleTrigger>
-                {indexesOpen || f ? (
-                  <GroupToggle
-                    all={shownIndexes.every((d) => selectedSet.has(d.slug))}
-                    onClick={() =>
-                      toggleGroup(shownIndexes, !shownIndexes.every((d) => selectedSet.has(d.slug)))
-                    }
-                  />
-                ) : null}
-              </div>
-              <CollapsibleContent className="flex flex-col gap-0.5">
-                {shownIndexes.map(row)}
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null}
+              {formsLocked ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Inflected forms are always looked up.
+                </p>
+              ) : null}
+            </>
+          )}
         </div>
+        {view === 'order' ? (
+          <DictionaryOrder
+            dictionaries={dictionaries}
+            selected={selected}
+            className="max-h-[min(36dvh,22rem)] min-h-32 flex-1 overscroll-contain p-2"
+          />
+        ) : (
+          <div className="flex max-h-[min(24dvh,16rem)] min-h-32 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-2">
+            {dictionaries.length === 0 ? (
+              <div
+                className="flex flex-col gap-1.5 p-1"
+                role="status"
+                aria-label="Loading dictionaries"
+              >
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 rounded-lg" />
+                ))}
+              </div>
+            ) : byKind.size === 0 && shownIndexes.length === 0 ? (
+              <p className="px-2 py-6 text-center text-sm text-muted-foreground">No match</p>
+            ) : null}
+            {DICT_KIND_ORDER.filter((k) => byKind.has(k)).map((kind) => {
+              const group = byKind.get(kind)!;
+              const on = group.filter((d) => selectedSet.has(d.slug)).length;
+              return (
+                <div key={kind} className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between px-2 pb-1">
+                    <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                      {DICT_KIND_LABELS[kind]}
+                    </p>
+                    <GroupToggle
+                      all={on === group.length}
+                      onClick={() => toggleGroup(group, on < group.length)}
+                    />
+                  </div>
+                  {group.map(row)}
+                </div>
+              );
+            })}
+            {shownIndexes.length > 0 ? (
+              <Collapsible
+                // A filter that matches one shows it without a click.
+                open={indexesOpen || f.length > 0}
+                onOpenChange={setIndexesOpen}
+                className="flex flex-col gap-0.5 border-t pt-2"
+              >
+                <div className="flex items-center justify-between gap-2 px-2">
+                  <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left text-[11px] font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                    <ChevronRightIcon
+                      className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90"
+                      aria-hidden
+                    />
+                    <span className="truncate">Concordances &amp; Vedic Indexes</span>
+                    <span className="font-normal tabular-nums">· {concordances.length}</span>
+                    {indexesOn > 0 ? (
+                      <span className="rounded-full bg-primary px-1.5 text-[10px] tracking-normal text-primary-foreground normal-case tabular-nums">
+                        {indexesOn} on
+                      </span>
+                    ) : null}
+                  </CollapsibleTrigger>
+                  {indexesOpen || f ? (
+                    <GroupToggle
+                      all={shownIndexes.every((d) => selectedSet.has(d.slug))}
+                      onClick={() =>
+                        toggleGroup(
+                          shownIndexes,
+                          !shownIndexes.every((d) => selectedSet.has(d.slug))
+                        )
+                      }
+                    />
+                  ) : null}
+                </div>
+                <CollapsibleContent className="flex flex-col gap-0.5">
+                  {shownIndexes.map(row)}
+                </CollapsibleContent>
+              </Collapsible>
+            ) : null}
+          </div>
+        )}
         {/* A new tab: the selection made there reaches this page through localStorage. */}
         <Link
           to="/dict"

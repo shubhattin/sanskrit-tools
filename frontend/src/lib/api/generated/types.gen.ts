@@ -14,6 +14,15 @@ export type AiChedaRequest = {
      */
     cached_only?: boolean;
     /**
+     * How long the model thinks. Each effort has its own readings.
+     */
+    effort?: Effort;
+    /**
+     * Read the passages again, also those read before; the new readings take the place of the old
+     * ones, for everyone. Admins only, and not with `cached_only`.
+     */
+    force?: boolean;
+    /**
      * Language of the meanings.
      */
     lang?: GlossLang;
@@ -80,6 +89,10 @@ export type AiOutlineRequest = {
      */
     cached_only?: boolean;
     /**
+     * How long the model thinks: also the effort they were read with. Each has its own outlines.
+     */
+    effort?: Effort;
+    /**
      * Language they were read in: the outline is of that reading's words.
      */
     lang?: GlossLang;
@@ -117,6 +130,10 @@ export type AiPick = {
 
 export type AiTranslateRequest = {
     before?: Array<string>;
+    /**
+     * How long the model thinks. Each effort has its own translations.
+     */
+    effort?: Effort;
     lang?: GlossLang;
     /**
      * The passages as sent to `/api/vidyut/cheda`, up to 12.
@@ -346,6 +363,12 @@ export type DictionaryHits = {
     entries: Array<EntryHit>;
     total: number;
 };
+
+/**
+ * How long the model thinks before it writes. Any signed-in reader can choose it for a text; each
+ * effort has its own answers in the cache.
+ */
+export type Effort = 'minimal' | 'low' | 'medium' | 'high';
 
 export type Entry = {
     data?: unknown;
@@ -1387,13 +1410,17 @@ export type VidyutAiChedaData = {
 
 export type VidyutAiChedaErrors = {
     /**
-     * Bad text
+     * Bad text, or `force` with `cached_only`
      */
     400: ErrorBody;
     /**
      * Not signed in
      */
     401: ErrorBody;
+    /**
+     * `force` without the admin role
+     */
+    403: ErrorBody;
     /**
      * Rate limit exceeded
      */

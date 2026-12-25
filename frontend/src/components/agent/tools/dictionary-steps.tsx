@@ -3,6 +3,7 @@ import { BookOpenTextIcon, BookOpenIcon, LightbulbIcon, LibraryBigIcon } from 'l
 import { Badge } from '@/components/ui/badge';
 import { MatchBadge } from '@/components/dict/sense';
 import type { MatchKind } from '@/lib/api/types';
+import { sortByDictOrder, useSearchPrefs } from '@/lib/search-prefs';
 import type { AgentToolPart } from '../message-parts';
 import { ClampedText, ToolShell, toolStepStatus, useDictShortNames } from './tool-shell';
 
@@ -53,8 +54,13 @@ export function SearchDictionariesStep({
 }
 
 function SearchDictionariesOutput({ part }: { part: AgentToolPart<'search_dictionaries'> }) {
+  const { order } = useSearchPrefs();
   if (part.state !== 'output-available') return null;
-  const { results, forms, did_you_mean: didYouMean } = part.output;
+  const { forms, did_you_mean: didYouMean } = part.output;
+  const results = sortByDictOrder(
+    part.output.results.map((g) => ({ ...g, slug: g.dict })),
+    order
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {results.map((group) => (

@@ -100,8 +100,8 @@ if [[ -n "$DUMP" && $DATA_ONLY -eq 1 ]]; then
   [[ -f "$DUMP" ]] || { echo "dump not found: $DUMP" >&2; exit 1; }
   L="$(libpq_url "$URL")"
   echo "==> emptying tables (schema kept)"
-  # Dictionary tables only: agent_*, ai_cache and cheda_texts are user data of the target
-  # database (no foreign keys to these tables, so `cascade` cannot reach them).
+  # Dictionary tables only: agent_*, ai_cache, ai_usage and cheda_texts are user data of the
+  # target database (no foreign keys to these tables, so `cascade` cannot reach them).
   psql "$L" -v ON_ERROR_STOP=1 -XAq -c "truncate ${OUR_TABLES// /, } restart identity cascade"
   echo "==> drizzle migration log"
   # `pg_restore --schema=X` restores objects in X but not X itself.

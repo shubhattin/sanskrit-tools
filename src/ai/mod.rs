@@ -10,10 +10,12 @@
 //! - [`outline`]: a passage already read, laid out from its main idea down, for explaining.
 //! - [`meter`], [`join`]: one pick among a few options, forced into a JSON schema.
 //!
-//! Replies are kept in Postgres (`ai_cache`): the same question is paid for once.
+//! Replies are kept in Postgres (`ai_cache`): the same question is paid for once. What each call
+//! used and cost is logged there too (`ai_usage`, [`usage`]).
 
 pub mod outline;
 pub mod reading;
+pub mod usage;
 
 use crate::auth::AuthUserInner;
 use crate::entities::ai_cache;
@@ -30,6 +32,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use usage::{Ledger, Meter};
 use utoipa::ToSchema;
 
 // These const strings are Vercel AI Gateway model IDs (`provider/model`).
@@ -38,8 +41,10 @@ pub const GEMINI_HELIUM: &str = "google/gemini-helium";
 const DEFAULT_MODEL: &str = GEMINI_HELIUM;
 /// Part of the cache key: bump when a prompt, schema or input shape changes.
 const PROMPT_VERSION: &str = "1";
-/// Reasoning included; ten verses need about a fifth of it.
+/// Reasoning included; ten verses at `low` need about half of it.
 const MAX_TOKENS: u32 = 16_000;
+/// For the efforts that think longer: ten verses at `high` need some 14,000.
+const MAX_TOKENS_LONG: u32 = 32_000;
 
 /// `AppState::http` gives up after 10 s, too soon for a stream over several verses.
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -303,8 +308,10 @@ async fn ask<T: Serialize + DeserializeOwned>(
     return Err(AiError::NotConfigured);
   }
   check_rate_limit(user, 1)?;
-  let content = complete(gateway, &model, &task, &input).await?;
-  let mut answer: T = parse(&content).map_err(AiError::Upstream)?;
+  let ledger = Ledger::of(user);
+  let content = complete(gateway, &ledger, &model, &task, &input).await;
+  ledger.settle(db, gateway).await;
+  let mut answer: T = parse(&content?).map_err(AiError::Upstream)?;
   check(&mut answer).map_err(AiError::Upstream)?;
   store(db, &Shelf::SHARED, &key, task.kind, &model, &answer).await;
   Ok(answer)
@@ -404,13 +411,32 @@ pub async fn store<T: Serialize>(
   }
 }
 
-/// How long the model thinks before it writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Drops cached rows for these keys on `shelf` (e.g., stale other-language copies after `force`).
+pub async fn forget(db: &DatabaseConnection, shelf: &Shelf, keys: Vec<String>) {
+  if keys.is_empty() {
+    return;
+  }
+  let places: Vec<String> = keys.iter().map(|k| shelf.place(k)).collect();
+  if let Err(e) = ai_cache::Entity::delete_many()
+    .filter(ai_cache::Column::Key.is_in(places))
+    .exec(db)
+    .await
+  {
+    eprintln!("ai cache delete: {e}");
+  }
+}
+
+/// How long the model thinks before it writes. Any signed-in reader can choose it for a text; each
+/// effort has its own answers in the cache.
+#[derive(Serialize, Deserialize, ToSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum Effort {
-  /// The options are listed: choosing needs no thinking aloud, and the first line comes in a third
-  /// of the time.
+  /// Not at all over a small question, a little over a text.
   Minimal,
+  #[default]
   Low,
+  Medium,
+  High,
 }
 
 impl Effort {
@@ -419,6 +445,24 @@ impl Effort {
     match self {
       Effort::Minimal => "minimal",
       Effort::Low => "low",
+      Effort::Medium => "medium",
+      Effort::High => "high",
+    }
+  }
+
+  /// Rate-limit weight per passage: deeper thinking costs more output tokens.
+  pub fn weight(self) -> usize {
+    match self {
+      Effort::Minimal | Effort::Low => 1,
+      Effort::Medium => 2,
+      Effort::High => 3,
+    }
+  }
+
+  fn max_tokens(self) -> u32 {
+    match self {
+      Effort::Minimal | Effort::Low => MAX_TOKENS,
+      Effort::Medium | Effort::High => MAX_TOKENS_LONG,
     }
   }
 }
@@ -426,8 +470,9 @@ impl Effort {
 /// A Chat Completions request: the system prompt, the input, and how long to think.
 ///
 /// The gateway's docs say Gemini 3+ thinks `high` for any effort but `low`; measured on
-/// `google/gemini-helium` (2026-12-25), `minimal` thinks not at all (0 reasoning tokens, the
-/// answer in about 2 s), `low` a little (0 to 500), and no effort as long as `high` (over 1,000).
+/// `google/gemini-helium` (2026-12-25), the efforts differ. Reading two verses took about 800
+/// reasoning tokens at `minimal`, 1,000 at `low`, 1,400 at `medium` and 2,400 at `high` (8, 8, 10
+/// and 17 s); over a small question `minimal` thinks not at all. No effort thinks as long as `high`.
 /// Gemini's own `thinkingLevel` (`providerOptions.google.thinkingConfig`) would pin the level too,
 /// but other models refuse it with a 400 (`gemini-2.5-flash`: none; `gemini-3.1-pro-preview`: no
 /// `minimal`), while `reasoning.effort` is mapped to what each model has: `VIDYUT_AI_MODEL` can
@@ -437,7 +482,7 @@ fn chat_body(model: &str, effort: Effort, prompt: &str, input: &str) -> Value {
     "model": model,
     "reasoning": { "effort": effort.level() },
     "temperature": 0.0,
-    "max_tokens": MAX_TOKENS,
+    "max_tokens": effort.max_tokens(),
     "messages": [
       { "role": "system", "content": prompt },
       { "role": "user", "content": input },
@@ -459,6 +504,8 @@ fn request_body(model: &str, task: &Task, input: &str) -> Value {
 fn lines_body(model: &str, effort: Effort, prompt: &str, input: &str) -> Value {
   let mut body = chat_body(model, effort, prompt, input);
   body["stream"] = json!(true);
+  // The tokens used, in the last event.
+  body["stream_options"] = json!({ "include_usage": true });
   body
 }
 
@@ -482,24 +529,38 @@ async fn send(gateway: &GatewayAuth, body: &Value) -> Result<reqwest::Response, 
 }
 
 /// An answer in plain lines, each handed on as soon as it is complete. Dropping it drops the
-/// connection, and with it the generation.
+/// connection; the gateway may all the same finish the generation, and charge it.
 pub struct Lines {
   events: BoxStream<'static, Result<String, String>>,
   pending: String,
   ended: bool,
+  /// Set when the provider reports a non-`"stop"` finish reason (`content_filter`, `error`, …).
+  bad_finish: bool,
+  meter: Meter,
 }
 
-/// Asks for an answer in plain lines.
+/// A question about passages, answered in plain lines.
+pub struct Question<'a> {
+  /// What it is for, in `ai_usage`.
+  pub kind: &'static str,
+  pub model: &'a str,
+  pub effort: Effort,
+  /// How many passages it is about.
+  pub passages: usize,
+  pub prompt: &'a str,
+  pub input: &'a str,
+}
+
+/// Asks for an answer in plain lines. The call is in the ledger once the lines are dropped.
 pub async fn lines(
   gateway: &GatewayAuth,
-  model: &str,
-  effort: Effort,
-  prompt: &str,
-  input: &str,
+  ledger: &Ledger,
+  q: Question<'_>,
 ) -> Result<Lines, AiError> {
-  let body = lines_body(model, effort, prompt, input);
-  let events = send(gateway, &body)
-    .await?
+  let body = lines_body(q.model, q.effort, q.prompt, q.input);
+  let reply = send(gateway, &body).await?;
+  let meter = ledger.open(q.kind, q.model, q.effort, q.passages);
+  let events = reply
     .bytes_stream()
     .eventsource()
     .map(|e| e.map(|e| e.data).map_err(|e| e.to_string()));
@@ -507,6 +568,8 @@ pub async fn lines(
     events: events.boxed(),
     pending: String::new(),
     ended: false,
+    bad_finish: false,
+    meter,
   })
 }
 
@@ -525,7 +588,12 @@ impl Lines {
       match self.events.next().await {
         None => self.ended = true,
         Some(Err(e)) => return Some(Err(self.fail(format!("stream: {e}")))),
-        Some(Ok(data)) if data.trim() == "[DONE]" => self.ended = true,
+        Some(Ok(data)) if data.trim() == "[DONE]" => {
+          self.ended = true;
+          if !self.bad_finish {
+            self.meter.complete(true);
+          }
+        }
         Some(Ok(data)) => {
           if let Err(e) = self.read(&data) {
             return Some(Err(self.fail(e)));
@@ -541,15 +609,23 @@ impl Lines {
     if let Some(message) = v["error"]["message"].as_str() {
       return Err(message.to_string());
     }
+    self.meter.read(&v);
     let choice = &v["choices"][0];
     self.pending += choice["delta"]["content"].as_str().unwrap_or("");
-    if choice["finish_reason"] == "length" {
-      return Err("the answer was cut off".into());
+    match choice["finish_reason"].as_str() {
+      Some("length") => return Err("the answer was cut off".into()),
+      Some("stop") => self.meter.complete(true),
+      Some(_) => {
+        self.bad_finish = true;
+        self.meter.complete(false);
+      }
+      None => {}
     }
     Ok(())
   }
 
   fn fail(&mut self, message: String) -> AiError {
+    self.meter.complete(false);
     self.ended = true;
     self.pending.clear();
     AiError::Upstream(message)
@@ -559,22 +635,28 @@ impl Lines {
 /// Asks the model and returns its message text.
 async fn complete(
   gateway: &GatewayAuth,
+  ledger: &Ledger,
   model: &str,
   task: &Task,
   input: &str,
 ) -> Result<String, AiError> {
   let resp = send(gateway, &request_body(model, task, input)).await?;
+  let mut meter = ledger.open(task.kind, model, task.effort, 1);
   let v: Value = resp
     .json()
     .await
     .map_err(|e| AiError::Upstream(e.to_string()))?;
+  meter.read(&v);
   // A provider's failure can also come inside a 200.
   if let Some(message) = v["error"]["message"].as_str() {
     return Err(AiError::Upstream(message.to_string()));
   }
   let choice = &v["choices"][0];
   match choice["message"]["content"].as_str() {
-    Some(c) if choice["finish_reason"] != "length" => Ok(c.to_string()),
+    Some(c) if choice["finish_reason"] != "length" => {
+      meter.complete(choice["finish_reason"].as_str().is_none_or(|r| r == "stop"));
+      Ok(c.to_string())
+    }
     _ => Err(AiError::Upstream(format!(
       "no complete answer (finish reason {})",
       choice["finish_reason"]
@@ -683,17 +765,30 @@ mod tests {
           .to_string(),
       )
     };
+    let ledger = Ledger::of(&AuthUserInner {
+      user_id: "u1".into(),
+      email: None,
+      admin: false,
+    });
+    let open = |events: Vec<Result<String, String>>| Lines {
+      events: futures_util::stream::iter(events).boxed(),
+      pending: String::new(),
+      ended: false,
+      bad_finish: false,
+      meter: ledger.open("cheda", "m", Effort::Low, 1),
+    };
     let read = async |events: Vec<Result<String, String>>| {
-      let mut lines = Lines {
-        events: futures_util::stream::iter(events).boxed(),
-        pending: String::new(),
-        ended: false,
-      };
+      let mut lines = open(events);
       let mut out = Vec::new();
       while let Some(l) = lines.next().await {
         out.push(l.map_err(|e| format!("{e:?}")));
       }
       out
+    };
+    // Whether each call since the last look came to its end.
+    let completed = async || -> Vec<bool> {
+      let rows = ledger.rows(&GatewayAuth::default()).await;
+      rows.into_iter().map(|r| r.completed.unwrap()).collect()
     };
     let ok = |s: &str| Ok(s.to_string());
     let whole = vec![
@@ -702,6 +797,11 @@ mod tests {
       event(" gives\n@0 विद्या", json!("stop")),
       Ok("[DONE]".into()),
     ];
+    // The reader left after a line.
+    let mut left = open(whole.clone());
+    assert!(left.next().await.unwrap().is_ok());
+    drop(left);
+    assert_eq!(completed().await, [false]);
     assert_eq!(
       read(whole).await,
       [
@@ -710,6 +810,14 @@ mod tests {
         ok("@0 विद्या")
       ]
     );
+    assert_eq!(completed().await, [true]);
+    // A content-filter finish reason is not recorded as a clean completion.
+    let filtered = vec![
+      event("#0.0 A | 0 x\n", json!("content_filter")),
+      Ok("[DONE]".into()),
+    ];
+    assert_eq!(read(filtered).await, [ok("#0.0 A | 0 x")]);
+    assert_eq!(completed().await, [false]);
     // What was said before a failure stands; half a line does not.
     let cut = vec![
       event("#0.0 A | 0 knowledge\n#0.1 A", Value::Null),
@@ -722,6 +830,12 @@ mod tests {
       json!({ "error": { "message": "overloaded" } }).to_string(),
     )];
     assert!(read(failed).await[0].is_err());
+    // The connection broke, with an error or without.
+    let said = || event("#0.0 A | 0 knowledge\n", Value::Null);
+    let broken = vec![said(), Err("reset".into())];
+    assert!(read(broken).await[1].is_err());
+    assert_eq!(read(vec![said()]).await.len(), 1);
+    assert_eq!(completed().await, [false; 4]);
   }
 
   #[test]
@@ -741,15 +855,24 @@ mod tests {
     assert_eq!(b["response_format"]["json_schema"]["strict"], true);
     assert_eq!(b["messages"][0]["content"], METER_PROMPT);
     assert_eq!(b["messages"][1]["content"], "{}");
-    assert!(b.get("stream").is_none());
+    assert!(b.get("stream").is_none() && b.get("stream_options").is_none());
     // Only `reasoning.effort`: a model-specific option (Gemini's `thinkingLevel`) is a 400 on
     // the models that lack it.
     assert!(b.get("providerOptions").is_none());
 
-    for (effort, level) in [(Effort::Minimal, "minimal"), (Effort::Low, "low")] {
+    for (effort, level, max_tokens) in [
+      (Effort::Minimal, "minimal", MAX_TOKENS),
+      (Effort::Low, "low", MAX_TOKENS),
+      (Effort::Medium, "medium", MAX_TOKENS_LONG),
+      (Effort::High, "high", MAX_TOKENS_LONG),
+    ] {
+      // As the page names it.
+      assert_eq!(json!(effort), json!(level));
       let b = lines_body(DEFAULT_MODEL, effort, "prompt", "input");
       assert_eq!(b["stream"], true);
+      assert_eq!(b["stream_options"], json!({ "include_usage": true }));
       assert_eq!(b["reasoning"], json!({ "effort": level }));
+      assert_eq!(b["max_tokens"], max_tokens);
       assert_eq!(b["messages"][0]["content"], "prompt");
       assert_eq!(b["messages"][1]["content"], "input");
       assert!(b.get("response_format").is_none());
@@ -798,22 +921,23 @@ mod tests {
   fn cache_keys_follow_each_tasks_effort() {
     use reading::{GlossLang, READ_EFFORT, TRANSLATE_EFFORT, read_key, translation_key};
     let input = format!("{}|{:?}|{}", reading::VERSION, GlossLang::En, "तथैव");
-    let read = read_key("m", GlossLang::En, "तथैव");
-    assert_eq!(read, cache_key("cheda", "m", READ_EFFORT, &input));
-    let translated = translation_key("m", GlossLang::En, "तथैव");
-    assert_eq!(
-      translated,
-      cache_key("translate", "m", TRANSLATE_EFFORT, &input)
-    );
-    // Asked at another effort, the same question is another key: no answer from before is served.
-    for other in [Effort::Minimal, Effort::Low] {
-      if other != READ_EFFORT {
-        assert_ne!(read, cache_key("cheda", "m", other, &input));
-      }
-      if other != TRANSLATE_EFFORT {
-        assert_ne!(translated, cache_key("translate", "m", other, &input));
-      }
+    let efforts = [Effort::Minimal, Effort::Low, Effort::Medium, Effort::High];
+    let mut keys = std::collections::HashSet::new();
+    for effort in efforts {
+      let read = read_key("m", GlossLang::En, effort, "तथैव");
+      assert_eq!(read, cache_key("cheda", "m", effort, &input));
+      let translated = translation_key("m", GlossLang::En, effort, "तथैव");
+      assert_eq!(translated, cache_key("translate", "m", effort, &input));
+      keys.extend([read, translated]);
     }
+    // Asked at another effort, the same question is another key: no answer from before is served.
+    assert_eq!(keys.len(), 2 * efforts.len());
+    // What a request that names none gets.
+    let default = Effort::default();
+    assert_eq!(
+      [READ_EFFORT, TRANSLATE_EFFORT, outline::EFFORT],
+      [default; 3]
+    );
   }
 
   #[test]

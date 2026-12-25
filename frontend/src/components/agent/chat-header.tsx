@@ -24,11 +24,7 @@ function DictionariesButton() {
   const prefs = useSearchPrefs();
   const dictsQuery = useQuery(dictionariesQuery());
   const dictionaries = dictsQuery.data ?? [];
-  const selected = dictsQuery.data
-    ? resolveSelectedSlugs(prefs, dictsQuery.data)
-    : prefs.dicts === 'all'
-      ? []
-      : prefs.dicts;
+  const selected = resolveSelectedSlugs(prefs, dictsQuery.data);
   const isAll = prefs.dicts === 'all' || isEveryPrimary(selected, dictionaries);
   const bySlug = new Map(dictionaries.map((d) => [d.slug, d]));
 
@@ -65,19 +61,25 @@ function DictionariesButton() {
         {dictionaries.length === 0 ? (
           <p className="text-xs text-muted-foreground">Loading…</p>
         ) : (
-          <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto overscroll-contain">
+          <ol className="flex max-h-48 flex-col gap-1 overflow-y-auto overscroll-contain">
             {selected
               .map((slug) => bySlug.get(slug))
               .filter((d) => d !== undefined)
-              .map((d) => (
+              .map((d, i) => (
                 <li key={d.slug} className="flex items-center gap-2 text-xs">
+                  <span
+                    aria-hidden
+                    className="w-4 shrink-0 text-right text-muted-foreground tabular-nums"
+                  >
+                    {i + 1}
+                  </span>
                   <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-devanagari font-bold">
                     {d.short_name}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">{d.name}</span>
                 </li>
               ))}
-          </ul>
+          </ol>
         )}
         <div className="border-t pt-3">
           <DictionaryPicker

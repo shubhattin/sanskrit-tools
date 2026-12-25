@@ -44,11 +44,7 @@ export function AgentChat({ data }: { data: AgentChatData }) {
   // The reader's preferred dictionaries travel with every message.
   const prefs = useSearchPrefs();
   const dictsQuery = useQuery(dictionariesQuery());
-  const selected = dictsQuery.data
-    ? resolveSelectedSlugs(prefs, dictsQuery.data)
-    : prefs.dicts === 'all'
-      ? []
-      : prefs.dicts;
+  const selected = resolveSelectedSlugs(prefs, dictsQuery.data);
   const dictsRef = useRef<string[]>(selected);
   dictsRef.current = selected;
 

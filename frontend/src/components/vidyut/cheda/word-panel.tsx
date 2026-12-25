@@ -1,7 +1,7 @@
 // The panel of a word: which words the written chunk is made of, what the one shown is, and how else
 // the chunk could split. One panel for the page, held to the word clicked; on a phone a sheet from
 // below. Everything it opens (tables, derivations, dictionaries) opens on top and leaves it there.
-import type { ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTitle } from '@/components/ui/popover';
@@ -17,16 +17,62 @@ import type { Place } from './passage';
 const isWord = (t: EventTarget | null | undefined) =>
   t instanceof Element && !!t.closest('[data-w]');
 
-/** The element a word stands in: its place in the prose order, its own card, or its written chunk. */
+/** The element a word stands in: where it was opened, else its written chunk, else anywhere the
+ * passage shows it. */
 export function elementOf(at: Place): HTMLElement | null {
   const chunk = `${at.passage}.${at.chunk}`;
-  const find = (w: string, more: string) =>
-    document.querySelector<HTMLElement>(`[data-w="${w}"]${more}`);
+  const word = `${chunk}.${at.word}`;
+  const find = (q: string) => document.querySelector<HTMLElement>(q);
   return (
-    (at.prose ? find(`${chunk}.${at.word}`, '[data-prose]') : null) ??
-    find(`${chunk}.${at.word}`, ':not([data-prose])') ??
-    find(chunk, '')
+    find(
+      at.surface === 'text'
+        ? `[data-w="${chunk}"][data-surface="text"]`
+        : `[data-w~="${word}"][data-surface="${at.surface}"]`
+    ) ??
+    find(`[data-w="${chunk}"][data-surface="text"]`) ??
+    find(`[data-w~="${word}"]`) ??
+    find(`[data-w^="${chunk}."]`)
   );
+}
+
+/** What the panel stands by, a new object for each word: a popover asks a function for its anchor only
+ * when it opens. It stays by the last word while it closes. */
+function useAnchor(at: Place | null) {
+  const [last, setLast] = useState(at);
+  if (at && at !== last) setLast(at);
+  const place = at ?? last;
+  return useMemo(
+    () =>
+      place && {
+        getBoundingClientRect: () => elementOf(place)?.getBoundingClientRect() ?? new DOMRect(),
+        get contextElement() {
+          return elementOf(place) ?? undefined;
+        }
+      },
+    [place]
+  );
+}
+
+const OWN_ARROWS =
+  'input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=radio], [role=radiogroup]';
+
+/** ← and → go to the word before and after while the panel is open, from inside it or from the
+ * words of the page; not from what opens on top of it, nor where the arrows have work of their own. */
+function useArrowSteps(open: boolean, { back, on }: { back?: () => void; on?: () => void }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const go = e.key === 'ArrowLeft' ? back : e.key === 'ArrowRight' ? on : undefined;
+      const t = e.target;
+      if (!go || !(t instanceof Element) || t.closest(OWN_ARROWS)) return;
+      if (t !== document.body && !t.closest('[data-word-panel], [data-w]')) return;
+      e.preventDefault();
+      go();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, back, on]);
 }
 
 export function WordPanel({
@@ -62,12 +108,15 @@ export function WordPanel({
       />
     ) : null;
   const title = word ? word.part.text : 'Word';
+  const anchor = useAnchor(at);
+  useArrowSteps(!!body, onStep);
 
   if (phone)
     return (
       <Sheet open={!!body} onOpenChange={(o) => !o && onClose()}>
         <SheetContent
           side="bottom"
+          data-word-panel
           className="max-h-[82dvh] gap-0 overflow-y-auto overscroll-contain rounded-t-3xl p-4 pt-5"
         >
           <SheetTitle className="sr-only">{title}</SheetTitle>
@@ -92,7 +141,8 @@ export function WordPanel({
       }}
     >
       <PopoverContent
-        anchor={() => (at ? elementOf(at) : null)}
+        data-word-panel
+        anchor={anchor}
         align="start"
         sideOffset={10}
         collisionPadding={10}

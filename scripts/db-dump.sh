@@ -23,11 +23,11 @@ libpq_url() {
 mkdir -p "$(dirname "$OUT")"
 # Only our objects: tables in `public`, the drizzle migration log, and pg_trgm.
 # (Excludes provider objects such as PlanetScale's `pscale_extensions` / hypopg.)
-# Agent chats, cached AI replies and saved Cheda texts are per-database user data,
-# not dictionary data: schema only.
+# Agent chats, cached AI replies, the log of AI usage and saved Cheda texts are
+# per-database user data, not dictionary data: schema only.
 pg_dump -Fc -Z 9 --no-owner --no-acl \
   --schema=public --schema=drizzle --extension=pg_trgm \
   --exclude-table-data='public.agent_*' --exclude-table-data='public.ai_cache' \
-  --exclude-table-data='public.cheda_texts' \
+  --exclude-table-data='public.ai_usage*' --exclude-table-data='public.cheda_texts' \
   -f "$OUT" "$(libpq_url "$PG_DATABASE_URL")"
 echo "wrote $OUT ($(du -h "$OUT" | cut -f1))"

@@ -10,6 +10,8 @@ import {
   chedaQuery,
   readEvents,
   translateEvents,
+  type AiAsk,
+  type AiEffort,
   type AiEvent,
   type AnvayaWord,
   type ChedaPassage,
@@ -86,6 +88,8 @@ export interface PassageAi {
   anvaya?: AnvayaWord[];
   /** `partial`: it stopped before the end. */
   status: 'reading' | 'done' | 'partial';
+  /** While it is read again: the reading it had, which comes back if the new one fails. */
+  was?: PassageAi;
 }
 
 interface AiState {
@@ -116,15 +120,38 @@ type Action =
   | { do: 'translate-stop'; passages: number[]; error?: string }
   | { do: 'clear-error' };
 
+/** These passages are now being read. */
+function begin(all: AiState['passages'], list: number[]): AiState['passages'] {
+  const passages = { ...all };
+  for (const p of list) {
+    const old = all[p];
+    passages[p] = { chunks: [], status: 'reading', was: old?.status === 'done' ? old : undefined };
+  }
+  return passages;
+}
+
+/** Nothing is read any more: what was still being read stays as far as it came, or as it was. */
+function end(all: AiState['passages']): AiState['passages'] {
+  const passages: AiState['passages'] = {};
+  for (const [k, p] of Object.entries(all)) {
+    if (p.status !== 'reading') passages[Number(k)] = p;
+    else if (p.was) passages[Number(k)] = p.was;
+    else if (p.chunks.some(Boolean)) passages[Number(k)] = { ...p, status: 'partial' };
+  }
+  return passages;
+}
+
 function reduce(s: AiState, a: Action): AiState {
   switch (a.do) {
     case 'reset':
       return { ...EMPTY, ...a.state };
-    case 'start': {
-      const passages = { ...s.passages };
-      for (const p of a.passages) passages[p] = { chunks: [], status: 'reading' };
-      return { ...s, passages, reading: true, error: null };
-    }
+    case 'start':
+      return {
+        ...s,
+        passages: begin(s.passages, a.passages),
+        reading: true,
+        error: null
+      };
     case 'chunk': {
       const old = s.passages[a.passage];
       const chunks = [...(old?.chunks ?? [])];
@@ -134,17 +161,13 @@ function reduce(s: AiState, a: Action): AiState {
         passages: { ...s.passages, [a.passage]: { ...old, chunks, status: 'reading' } }
       };
     }
-    case 'passage':
-      return { ...s, passages: { ...s.passages, [a.passage]: a.ai } };
-    case 'stop': {
-      // What was still being read stays as far as it came.
-      const passages: Record<number, PassageAi> = {};
-      for (const [k, p] of Object.entries(s.passages)) {
-        if (p.status !== 'reading') passages[Number(k)] = p;
-        else if (p.chunks.some(Boolean)) passages[Number(k)] = { ...p, status: 'partial' };
-      }
-      return { ...s, passages, reading: false, error: a.error ?? null };
+    case 'passage': {
+      const was = s.passages[a.passage]?.was;
+      const ai = a.ai.status === 'partial' && was ? was : a.ai;
+      return { ...s, passages: { ...s.passages, [a.passage]: ai } };
     }
+    case 'stop':
+      return { ...s, passages: end(s.passages), reading: false, error: a.error ?? null };
     case 'translate':
       return { ...s, translating: [...s.translating, ...a.passages], error: null };
     case 'translated':
@@ -169,13 +192,20 @@ export const messageOf = (e: unknown) =>
   e instanceof ApiError ? e.message : 'The AI could not be reached';
 
 /**
- * The AI's reading of the passages in `lang`. With `enabled`, the first [`AI_STEP`] are read and
- * whatever was read before is fetched; `read` goes on from there.
+ * The AI's reading of the passages in `lang`, thought over as long as `effort` says. With
+ * `enabled`, the first [`AI_STEP`] are read and whatever was read before is fetched; `read` goes on
+ * from there.
  */
-export function useAiReading(passages: Passage[], lang: GlossLang, enabled: boolean) {
+export function useAiReading(
+  passages: Passage[],
+  lang: GlossLang,
+  effort: AiEffort,
+  enabled: boolean
+) {
   const qc = useQueryClient();
+  const ask = useMemo<AiAsk>(() => ({ lang, effort }), [lang, effort]);
   const [state, dispatch] = useReducer(reduce, EMPTY);
-  /** Ends every stream of this text and language. */
+  /** Ends every stream of this text, language and effort. */
   const session = useRef<AbortController | null>(null);
   /** The reading now running (Stop ends it alone). */
   const run = useRef<AbortController | null>(null);
@@ -200,20 +230,21 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
           passage: p,
           ai: { ...e.reading, status: e.whole ? 'done' : 'partial' }
         });
-        if (e.whole) aiMemory.keepReading(qc, lang, passages[p]!.text, e.reading);
+        if (e.whole) aiMemory.keepReading(qc, ask, passages[p]!.text, e.reading);
       } else if (e.type === 'translation') {
         const p = list[e.passage]!;
         dispatch({ do: 'translated', passage: p, text: e.text });
-        aiMemory.keepTranslation(qc, lang, passages[p]!.text, e.text);
+        aiMemory.keepTranslation(qc, ask, passages[p]!.text, e.text);
       } else if (e.type === 'error') return e.message;
       return undefined;
     },
-    [qc, lang, passages]
+    [qc, ask, passages]
   );
 
-  /** Reads these passages in order, each stream with the text before it for context. */
+  /** Reads these passages in order, each stream with the text before it for context; `force` asks
+   * anew for what was read before. Resolves to whether all of them were read whole. */
   const read = useCallback(
-    async (list: number[], within: AbortController) => {
+    async (list: number[], within: AbortController, force?: true): Promise<boolean> => {
       const mine = new AbortController();
       const stop = () => mine.abort();
       within.signal.addEventListener('abort', stop);
@@ -221,12 +252,16 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       const steps: number[][] = [];
       for (let i = 0; i < list.length; i += STREAM) steps.push(list.slice(i, i + STREAM));
       let error: string | undefined;
+      const open = new Set(list);
       const work = async () => {
         for (let step = steps.shift(); step && !error; step = steps.shift()) {
           dispatch({ do: 'start', passages: step });
+          const body = { ...texts(step[0]!, step), ...ask, force };
           try {
-            for await (const e of readEvents({ ...texts(step[0]!, step), lang }, mine.signal))
+            for await (const e of readEvents(body, mine.signal)) {
               error = take(e, step) ?? error;
+              if (e.type === 'passage' && e.whole) open.delete(step[e.passage]!);
+            }
           } catch (e) {
             if (mine.signal.aborted || isAbort(e)) return;
             error = messageOf(e);
@@ -235,11 +270,13 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       };
       await Promise.all(Array.from({ length: STREAMS }, work));
       within.signal.removeEventListener('abort', stop);
-      // A new text or language has started its own.
-      if (within.signal.aborted) return;
+      if (run.current === mine) run.current = null;
+      // A new text, language or effort has started its own.
+      if (within.signal.aborted) return false;
       dispatch({ do: 'stop', error });
+      return !open.size;
     },
-    [texts, take, lang]
+    [texts, take, ask]
   );
 
   /** Fetches what the AI said of these passages earlier. */
@@ -248,14 +285,14 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       try {
         for (let i = 0; i < list.length; i += CACHED_STEP) {
           const step = list.slice(i, i + CACHED_STEP);
-          const body = { passages: step.map((p) => passages[p]!.text), lang, cached_only: true };
+          const body = { passages: step.map((p) => passages[p]!.text), ...ask, cached_only: true };
           for await (const e of readEvents(body, signal)) take(e, step);
         }
       } catch {
         // Nothing lost: they can still be read.
       }
     },
-    [passages, lang, take]
+    [passages, ask, take]
   );
 
   useEffect(() => {
@@ -268,9 +305,9 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
     const known: Record<number, PassageAi> = {};
     const translations: Record<number, string> = {};
     for (const p of passages) {
-      const r = aiMemory.reading(qc, lang, p.text);
+      const r = aiMemory.reading(qc, ask, p.text);
       if (r) known[p.index] = { ...r, status: 'done' };
-      const t = aiMemory.translation(qc, lang, p.text);
+      const t = aiMemory.translation(qc, ask, p.text);
       if (t) translations[p.index] = t;
     }
     dispatch({ do: 'reset', state: { passages: known, translations } });
@@ -286,7 +323,7 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       clearTimeout(start);
       controller.abort();
     };
-  }, [enabled, passages, lang, qc, read, recall]);
+  }, [enabled, passages, ask, qc, read, recall]);
 
   const translate = useCallback(
     async (list: number[]) => {
@@ -299,7 +336,7 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
         for (let i = 0; i < list.length && !error; i += AI_STEP) {
           const step = list.slice(i, i + AI_STEP);
           for await (const e of translateEvents(
-            { ...texts(step[0]!, step), lang },
+            { ...texts(step[0]!, step), ...ask },
             within.signal
           )) {
             error = take(e, step) ?? error;
@@ -313,11 +350,22 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
       }
       if (!within.signal.aborted) dispatch({ do: 'translate-stop', passages: list, error });
     },
-    [texts, take, lang]
+    [texts, take, ask]
   );
 
   /** One passage, by the button beside it; the same function for as long as the text is. */
   const translateOne = useCallback((p: number) => void translate([p]), [translate]);
+
+  /** Reads one passage anew (admins), unless a reading runs; resolves to whether it was read. The
+   * same function for as long as the text is. */
+  const rereadOne = useCallback(
+    async (p: number) => {
+      const within = session.current;
+      if (!within || run.current) return false;
+      return read([p], within, true);
+    },
+    [read]
+  );
 
   return {
     ...state,
@@ -330,6 +378,7 @@ export function useAiReading(passages: Passage[], lang: GlossLang, enabled: bool
     },
     translate: (list: number[]) => void translate(list),
     translateOne,
+    rereadOne,
     clearError: () => dispatch({ do: 'clear-error' })
   };
 }

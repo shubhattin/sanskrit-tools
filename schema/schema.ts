@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   customType,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -304,6 +305,50 @@ export const aiCache = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('ai_cache_created_at_idx').on(t.createdAt)],
+);
+
+/**
+ * What each model call of the vidyut AI (`/api/vidyut/ai/*`) used and cost: one row per call the
+ * gateway took, only ever added to. Data of each database: excluded from dumps and never touched
+ * by seeding.
+ */
+export const aiUsage = pgTable(
+  'ai_usage',
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** Better Auth user id. */
+    userId: text().notNull(),
+    /** `cheda` | `reword` | `translate` | `outline` | `meter` | `join` */
+    kind: varchar({ length: 32 }).notNull(),
+    model: text().notNull(),
+    /** Reasoning effort: `minimal` | `low` | `medium` | `high` */
+    effort: varchar({ length: 16 }).notNull(),
+    /** Passages (or picks) asked about in the call. */
+    passages: smallint().notNull().default(1),
+    /** The gateway's id of the call (`gen_…`). */
+    generationId: text(),
+    /** Tokens are 0 when the call ended before the gateway counted them. */
+    inputTokens: integer().notNull().default(0),
+    /** Part of `input_tokens`. */
+    cachedInputTokens: integer().notNull().default(0),
+    outputTokens: integer().notNull().default(0),
+    /** Part of `output_tokens`. */
+    reasoningTokens: integer().notNull().default(0),
+    /**
+     * Null: nobody could say in time. So with most calls whose reader left: the gateway finishes
+     * (and charges) those on its own, and has their record, by `generation_id`, only then.
+     */
+    costUsd: doublePrecision(),
+    /** `inline` (in the reply) | `generation` (looked up by its id) | `estimate` (list prices) */
+    costSource: varchar({ length: 16 }),
+    /** False: the call failed under way, or the reader left. */
+    completed: boolean().notNull().default(true),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('ai_usage_created_at_idx').on(t.createdAt),
+    index('ai_usage_user_created_idx').on(t.userId, t.createdAt),
+  ],
 );
 
 /**

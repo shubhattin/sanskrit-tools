@@ -20,6 +20,7 @@ import {
   resolveSelectedSlugs,
   selectAllPrimary,
   setSearchPrefs,
+  sortDictGroups,
   useSearchPrefs,
   type SearchPrefs
 } from '@/lib/search-prefs';
@@ -64,11 +65,7 @@ function SearchPage() {
   const dictsQuery = useQuery(dictionariesQuery());
   const dictionaries = dictsQuery.data ?? [];
   // Until the list loads, send the stored slugs as is (the API ignores unknown ones).
-  const selected = dictsQuery.data
-    ? resolveSelectedSlugs(prefs, dictsQuery.data)
-    : prefs.dicts === 'all'
-      ? []
-      : prefs.dicts;
+  const selected = resolveSelectedSlugs(prefs, dictsQuery.data);
   const isAll = prefs.dicts === 'all' || isEveryPrimary(selected, dictionaries);
 
   const result = useQuery({
@@ -409,7 +406,7 @@ function Results({
   onSearchAll: () => void;
   onPick: (chip: string) => void;
 }) {
-  const groups = data.groups as DictionaryHits[];
+  const groups = sortDictGroups(data.groups, prefs.order);
   const totalHits = groups.reduce((n, g) => n + g.total, 0);
   const nothingFound = groups.length === 0 && data.forms.length === 0;
   const active = useActiveSection(groups.map((g) => `dict-${g.dictionary.slug}`));

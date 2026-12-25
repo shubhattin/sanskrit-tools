@@ -21,7 +21,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 export function usePreferredDictSlugs(): string[] {
   const prefs = useSearchPrefs();
   const dictsQuery = useQuery(dictionariesQuery());
-  if (!dictsQuery.data) return prefs.dicts === 'all' ? [] : prefs.dicts;
   return resolveSelectedSlugs(prefs, dictsQuery.data);
 }
 
