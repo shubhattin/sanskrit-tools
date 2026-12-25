@@ -1,6 +1,6 @@
 //! Stored `UIMessage`s → aisdk messages for the next turn.
 
-use crate::agent::openrouter::{ReasoningItems, new_step_tag};
+use crate::agent::gateway::{ReasoningItems, new_step_tag};
 use aisdk::core::language_model::LanguageModelResponseContentType as Content;
 use aisdk::core::messages::{AssistantMessage, Message, UserMessage};
 use aisdk::core::tools::{ToolCallInfo, ToolResultInfo};
@@ -56,9 +56,14 @@ fn assistant_messages(parts: &[Value], out: &mut Vec<Message>) {
     for part in step {
       let kind = part["type"].as_str().unwrap_or("");
       match kind {
-        // Only the opaque details are replayed; providers ignore reasoning text.
+        // Only the opaque details are replayed; providers ignore reasoning text. Replies from
+        // before the move to the AI Gateway keep theirs under `openrouter`.
         "reasoning" => {
-          if let Some(d) = part["providerMetadata"]["openrouter"]["reasoning_items"].as_array() {
+          let meta = &part["providerMetadata"];
+          let items = meta["gateway"]["reasoning_items"]
+            .as_array()
+            .or_else(|| meta["openrouter"]["reasoning_items"].as_array());
+          if let Some(d) = items {
             details.extend(d.iter().cloned());
           }
         }
@@ -125,7 +130,7 @@ fn assistant(content: Content) -> Message {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::agent::openrouter::input_items;
+  use crate::agent::gateway::input_items;
   use serde_json::json;
 
   #[test]
@@ -152,6 +157,8 @@ mod tests {
                   "input": { "id": 9 }, "errorText": "not found" }),
           json!({ "type": "tool-get_entry", "toolCallId": "c3", "state": "input-available", "input": {} }),
           json!({ "type": "step-start" }),
+          json!({ "type": "reasoning", "text": "", "state": "done",
+                  "providerMetadata": { "gateway": { "reasoning_items": [{ "type": "reasoning", "encrypted_content": "y" }] } } }),
           json!({ "type": "text", "text": "It means law.", "state": "done" }),
         ],
         metadata: None,
@@ -170,6 +177,7 @@ mod tests {
         "function_call_output",
         "function_call_output",
         "function_call_output",
+        "reasoning",
         "message",
       ]
     );
@@ -182,6 +190,7 @@ mod tests {
     );
     assert_eq!(items[6]["output"], "{\"results\":[]}");
     assert_eq!(items[7]["output"], "Error: not found");
-    assert_eq!(items[8]["content"][0]["text"], "It means law.");
+    assert_eq!(items[8]["encrypted_content"], "y");
+    assert_eq!(items[9]["content"][0]["text"], "It means law.");
   }
 }

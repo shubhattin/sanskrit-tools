@@ -165,7 +165,11 @@ export function ContextBody({ context }: { context: AgentContext }) {
             ))}
             {context.server_tools.map((tool) => (
               <li key={tool.type} className="min-w-0">
-                <ToolRow name={tool.type} parameters={tool.parameters} badge="Run by OpenRouter" />
+                <ToolRow
+                  name={tool.type}
+                  parameters={tool.parameters}
+                  badge="Run by the provider"
+                />
               </li>
             ))}
           </ul>

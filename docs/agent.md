@@ -5,16 +5,31 @@ tables (śabdarūpa / dhāturūpa / kṛdanta), the dhātupāṭha and the Aṣ�
 plus web search.
 
 - Backend: `src/agent/` (Rust, [aisdk](https://aisdk.rs) tool loop) + `src/routes/agent.rs`.
-- Models (OpenRouter, default reasoning, no reasoning parameter sent):
+- Models (Vercel AI Gateway model IDs, default reasoning, no reasoning parameter sent):
   `gemini-helium` → `google/gemini-helium` (default), `gpt-6-luna` → `openai/gpt-6-luna`,
   `claude-sonnet-5.5` → `anthropic/claude-sonnet-5.5`.
-- Model calls use OpenRouter's **Responses API** (`/api/v1/responses`).
+- Model calls use Vercel AI Gateway's **Responses API** (`https://ai-gateway.vercel.sh/v1/responses`;
+  `src/agent/gateway.rs`, endpoints and auth in `src/gateway.rs`). Claude is sent
+  `providerOptions.gateway.caching = "auto"` (Anthropic caches only when asked).
+- Requests carry `session_id` (the chat id) for sticky routing to the provider holding the chat's
+  cache, and for GPT-6 Luna `reasoning: { summary: "auto" }` (default effort; without it no
+  reasoning text streams).
+- Cost per model call, first found: inline in `response.completed`, as
+  `response.provider_metadata.gateway.gatewayCost`, then `.cost` (decimal strings), then an
+  OpenRouter-style `usage.cost`; else the gateway's charge for the generation
+  (`provider_metadata.gateway.generationId`, else `response.id`; `GET /v1/generation?id=…` →
+  `data.total_cost`, looked up in the background, 3 s per try); else an estimate from the token
+  counts at the model's list prices (`AgentModel::rates`). When a lookup runs, per-step
+  `message-metadata` carries the estimate; the `finish` metadata (and the stored message) carries
+  the charges that arrived within 6 s (none waited for after Stop).
 - Web search: the `web_search` function tool, through OpenAI's Responses API with its native
   `web_search` tool (model `gpt-6-luna`). It returns a factual summary with source URLs; the same
   for both chat models. Needs `OPENAI_API_KEY`.
 - Storage: `agent_chats`, `agent_messages` (AI SDK `UIMessage` parts as JSON).
-- Env: `OPENROUTER_API_KEY`, `OPENAI_API_KEY` (only for web search; without it the agent answers
-  from the dictionaries and omits the tool).
+- Env: gateway auth, first found: `AI_GATEWAY_API_KEY` (local / self-hosted), the request's
+  `x-vercel-oidc-token` header (added by Vercel on every function request, so nothing to set
+  there), `VERCEL_OIDC_TOKEN` (`vercel env pull`). `OPENAI_API_KEY` only for web search; without it
+  the agent answers from the dictionaries and omits the tool.
 
 ## HTTP
 
@@ -54,9 +69,9 @@ interface AgentChat extends AgentChatSummary { dicts: string[]; }
 
 interface AgentMessageMetadata {
   model?: AgentModelId;
-  cost?: number;                  // USD actually charged by OpenRouter (web searches are billed to OpenAI separately)
+  cost?: number;                  // USD charged (see Cost above; web searches are billed to OpenAI separately)
   usage?: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number;
-            reasoningTokens?: number };
+            cacheWriteTokens?: number; reasoningTokens?: number };
   webSearches?: number;           // finished web_search tool calls in this reply
 }
 
@@ -72,8 +87,9 @@ interface AgentContext {
 }
 ```
 
-Assistant message parts, in order: `step-start`, `reasoning` (text; `providerMetadata.openrouter.
-reasoning_items` kept for replay — the UI ignores it; a reasoning part with empty `text` only
+Assistant message parts, in order: `step-start`, `reasoning` (text; `providerMetadata.gateway.
+reasoning_items` kept for replay — the UI ignores it; replies stored before the gateway keep them
+under `providerMetadata.openrouter`, still replayed; a reasoning part with empty `text` only
 carries encrypted reasoning and must not be rendered), `text`, `tool-<name>` (states
 `input-streaming` → `input-available` → `output-available` | `output-error`).
 

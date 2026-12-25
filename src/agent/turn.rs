@@ -1,15 +1,16 @@
 //! One user turn: store-aware setup, aisdk's tool loop, and the detached task that streams the
 //! reply to the client and saves it.
 
+use crate::agent::gateway::GatewayChat;
 use crate::agent::history::{UiMessage, to_model_messages, user_text};
 use crate::agent::live::{self, LiveReply};
 use crate::agent::models::{AgentModel, UTILITY_MODEL};
-use crate::agent::openrouter::OpenRouterChat;
 use crate::agent::prompt::system_prompt;
 use crate::agent::store::{self, SaveTurn};
 use crate::agent::tools::{ToolCtx, agent_tools};
 use crate::agent::ui_stream::encode;
 use crate::agent::web_search::WebSearch;
+use crate::gateway::GatewayAuth;
 use crate::routes::Dictionary;
 use crate::state::AppState;
 use aisdk::core::LanguageModelRequest;
@@ -34,12 +35,14 @@ pub struct TurnRequest {
   pub message: UiMessage,
   pub model: AgentModel,
   pub dicts: Vec<String>,
+  /// Who the model calls go out as.
+  pub gateway: GatewayAuth,
 }
 
 #[derive(Debug)]
 pub enum TurnError {
   BadRequest(String),
-  /// `OPENROUTER_API_KEY` missing.
+  /// No AI Gateway key or OIDC token.
   NotConfigured,
   Db(DbErr),
 }
@@ -60,13 +63,6 @@ fn http() -> reqwest::Client {
         .expect("reqwest client")
     })
     .clone()
-}
-
-fn api_key() -> Option<Arc<str>> {
-  std::env::var("OPENROUTER_API_KEY")
-    .ok()
-    .filter(|k| !k.trim().is_empty())
-    .map(|k| Arc::from(k.trim()))
 }
 
 /// `None` omits the `web_search` tool (the agent still answers from the dictionaries).
@@ -159,7 +155,11 @@ pub async fn start(
   state: AppState,
   req: TurnRequest,
 ) -> Result<impl Stream<Item = Arc<str>> + Send + 'static, TurnError> {
-  let api_key = api_key().ok_or(TurnError::NotConfigured)?;
+  let api_key = req
+    .gateway
+    .token()
+    .cloned()
+    .ok_or(TurnError::NotConfigured)?;
   let message = clean_user_message(req.message)?;
   let db = &state.db;
 
@@ -230,7 +230,7 @@ pub async fn start(
     web_search: openai_key().map(|key| WebSearch::new(http(), key)),
   };
   let tools = agent_tools(&tool_ctx);
-  let model = OpenRouterChat::new(http(), api_key.clone(), req.model)
+  let model = GatewayChat::new(http(), api_key.clone(), req.model)
     .with_tools(tools.specs, MAX_TOOL_CALLS)
     .with_cancel(cancel.clone())
     .with_session(&chat.id);
@@ -360,7 +360,7 @@ async fn generate_title(api_key: Arc<str>, first_message: String) -> String {
   let prompt: String = first_message.chars().take(2_000).collect();
   let request = async {
     LanguageModelRequest::builder()
-      .model(OpenRouterChat::new(http(), api_key, UTILITY_MODEL))
+      .model(GatewayChat::new(http(), api_key, UTILITY_MODEL))
       .system(
         "You name chats. Reply with only a 2–6 word title for the chat whose first message is \
          given — never answer the message. Write the title in the language of the message \

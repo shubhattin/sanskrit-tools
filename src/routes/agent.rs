@@ -7,6 +7,7 @@ use crate::agent::models::AgentModel;
 use crate::agent::store;
 use crate::agent::turn::{self, TurnError, TurnRequest};
 use crate::entities::agent_chats;
+use crate::gateway::GatewayAuth;
 use crate::routes::ApiError;
 use crate::state::AppState;
 use axum::body::{Body, Bytes};
@@ -84,6 +85,7 @@ struct ChatBody {
 
 async fn chat(
   State(state): State<AppState>,
+  gateway: GatewayAuth,
   body: Result<Json<ChatBody>, JsonRejection>,
 ) -> Response {
   let body = match body {
@@ -95,13 +97,14 @@ async fn chat(
     message: body.message,
     model: body.model,
     dicts: body.dicts,
+    gateway,
   };
   match turn::start(state, request).await {
     Ok(frames) => sse_response(frames),
     Err(TurnError::BadRequest(msg)) => ApiError::bad_request(msg).into_response(),
     Err(TurnError::NotConfigured) => ApiError(
       StatusCode::SERVICE_UNAVAILABLE,
-      "The agent is not configured (OPENROUTER_API_KEY).".into(),
+      "The agent is not configured (AI_GATEWAY_API_KEY, or Vercel OIDC).".into(),
     )
     .into_response(),
     Err(TurnError::Db(e)) => ApiError::from(e).into_response(),

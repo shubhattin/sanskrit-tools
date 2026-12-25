@@ -5,14 +5,19 @@
 //! tool results, and the step's [`StepRecord`] (cost, citations, reasoning items) is taken from
 //! the [`ReplyMeter`] when it ends.
 
+use crate::agent::gateway::{ReplyMeter, SharedMeter, StepRecord, StepUsage};
 use crate::agent::models::AgentModel;
-use crate::agent::openrouter::{ReplyMeter, SharedMeter, StepRecord, StepUsage};
 use crate::agent::web_search::WEB_SEARCH_TOOL;
 use aisdk::core::LanguageModelStreamChunkType as Chunk;
 use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+
+/// How long the end of a reply waits for the gateway's charges of its calls.
+const COST_WAIT: Duration = Duration::from_secs(6);
 
 /// One SSE frame (`data: …\n\n`).
 pub fn sse(chunk: &Value) -> String {
@@ -47,6 +52,8 @@ struct Encoder {
   open: Option<Open>,
   next_id: usize,
   cost: f64,
+  /// Charges still being looked up, with the estimate each replaces.
+  pending_costs: Vec<(f64, JoinHandle<Option<f64>>)>,
   usage: StepUsage,
   /// Finished `web_search` tool calls in the reply.
   web_searches: u32,
@@ -71,6 +78,7 @@ impl Encoder {
         "inputTokens": self.usage.input_tokens,
         "outputTokens": self.usage.output_tokens,
         "cachedInputTokens": self.usage.cached_input_tokens,
+        "cacheWriteTokens": self.usage.cache_write_tokens,
         "reasoningTokens": self.usage.reasoning_tokens,
       },
       "webSearches": self.web_searches,
@@ -197,13 +205,17 @@ impl Encoder {
 
   fn apply_record(&mut self, record: StepRecord) {
     self.cost += record.cost;
+    if let Some(lookup) = record.cost_lookup {
+      self.pending_costs.push((record.cost, lookup));
+    }
     self.usage.input_tokens += record.usage.input_tokens;
     self.usage.output_tokens += record.usage.output_tokens;
     self.usage.cached_input_tokens += record.usage.cached_input_tokens;
+    self.usage.cache_write_tokens += record.usage.cache_write_tokens;
     self.usage.reasoning_tokens += record.usage.reasoning_tokens;
 
     if !record.reasoning_items.is_empty() {
-      let details = json!({ "openrouter": { "reasoning_items": record.reasoning_items } });
+      let details = json!({ "gateway": { "reasoning_items": record.reasoning_items } });
       let reasoning = (self.step_first_part..self.parts.len())
         .rev()
         .find(|&i| self.parts[i]["type"] == "reasoning");
@@ -215,6 +227,21 @@ impl Encoder {
         })),
       }
     }
+  }
+
+  /// Swaps estimates for the gateway's charges that arrive in time; the rest stay estimates. A
+  /// stopped reply takes only those already in.
+  async fn settle_costs(&mut self, stopped: bool) {
+    let now = tokio::time::Instant::now();
+    let deadline = if stopped { now } else { now + COST_WAIT };
+    for (estimate, lookup) in std::mem::take(&mut self.pending_costs) {
+      // A lookup past the deadline is dropped; later ones may already be in.
+      if let Ok(Ok(Some(charged))) = tokio::time::timeout_at(deadline, lookup).await {
+        self.cost += charged - estimate;
+      }
+    }
+    // Rounding must not show a tiny negative total.
+    self.cost = self.cost.max(0.0);
   }
 
   fn end_step(&mut self) {
@@ -287,6 +314,7 @@ pub async fn encode(
     open: None,
     next_id: 0,
     cost: 0.0,
+    pending_costs: Vec::new(),
     usage: StepUsage::default(),
     web_searches: 0,
   };
@@ -344,6 +372,7 @@ pub async fn encode(
   while let Some(record) = ReplyMeter::pop(&e.meter) {
     e.apply_record(record);
   }
+  e.settle_costs(cancel.is_cancelled()).await;
   let why = if cancel.is_cancelled() {
     "Stopped"
   } else {
@@ -402,8 +431,10 @@ mod tests {
       reasoning_items: vec![json!({ "type": "reasoning", "signature": "s" })],
       ..Default::default()
     };
+    // An estimate the gateway's charge replaces.
     let second = StepRecord {
-      cost: 0.02,
+      cost: 0.05,
+      cost_lookup: Some(tokio::spawn(async { Some(0.02) })),
       ..Default::default()
     };
     let mut call = ToolCallInfo::new("get_entry");
@@ -509,7 +540,7 @@ mod tests {
       ]
     );
     assert_eq!(
-      reply.parts[1]["providerMetadata"]["openrouter"]["reasoning_items"][0]["signature"],
+      reply.parts[1]["providerMetadata"]["gateway"]["reasoning_items"][0]["signature"],
       "s"
     );
     assert_eq!(reply.parts[2]["state"], "output-available");
@@ -523,6 +554,41 @@ mod tests {
     assert!(reply.parts.iter().all(|p| p.get("_id").is_none()));
     assert!((reply.metadata["cost"].as_f64().unwrap() - 0.03).abs() < 1e-9);
     assert_eq!(reply.metadata["webSearches"], 1);
+  }
+
+  #[tokio::test]
+  async fn stopped_reply_takes_the_charges_already_in() {
+    let meter = SharedMeter::default();
+    // A lookup that never answers, then one that has.
+    let stuck = StepRecord {
+      cost: 0.05,
+      cost_lookup: Some(tokio::spawn(std::future::pending())),
+      ..Default::default()
+    };
+    let done = StepRecord {
+      cost: 0.04,
+      cost_lookup: Some(tokio::spawn(async { Some(0.01) })),
+      ..Default::default()
+    };
+    for r in [stuck, done] {
+      ReplyMeter::push(&meter, r);
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let started = std::time::Instant::now();
+    let reply = encode(
+      stream::iter(Vec::<Chunk>::new()),
+      "m1",
+      AgentModel::GptLuna,
+      meter,
+      cancel,
+      tx,
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!((reply.metadata["cost"].as_f64().unwrap() - 0.06).abs() < 1e-9);
   }
 
   #[test]

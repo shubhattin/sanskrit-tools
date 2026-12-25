@@ -10,6 +10,7 @@ use super::{ApiError, ApiResult, stmt};
 use crate::ai::{self, AiError, AiPick};
 use crate::auth::AuthUser;
 use crate::entities::dhatus;
+use crate::gateway::GatewayAuth;
 use crate::state::AppState;
 use crate::translit::{deva_key, nasal_spellings};
 use crate::vidyut::chandas::{self, MeterInfo, Scansion};
@@ -685,7 +686,7 @@ impl From<AiError> for ApiError {
     match e {
       AiError::NotConfigured => ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
-        "AI is not configured (OPENROUTER_API_KEY)".into(),
+        "AI is not configured (AI_GATEWAY_API_KEY, or Vercel OIDC)".into(),
       ),
       AiError::RateLimited => ApiError(
         StatusCode::TOO_MANY_REQUESTS,
@@ -720,6 +721,7 @@ const MAX_METERS: usize = 12;
 pub async fn ai_meter(
   State(state): State<AppState>,
   auth: AuthUser,
+  gateway: GatewayAuth,
   Json(r): Json<TextRequest>,
 ) -> ApiResult<Option<AiPick>> {
   check_len(&r.text)?;
@@ -754,7 +756,7 @@ pub async fn ai_meter(
     .collect();
   let input = json!({ "verse": r.text.trim(), "scansion": scansion, "options": options });
   Ok(Json(Some(
-    ai::meter(&state.db, &auth, &input, &names).await?,
+    ai::meter(&state.db, &auth, &gateway, &input, &names).await?,
   )))
 }
 
@@ -794,6 +796,7 @@ fn describe_meter(m: &MeterInfo) -> String {
 pub async fn ai_join(
   State(state): State<AppState>,
   auth: AuthUser,
+  gateway: GatewayAuth,
   Json(r): Json<JoinRequest>,
 ) -> ApiResult<Option<AiPick>> {
   let joined = join(&r)?;
@@ -801,7 +804,7 @@ pub async fn ai_join(
     return Ok(Json(None));
   }
   Ok(Json(Some(
-    ai::join(&state.db, &auth, &r.words, &joined).await?,
+    ai::join(&state.db, &auth, &gateway, &r.words, &joined).await?,
   )))
 }
 

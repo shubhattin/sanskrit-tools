@@ -4,6 +4,7 @@ pub mod app;
 pub mod auth;
 pub mod db_url;
 pub mod entities;
+pub mod gateway;
 pub mod import;
 pub mod openapi;
 pub mod routes;

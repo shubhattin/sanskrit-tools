@@ -25,7 +25,7 @@ const WORK_ENTRY_CHARS: usize = 2_500;
 const LIST_MAX: usize = 40;
 
 /// The tools plus their Responses-API function specs (aisdk keeps its tool list private, and
-/// the OpenRouter model needs the specs to send).
+/// the gateway model needs the specs to send).
 pub struct AgentTools {
   pub tools: Vec<Tool>,
   pub specs: Vec<Value>,
