@@ -132,6 +132,7 @@ interface DhatuDetail { dhatu: Dhatu; works: { dictionary: Dictionary; entries: 
 | GET | `/api/dictionaries` | – | `Dictionary[]` |
 | GET | `/api/search` | `q` (required), `mode`=`sa`\|`en` (default `sa`), `dicts`=comma slugs (optional), `limit` per dict (default 20, max 100), `forms`=`0` to skip inflected-form analysis, tables and kosha (default on; ending variants like ज्ञानम् ↔ ज्ञान still match) | `SearchResponse` |
 | GET | `/api/suggest` | `q`, `limit` (default 12, max 50) | `Suggestion[]` (prefix autocomplete, one per word: its spellings are merged) |
+| GET | `/api/words/find` | `q` (required), and the options of [Words by akṣara](#words-by-akṣara-apiwordsfind) | `FindWordsResponse` |
 | GET | `/api/entries/{id}` | – | `{ entry: Entry, dictionary: Dictionary }` |
 | GET | `/api/dictionaries/{slug}/browse` | `seq` (center, default 0), `before` (default 15), `after` (default 30); or `q` to jump to a headword (as typed, else in another spelling, else loosely equal or starting with it) | `{ dictionary: Dictionary, items: BrowseItem[], center: number }` (`center` = seq jumped to) |
 | GET | `/api/sutras` | `q` optional (number prefix like `1.1` or text); `all=1` for the whole list (q ignored) | `Sutra[]` (max 200 unless `all=1`) |
@@ -165,6 +166,104 @@ and in vidyut's kosha (`vidyut_forms`) in parallel; the stems and roots of both 
 also the root joined to its upasargas) are searched as `match: 'form'` hits. The kosha also reads a
 word whose end was changed by sandhi (रामो → रामः), and for plain ASCII without an analysis as typed it
 tries the spellings it can stand for (`adraksham` → अद्राक्षम्: vowel length, retroflexes, ṣ, ṛ, nasals).
+
+## Words by akṣara (`/api/words/find`)
+
+Common words that show a varṇa, akṣara or syllable, for those who learn the script (Akshara). Public.
+Code: `src/routes/words.rs`; the MCP tool `find_words_by_akshara` is the same search.
+
+| Query | Default | |
+|---|---|---|
+| `q` | required | The target in Devanagari (अ, का, ङ, क्ष, कॢ) or SLP1 (ASCII is always read as SLP1: `Na` = ङ). Max 30 characters, else 400. |
+| `mode` | `prefer_prefix` | `prefer_prefix`: words that start with the target; if there are fewer than min(`limit`, 8), words that have it elsewhere follow. For targets that start with ङ ञ ण ळ, and halanta ones (क्), anywhere at once, as hardly any word starts with them. `prefix`: only at the start. `contains`: anywhere. |
+| `allow_conjunct` | `true` for ङ ञ ण ळ and halanta targets, else `false` | `false`: the exact sounds, so क (`ka`) finds कमल but not काक, किरण or क्रम. `true`: without the inherent अ, so ङ finds गङ्गा. |
+| `exclude_jnya` | `true` for ञ, else `false` | Leave out words that have ञ only in ज्ञ, where it cannot be seen. |
+| `dicts` | tier 1 | Comma-separated slugs to search instead; an unknown one is a 400. |
+| `min_len`, `max_len` | 2, 14 | Length in SLP1 letters (clamped to 1–30, 2–40). |
+| `limit` | 25 | 1–60. |
+| `with_nominative` | `true` | Fill `nominatives`. |
+
+```ts
+interface FindWordsResponse {
+  query: string;
+  slp1: string;                   // the target
+  effective_mode: string;         // 'prefix' | 'contains' | 'prefix+contains'
+  tier_used: string;              // 'tier1' | 'tier1+tier2' | 'custom' (`dicts` given)
+  total_candidates: number;       // matching headword keys (spelling variants counted apart)
+  words: WordCandidate[];         // best first
+}
+
+interface WordCandidate {
+  stem: string;                   // Devanagari, class nasals: अङ्क, not अंक (अंक only for the target अं)
+  slp1: string;
+  nominatives: NominativeForm[];  // empty for indeclinables, roots and words of unknown gender
+  match_position: string;         // 'prefix' | 'contains'
+  score: number;
+  commonness: number;             // corpus frequency (vidyut-cheda), log scale, 0 – about 0.8
+  dict_count: number;
+  in_ashtadhyayi_shabda: boolean; // has a curated declension
+  dicts: string[];
+  glosses: WordGloss[];           // at most 4, one per dictionary: { dict, headword, gloss } (~220 characters)
+}
+
+interface NominativeForm {
+  form: string;                   // Devanagari, in the spelling that shows the target
+  linga: string | null;           // 'pum' | 'stri' | 'napumsaka'; null: not known, or the same in all
+  vacana: string;                 // 'eka'; 'dvi' | 'bahu' only for a word without a singular (पञ्चन् → पञ्च)
+  source: string;                 // 'ashtadhyayi_shabda' | 'apte' | 'vidyut'
+}
+```
+
+- Tier 1: `mw`, `apte`, `macdonell`, `shabda-sagara`, `indowordnet`, `amarakosha`. With fewer than 5
+  candidates there, tier 2 is searched too: `vacaspatyam`, `kalpadruma`, `apte-hi`, `bhsd`, `rv-padasvara`.
+- Spellings of a word are merged (`canon_key`), and a class nasal is also looked for as anusvāra (ङ finds
+  what works list as संकल्प, shown as सङ्कल्प).
+- Score: number of dictionaries, +1 each for Macdonell, WordNet and Amarakośa, +3 with a curated
+  declension, +3 × `commonness`, a little for 3–9 letters, +4 for words that start with the target in
+  `prefix+contains`; −5 for verbal roots (कॢप्).
+- Nominatives come from the curated declension, else Apte's headword (अङ्कः, कमलम्), else vidyut declines
+  the stem in the genders the articles give.
+
+## MCP server (`/api/mcp`)
+
+The dictionaries and grammar for AI clients elsewhere (`src/mcp/mod.rs`, SDK: `rmcp`). Read-only, and no
+paid model calls or web search. Not in the OpenAPI document.
+
+- Transport: stateless Streamable HTTP. Each JSON-RPC message is a `POST` that is answered with one JSON
+  body: no session (`Mcp-Session-Id`), no event stream (`GET` and `DELETE` → 405). Clients send
+  `Accept: application/json, text/event-stream`.
+- Auth: an API key of tsc-users with the permission `{ "dict": ["mcp"] }`, as `Authorization: Bearer <key>`
+  or `X-API-Key: <key>`. The session cookie does not count.
+- Tools: `find_words_by_akshara` (above), `list_dictionaries`, and the agent's `search_dictionaries`,
+  `get_entry`, `suggest_headwords`, `browse_dictionary`, `find_paradigms`, `get_paradigm`, `search_dhatus`,
+  `get_dhatu`, `search_sutras`, `get_sutra` and `vidyut_{decline,conjugate,krdantas,derivation,analyze,sandhi,meter}`
+  (shapes: `docs/agent.md` § Tools). A result is one text block with JSON; what goes wrong in a tool is a
+  result with `isError`. `search_dictionaries` without `dicts` searches all works.
+
+```json
+{ "mcpServers": { "sans-dict": {
+  "type": "http", "url": "https://<host>/api/mcp",
+  "headers": { "Authorization": "Bearer <key>" }
+} } }
+```
+
+### API keys
+
+`src/auth.rs` § API keys: the server asks `POST ${VITE_BETTER_AUTH_URL}/api/api-key/verify` with the header
+`X-Internal-Secret` (`INTERNAL_API_VERIFY_SECRET`, the same in both projects) and
+`{ "key", "permissions" }`. A valid key is remembered for 60 s per instance (as a hash), so a revoked one
+works at most that long; refusals are never remembered.
+
+| Status | When |
+|---|---|
+| 401 | No key; or it is invalid, expired or disabled, or its user is banned |
+| 403 | The key lacks the permission |
+| 429 | Its rate limit is used up |
+| 502 | tsc-users cannot be reached, or refuses our secret |
+| 503 | `INTERNAL_API_VERIFY_SECRET` is not set here, or not in tsc-users |
+
+To put other routes behind a key, one line on their router:
+`.route_layer(from_fn_with_state(ApiKeyGate::new(&state, "dict", "search"), require_api_key))`.
 
 ## Vidyut (`/api/vidyut/*`)
 

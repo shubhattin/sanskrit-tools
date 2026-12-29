@@ -12,6 +12,9 @@
 //! handlers just take `auth: AuthUser`:
 //! - [`require_user`]: anyone signed in (`/api/vidyut/ai/*`).
 //! - [`require_admin`]: only admins, others get 403 (`/api/agent/*`, `/api/vidyut/texts/*`).
+//!
+//! And one for programs, which have an API key of tsc-users instead of a cookie: [`require_api_key`]
+//! (`/api/mcp`), with the permissions the route asks of the key ([`ApiKeyGate`]).
 
 use crate::routes::ApiError;
 use crate::state::AppState;
@@ -20,9 +23,12 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// `user` part of the Better Auth `get-session` response (admin plugin adds `role`).
 #[derive(Debug, Deserialize)]
@@ -48,7 +54,7 @@ pub struct AuthUserInner {
   pub admin: bool,
 }
 
-/// Extractor for the authenticated user, inserted by [`require_user`] / [`require_admin`].
+/// Extractor for the authenticated user, inserted by the layers here.
 #[derive(Clone, Debug)]
 pub struct AuthUser(pub Arc<AuthUserInner>);
 
@@ -141,14 +147,18 @@ async fn authenticate(
   }
 }
 
-async fn run_as(user: SessionUser, mut req: Request, next: Next) -> Response {
-  req
-    .extensions_mut()
-    .insert(AuthUser(Arc::new(AuthUserInner {
+impl From<SessionUser> for AuthUser {
+  fn from(user: SessionUser) -> Self {
+    AuthUser(Arc::new(AuthUserInner {
       admin: has_admin_role(user.role.as_deref()),
       user_id: user.id,
       email: user.email,
-    })));
+    }))
+  }
+}
+
+async fn run_as(user: impl Into<AuthUser>, mut req: Request, next: Next) -> Response {
+  req.extensions_mut().insert(user.into());
   next.run(req).await
 }
 
@@ -165,6 +175,183 @@ pub async fn require_admin(State(state): State<AppState>, req: Request, next: Ne
   match authenticate(&state, req.method(), req.headers()).await {
     Ok(user) if has_admin_role(user.role.as_deref()) => run_as(user, req, next).await,
     Ok(_) => ApiError(StatusCode::FORBIDDEN, "admin access required".into()).into_response(),
+    Err(e) => e.into_response(),
+  }
+}
+
+// --- API keys ------------------------------------------------------------------------------------
+
+/// How long a verified key is trusted without asking again: a revoked key works at most this long.
+const API_KEY_TTL: Duration = Duration::from_secs(60);
+const API_KEY_CACHE_MAX: usize = 1024;
+
+/// SHA-256 of a key and the permissions it was verified for; the key itself is not kept.
+type ApiKeyHash = [u8; 32];
+
+/// Keys that were found valid lately. Refusals are not kept: a new key, or one whose rate limit has
+/// passed, works at once.
+#[derive(Default)]
+pub struct ApiKeyCache(HashMap<ApiKeyHash, (Instant, AuthUser)>);
+
+impl ApiKeyCache {
+  fn get(&self, hash: &ApiKeyHash, now: Instant) -> Option<AuthUser> {
+    let (at, user) = self.0.get(hash)?;
+    (now.duration_since(*at) < API_KEY_TTL).then(|| user.clone())
+  }
+
+  fn insert(&mut self, hash: ApiKeyHash, user: AuthUser, now: Instant) {
+    if self.0.len() >= API_KEY_CACHE_MAX && !self.0.contains_key(&hash) {
+      self
+        .0
+        .retain(|_, (at, _)| now.duration_since(*at) < API_KEY_TTL);
+      if self.0.len() >= API_KEY_CACHE_MAX {
+        let oldest = self.0.iter().min_by_key(|(_, (at, _))| *at);
+        if let Some(oldest) = oldest.map(|(h, _)| *h) {
+          self.0.remove(&oldest);
+        }
+      }
+    }
+    self.0.insert(hash, (now, user));
+  }
+}
+
+/// Resource → actions (`{ "dict": ["mcp"] }`), as Better Auth's API-key plugin has them. Sorted, so
+/// that equal permissions are equal JSON.
+pub type Permissions = BTreeMap<String, Vec<String>>;
+
+/// State of [`require_api_key`]: what a route asks of the key. To put a router behind it:
+/// `.route_layer(from_fn_with_state(ApiKeyGate::new(&state, "dict", "mcp"), require_api_key))`.
+#[derive(Clone)]
+pub struct ApiKeyGate {
+  state: AppState,
+  permissions: Arc<Permissions>,
+}
+
+impl ApiKeyGate {
+  pub fn new(state: &AppState, resource: &str, action: &str) -> Self {
+    ApiKeyGate {
+      state: state.clone(),
+      permissions: Arc::new([(resource.to_string(), vec![action.to_string()])].into()),
+    }
+  }
+
+  fn hash(&self, key: &str) -> ApiKeyHash {
+    let permissions = serde_json::to_vec(&*self.permissions).unwrap_or_default();
+    let mut h = Sha256::new();
+    // The length keeps the two parts apart.
+    h.update((key.len() as u64).to_le_bytes());
+    h.update(key);
+    h.update(permissions);
+    h.finalize().into()
+  }
+}
+
+#[derive(Serialize)]
+struct VerifyRequest<'a> {
+  key: &'a str,
+  permissions: &'a Permissions,
+}
+
+/// Body of a 200 from tsc-users' `/api/api-key/verify`.
+#[derive(Deserialize)]
+struct VerifyResponse {
+  valid: bool,
+  user: Option<SessionUser>,
+  code: Option<String>,
+  message: Option<String>,
+}
+
+/// `Authorization: Bearer <key>`, else `X-API-Key: <key>`.
+fn presented_key(headers: &HeaderMap) -> Option<&str> {
+  let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+  let bearer = value("authorization").and_then(|v| {
+    let (scheme, key) = v.trim().split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then_some(key.trim())
+  });
+  bearer
+    .filter(|k| !k.is_empty())
+    .or_else(|| value("x-api-key").map(str::trim))
+    .filter(|k| !k.is_empty())
+}
+
+fn refused(code: Option<&str>, message: Option<String>) -> ApiError {
+  let (status, default) = match code {
+    Some("RATE_LIMITED") => (StatusCode::TOO_MANY_REQUESTS, "api key rate limit exceeded"),
+    Some("INSUFFICIENT_PERMISSIONS") => (
+      StatusCode::FORBIDDEN,
+      "api key lacks the required permission",
+    ),
+    _ => (StatusCode::UNAUTHORIZED, "invalid api key"),
+  };
+  let message = message.filter(|m| !m.trim().is_empty());
+  ApiError(status, message.unwrap_or_else(|| default.into()))
+}
+
+/// Asks tsc-users whether the key is valid and has the permissions.
+async fn verify_api_key(gate: &ApiKeyGate, secret: &str, key: &str) -> Result<AuthUser, ApiError> {
+  let unavailable = |e: String| {
+    eprintln!("api key verification failed: {e}");
+    ApiError(StatusCode::BAD_GATEWAY, "auth service unavailable".into())
+  };
+  let res = gate
+    .state
+    .http
+    .post(format!("{}/api/api-key/verify", gate.state.better_auth_url))
+    .header("X-Internal-Secret", secret)
+    .json(&VerifyRequest {
+      key,
+      permissions: &gate.permissions,
+    })
+    .send()
+    .await
+    .map_err(|e| unavailable(e.to_string()))?;
+  match res.status() {
+    StatusCode::OK => {}
+    StatusCode::SERVICE_UNAVAILABLE => {
+      eprintln!("api key verification failed: tsc-users has no INTERNAL_API_VERIFY_SECRET");
+      return Err(ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "auth service not configured".into(),
+      ));
+    }
+    // 401: our secret is not the one tsc-users has. Not the caller's fault.
+    status => return Err(unavailable(format!("status {status}"))),
+  }
+  let body: VerifyResponse = res.json().await.map_err(|e| unavailable(e.to_string()))?;
+  if !body.valid {
+    return Err(refused(body.code.as_deref(), body.message));
+  }
+  let user = body
+    .user
+    .ok_or_else(|| unavailable("a valid key without a user".into()))?;
+  Ok(user.into())
+}
+
+async fn authenticate_key(gate: &ApiKeyGate, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
+  let key = presented_key(headers)
+    .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "api key required".into()))?;
+  let Some(secret) = gate.state.internal_api_verify_secret.as_deref() else {
+    return Err(ApiError(
+      StatusCode::SERVICE_UNAVAILABLE,
+      "api key verification not configured".into(),
+    ));
+  };
+  let hash = gate.hash(key);
+  let known = gate.state.api_keys.read().await.get(&hash, Instant::now());
+  if let Some(user) = known {
+    return Ok(user);
+  }
+  let user = verify_api_key(gate, secret, key).await?;
+  let mut cache = gate.state.api_keys.write().await;
+  cache.insert(hash, user.clone(), Instant::now());
+  Ok(user)
+}
+
+/// Route layer: an API key of tsc-users with the gate's permissions. Its owner is the [`AuthUser`].
+/// No cookie is read, so there is no cross-site check: a page cannot make a browser send the key.
+pub async fn require_api_key(State(gate): State<ApiKeyGate>, req: Request, next: Next) -> Response {
+  match authenticate_key(&gate, req.headers()).await {
+    Ok(user) => run_as(user, req, next).await,
     Err(e) => e.into_response(),
   }
 }
@@ -205,5 +392,200 @@ mod tests {
       .user;
     assert_eq!(user.id, "u1");
     assert!(!has_admin_role(user.role.as_deref()));
+  }
+
+  fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+    pairs
+      .iter()
+      .map(|(k, v)| (k.parse().unwrap(), v.parse().unwrap()))
+      .collect::<HeaderMap>()
+  }
+
+  #[test]
+  fn keys_in_headers() {
+    let key = |pairs: &[(&'static str, &str)]| presented_key(&headers(pairs)).map(str::to_string);
+    let k = Some("k1".to_string());
+    assert_eq!(key(&[("authorization", "Bearer k1")]), k);
+    assert_eq!(key(&[("authorization", "bearer  k1 ")]), k);
+    assert_eq!(key(&[("x-api-key", "k1")]), k);
+    assert_eq!(
+      key(&[("authorization", "Bearer k1"), ("x-api-key", "k2")]),
+      k
+    );
+    assert_eq!(key(&[("authorization", "Basic x"), ("x-api-key", "k1")]), k);
+    assert_eq!(key(&[("authorization", "Bearer "), ("x-api-key", "k1")]), k);
+    for none in [
+      &[][..],
+      &[("authorization", "Bearer ")],
+      &[("x-api-key", " ")],
+    ] {
+      assert_eq!(key(none), None);
+    }
+  }
+
+  fn user(id: &str) -> AuthUser {
+    SessionUser {
+      id: id.into(),
+      email: None,
+      role: None,
+    }
+    .into()
+  }
+
+  #[test]
+  fn cached_keys_expire_and_are_bounded() {
+    let hash = |i: usize| {
+      let mut h = [0u8; 32];
+      h[..8].copy_from_slice(&i.to_le_bytes());
+      h
+    };
+    let start = Instant::now();
+    let mut cache = ApiKeyCache::default();
+    cache.insert(hash(0), user("u0"), start);
+    assert!(cache.get(&hash(0), start + API_KEY_TTL / 2).is_some());
+    assert!(cache.get(&hash(0), start + API_KEY_TTL).is_none());
+    // Full of keys still valid: the oldest goes.
+    for i in 1..=API_KEY_CACHE_MAX {
+      cache.insert(hash(i), user("u"), start + Duration::from_millis(i as u64));
+    }
+    assert_eq!(cache.0.len(), API_KEY_CACHE_MAX);
+    assert!(!cache.0.contains_key(&hash(0)));
+    assert!(cache.0.contains_key(&hash(1)));
+    // Full of old ones: they all go.
+    cache.insert(hash(9999), user("u"), start + API_KEY_TTL * 3);
+    assert_eq!(cache.0.len(), 1);
+  }
+
+  /// A tsc-users that answers by the key's name, and counts what it is asked.
+  async fn auth_server() -> (String, Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+    use axum::Json;
+    use serde_json::{Value, json};
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let verify = move |headers: HeaderMap, Json(body): Json<Value>| {
+      let log = log.clone();
+      async move {
+        let refuse = |code: &str| Json(json!({ "valid": false, "code": code, "message": code }));
+        let key = body["key"].as_str().unwrap_or_default().to_string();
+        log.lock().unwrap().push(body);
+        if headers
+          .get("x-internal-secret")
+          .is_none_or(|v| v != "s3cret")
+        {
+          return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "unauthorized" })),
+          );
+        }
+        match key.as_str() {
+          "good" => (
+            StatusCode::OK,
+            Json(json!({
+              "valid": true,
+              "user": { "id": "u1", "email": "a@example.com", "role": "admin" },
+              "key": { "id": "k", "name": null, "prefix": "tsc_", "permissions": { "dict": ["mcp"] } },
+            })),
+          ),
+          "limited" => (StatusCode::OK, refuse("RATE_LIMITED")),
+          "weak" => (StatusCode::OK, refuse("INSUFFICIENT_PERMISSIONS")),
+          "banned" => (StatusCode::OK, refuse("USER_BANNED")),
+          "unset" => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))),
+          "broken" => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({}))),
+          _ => (StatusCode::OK, refuse("INVALID_API_KEY")),
+        }
+      }
+    };
+    let app = axum::Router::new().route("/api/api-key/verify", axum::routing::post(verify));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, asked)
+  }
+
+  /// Status and `error` (or the body) of a request to a route behind the gate.
+  async fn call(state: &AppState, action: &str, key: Option<&str>) -> (StatusCode, String) {
+    use tower::ServiceExt;
+    let whoami = |user: AuthUser| async move { format!("{} {}", user.user_id, user.admin) };
+    let app: axum::Router = axum::Router::new()
+      .route("/", axum::routing::get(whoami))
+      .route_layer(axum::middleware::from_fn_with_state(
+        ApiKeyGate::new(state, "dict", action),
+        require_api_key,
+      ));
+    let mut req = Request::get("/");
+    if let Some(key) = key {
+      req = req.header("authorization", format!("Bearer {key}"));
+    }
+    let res = app
+      .oneshot(req.body(axum::body::Body::empty()).unwrap())
+      .await
+      .unwrap();
+    let status = res.status();
+    let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    let error = serde_json::from_str::<serde_json::Value>(&text)
+      .ok()
+      .and_then(|v| Some(v["error"].as_str()?.to_string()));
+    (status, error.unwrap_or(text))
+  }
+
+  #[tokio::test]
+  async fn api_keys_are_verified_and_cached() {
+    let (url, asked) = auth_server().await;
+    let state = AppState::offline(&url, Some("s3cret"));
+    let count = || asked.lock().unwrap().len();
+
+    let missing = call(&state, "mcp", None).await;
+    assert_eq!(
+      missing,
+      (StatusCode::UNAUTHORIZED, "api key required".into())
+    );
+    assert_eq!(count(), 0);
+
+    for _ in 0..3 {
+      let ok = call(&state, "mcp", Some("good")).await;
+      assert_eq!(ok, (StatusCode::OK, "u1 true".into()));
+    }
+    assert_eq!(count(), 1);
+    assert_eq!(
+      asked.lock().unwrap()[0],
+      serde_json::json!({ "key": "good", "permissions": { "dict": ["mcp"] } })
+    );
+    // What was verified for one permission is not for another.
+    call(&state, "search", Some("good")).await;
+    assert_eq!(count(), 2);
+
+    for (key, status) in [
+      ("limited", StatusCode::TOO_MANY_REQUESTS),
+      ("weak", StatusCode::FORBIDDEN),
+      ("banned", StatusCode::UNAUTHORIZED),
+      ("nonsense", StatusCode::UNAUTHORIZED),
+      ("unset", StatusCode::SERVICE_UNAVAILABLE),
+      ("broken", StatusCode::BAD_GATEWAY),
+    ] {
+      let before = count();
+      assert_eq!(call(&state, "mcp", Some(key)).await.0, status, "{key}");
+      assert_eq!(call(&state, "mcp", Some(key)).await.0, status, "{key}");
+      assert_eq!(count(), before + 2, "{key} must not be cached");
+    }
+  }
+
+  #[tokio::test]
+  async fn api_keys_need_a_working_auth_service() {
+    let (url, _) = auth_server().await;
+    let without = AppState::offline(&url, None);
+    let got = call(&without, "mcp", Some("good")).await;
+    assert_eq!(
+      got,
+      (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "api key verification not configured".into()
+      )
+    );
+    let unavailable = (StatusCode::BAD_GATEWAY, "auth service unavailable".into());
+    let wrong = AppState::offline(&url, Some("wrong"));
+    assert_eq!(call(&wrong, "mcp", Some("good")).await, unavailable);
+    let down = AppState::offline("http://127.0.0.1:1", Some("s3cret"));
+    assert_eq!(call(&down, "mcp", Some("good")).await, unavailable);
   }
 }

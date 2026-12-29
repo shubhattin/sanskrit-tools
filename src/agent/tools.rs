@@ -1,6 +1,9 @@
 //! The agent's dictionary tools (aisdk [`Tool`]s). Each one calls the same handler as the public
 //! API, so the agent sees exactly what the site shows, then trims it for the model: HTML → text,
 //! long texts capped, ids kept so the UI can link to the pages. Shapes: `docs/agent.md`.
+//!
+//! The MCP server ([`crate::mcp`]) has the same dictionary and grammar tools: both take them from
+//! [`add_dictionary_tools`], each through its own [`ToolSink`].
 
 use crate::agent::poetry::{self as pt, AgentKind};
 use crate::agent::text::{senses_text, truncate};
@@ -13,7 +16,7 @@ use axum::extract::{Path, Query, State};
 use schemars::{JsonSchema, schema_for};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -42,11 +45,35 @@ pub struct ToolCtx {
   pub web_search: Option<WebSearch>,
 }
 
-pub fn agent_tools(ctx: &ToolCtx, kind: AgentKind) -> AgentTools {
-  let mut t = AgentTools {
-    tools: Vec::new(),
-    specs: Vec::new(),
+/// Where tools are registered: the agent's list, or the MCP server's.
+pub trait ToolSink {
+  /// `run` gets the model's input (whose JSON schema is that of `I`) and returns what it is shown, or
+  /// an error it can act on.
+  fn add<I, O, Fut>(
+    &mut self,
+    ctx: &ToolCtx,
+    name: &'static str,
+    description: &'static str,
+    run: fn(ToolCtx, I) -> Fut,
+  ) where
+    I: DeserializeOwned + JsonSchema + Send + 'static,
+    O: Serialize + 'static,
+    Fut: Future<Output = Result<O, String>> + Send + 'static;
+}
+
+/// JSON schema of a tool's input, without what models have no use for.
+pub fn input_schema<I: JsonSchema>() -> Map<String, Value> {
+  let mut schema = match serde_json::to_value(schema_for!(I)) {
+    Ok(Value::Object(map)) => map,
+    _ => Map::new(),
   };
+  schema.remove("$schema");
+  schema.remove("title");
+  schema
+}
+
+/// The tools that read the dictionaries and Pāṇini's grammar: no side effects, nothing paid.
+pub fn add_dictionary_tools(t: &mut impl ToolSink, ctx: &ToolCtx) {
   t.add::<SearchInput, _, _>(
     ctx,
     "search_dictionaries",
@@ -184,6 +211,14 @@ pub fn agent_tools(ctx: &ToolCtx, kind: AgentKind) -> AgentTools {
      (vṛtta, jāti or anuṣṭubh) and other compatible meters.",
     vt::meter,
   );
+}
+
+pub fn agent_tools(ctx: &ToolCtx, kind: AgentKind) -> AgentTools {
+  let mut t = AgentTools {
+    tools: Vec::new(),
+    specs: Vec::new(),
+  };
+  add_dictionary_tools(&mut t, ctx);
   if kind == AgentKind::Poetry {
     t.add::<pt::ScanInput, _, _>(ctx, "vidyut_scan", pt::SCAN_DESC, pt::scan);
     t.add::<pt::FindWordsInput, _, _>(
@@ -212,23 +247,19 @@ pub fn agent_tools(ctx: &ToolCtx, kind: AgentKind) -> AgentTools {
   t
 }
 
-impl AgentTools {
+impl ToolSink for AgentTools {
   fn add<I, O, Fut>(
     &mut self,
     ctx: &ToolCtx,
-    name: &str,
-    description: &str,
+    name: &'static str,
+    description: &'static str,
     run: fn(ToolCtx, I) -> Fut,
   ) where
     I: DeserializeOwned + JsonSchema + Send + 'static,
-    O: Serialize,
+    O: Serialize + 'static,
     Fut: Future<Output = Result<O, String>> + Send + 'static,
   {
-    let mut schema = serde_json::to_value(schema_for!(I)).unwrap_or_else(|_| json!({}));
-    if let Value::Object(map) = &mut schema {
-      map.remove("$schema");
-      map.remove("title");
-    }
+    let schema = Value::Object(input_schema::<I>());
     self.specs.push(json!({
       "type": "function",
       "name": name,
@@ -309,8 +340,8 @@ fn work_groups(groups: &Value, chars: usize) -> Vec<Value> {
 struct SearchInput {
   /// Word or phrase. Sanskrit in any script; English with mode "en".
   query: String,
-  /// Dictionary slugs to search. Omit to search the reader's preferred dictionaries; use
-  /// ["all"] to search every dictionary.
+  /// Dictionary slugs to search. Omit to search the reader's preferred dictionaries (all of them
+  /// when there is no preference); use ["all"] to search every dictionary.
   dicts: Option<Vec<String>>,
   /// "sa" (default): Sanskrit headword lookup. "en": English full-text search.
   mode: Option<String>,
@@ -347,7 +378,7 @@ async fn search_dictionaries(ctx: ToolCtx, input: SearchInput) -> Result<SearchO
         .collect();
       if !unknown.is_empty() {
         return Err(format!(
-          "unknown dictionary slug(s): {} (see the dictionary list in your instructions)",
+          "unknown dictionary slug(s): {} (see the dictionary list)",
           unknown
             .iter()
             .map(|s| s.as_str())

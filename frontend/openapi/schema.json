@@ -2113,6 +2113,133 @@
           }
         }
       }
+    },
+    "/api/words/find": {
+      "get": {
+        "tags": [
+          "words"
+        ],
+        "summary": "Common words that show an akṣara, for those who learn the script: ranked by how many\ndictionaries have them and how often texts use them, with nominative forms and glosses.",
+        "operationId": "words.find",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Target varṇa, akṣara or syllable, in Devanagari (अ, का, ङ, क्ष, कॢ) or SLP1 (a, kA, Na, kza,\nkx). At most 30 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "\"prefer_prefix\" (default): words that start with the target, and when there are few, words\nthat have it elsewhere; for ङ ञ ण ळ and halanta targets (क्), which hardly start a word, always\nanywhere. \"prefix\": only at the start. \"contains\": anywhere.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "allow_conjunct",
+            "in": "query",
+            "description": "false: the exact sounds (क finds कमल, not काक or क्रम). true: the consonant with any vowel or in\na conjunct (ङ finds गङ्गा). Default: true for ङ ञ ण ळ and halanta targets, else false.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "exclude_jnya",
+            "in": "query",
+            "description": "Leave out words that have ञ only in ज्ञ, where it cannot be seen. Default: true when the target\nis ञ.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "dicts",
+            "in": "query",
+            "description": "Comma-separated dictionary slugs to search instead of the default ones.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_len",
+            "in": "query",
+            "description": "Shortest word, in SLP1 letters (default 2).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_len",
+            "in": "query",
+            "description": "Longest word, in SLP1 letters (default 14, max 40).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Number of words (default 25, max 60).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "with_nominative",
+            "in": "query",
+            "description": "Give the nominative singular (प्रथमा एकवचनम्) of each word (default true).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching words, best first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindWordsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or too long query, unknown mode or dictionary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3236,6 +3363,46 @@
           }
         }
       },
+      "FindWordsResponse": {
+        "type": "object",
+        "required": [
+          "query",
+          "slp1",
+          "effective_mode",
+          "tier_used",
+          "total_candidates",
+          "words"
+        ],
+        "properties": {
+          "effective_mode": {
+            "type": "string",
+            "description": "`prefix` | `contains` | `prefix+contains`"
+          },
+          "query": {
+            "type": "string"
+          },
+          "slp1": {
+            "type": "string",
+            "description": "The target in SLP1."
+          },
+          "tier_used": {
+            "type": "string",
+            "description": "`tier1` | `tier1+tier2` | `custom` (`dicts` was given)"
+          },
+          "total_candidates": {
+            "type": "integer",
+            "description": "Headword keys that match, spelling variants counted apart; `words` are the best of them.",
+            "minimum": 0
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordCandidate"
+            },
+            "description": "Best first."
+          }
+        }
+      },
       "Fit": {
         "type": "string",
         "enum": [
@@ -3604,6 +3771,35 @@
           "written": {
             "type": "string",
             "description": "As it stands in the text."
+          }
+        }
+      },
+      "NominativeForm": {
+        "type": "object",
+        "required": [
+          "form",
+          "vacana",
+          "source"
+        ],
+        "properties": {
+          "form": {
+            "type": "string",
+            "description": "Devanagari"
+          },
+          "linga": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`pum` | `stri` | `napumsaka`; null when not known or the same in all three."
+          },
+          "source": {
+            "type": "string",
+            "description": "`ashtadhyayi_shabda` (curated table) | `apte` (its headword) | `vidyut` (generated)"
+          },
+          "vacana": {
+            "type": "string",
+            "description": "`eka`; `dvi` or `bahu` only for a word that has no singular (पञ्चन् → पञ्च)."
           }
         }
       },
@@ -4773,6 +4969,93 @@
           }
         }
       },
+      "WordCandidate": {
+        "type": "object",
+        "required": [
+          "stem",
+          "slp1",
+          "nominatives",
+          "match_position",
+          "score",
+          "commonness",
+          "dict_count",
+          "in_ashtadhyayi_shabda",
+          "dicts",
+          "glosses"
+        ],
+        "properties": {
+          "commonness": {
+            "type": "number",
+            "format": "float",
+            "description": "Corpus frequency on a log scale, 0 (not seen) to about 0.8."
+          },
+          "dict_count": {
+            "type": "integer",
+            "description": "Number of searched dictionaries that have the word.",
+            "minimum": 0
+          },
+          "dicts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Their slugs."
+          },
+          "glosses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WordGloss"
+            }
+          },
+          "in_ashtadhyayi_shabda": {
+            "type": "boolean",
+            "description": "Among the curated declensions of ashtadhyayi.com."
+          },
+          "match_position": {
+            "type": "string",
+            "description": "`prefix` | `contains`"
+          },
+          "nominatives": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NominativeForm"
+            },
+            "description": "Nominative forms, one or more per gender. Empty for indeclinables and roots, and with\n`with_nominative=false`."
+          },
+          "score": {
+            "type": "number",
+            "format": "float"
+          },
+          "slp1": {
+            "type": "string"
+          },
+          "stem": {
+            "type": "string",
+            "description": "Stem (prātipadika), Devanagari. Nasals are written as those of their class (अङ्क, not अंक)."
+          }
+        }
+      },
+      "WordGloss": {
+        "type": "object",
+        "required": [
+          "dict",
+          "headword",
+          "gloss"
+        ],
+        "properties": {
+          "dict": {
+            "type": "string",
+            "description": "Dictionary slug"
+          },
+          "gloss": {
+            "type": "string",
+            "description": "Plain text, shortened."
+          },
+          "headword": {
+            "type": "string"
+          }
+        }
+      },
       "WordSpec": {
         "oneOf": [
           {
@@ -4941,6 +5224,10 @@
     {
       "name": "search",
       "description": "Sanskrit / English search and autocomplete"
+    },
+    {
+      "name": "words",
+      "description": "Words for learners, by akshara"
     },
     {
       "name": "sutras",

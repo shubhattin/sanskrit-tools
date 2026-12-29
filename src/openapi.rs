@@ -8,6 +8,7 @@ use crate::routes::dhatus::{Dhatu, DhatuDetail};
 use crate::routes::paradigms::{Paradigm, ParadigmSummary};
 use crate::routes::search::{DictionaryHits, EntryHit, FormAnalysis, SearchResponse, Suggestion};
 use crate::routes::sutras::{Sutra, SutraDetail};
+use crate::routes::words::{FindWordsResponse, NominativeForm, WordCandidate, WordGloss};
 use crate::routes::{DictEntries, Dictionary, Entry, ErrorBody};
 
 /// Root OpenAPI document; operation paths are registered by nested [`utoipa_axum::OpenApiRouter`]s.
@@ -23,6 +24,7 @@ use crate::routes::{DictEntries, Dictionary, Entry, ErrorBody};
       DictKind, Lang,
       Dictionary, Entry, DictEntries, EntryResponse, BrowseItem, BrowseResponse,
       EntryHit, DictionaryHits, FormAnalysis, SearchResponse, Suggestion,
+      FindWordsResponse, WordCandidate, NominativeForm, WordGloss,
       Sutra, SutraDetail,
       Dhatu, DhatuDetail,
       ParadigmSummary, Paradigm,
@@ -30,6 +32,7 @@ use crate::routes::{DictEntries, Dictionary, Entry, ErrorBody};
     tags(
         (name = "dictionaries", description = "Dictionaries, entries, book-order browsing"),
         (name = "search", description = "Sanskrit / English search and autocomplete"),
+        (name = "words", description = "Words for learners, by akshara"),
         (name = "sutras", description = "Astadhyayi sutras and commentaries"),
         (name = "dhatus", description = "Dhatupatha roots and dhatu works"),
         (name = "paradigms", description = "Inflection tables"),

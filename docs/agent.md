@@ -128,6 +128,9 @@ carries encrypted reasoning and must not be rendered), `text`, `tool-<name>` (st
 
 ## Tools (`AgentUITools`)
 
+The dictionary and `vidyut_*` tools are also those of the MCP server (`docs/api.md` § MCP server): both
+register them with `add_dictionary_tools` (`src/agent/tools.rs`).
+
 All Sanskrit input may be in any script (Devanagari, IAST, HK, ITRANS, SLP1); output headwords
 are Devanagari. `text` fields are plain text (HTML stripped) and may be truncated (`…`).
 Links in the UI: entry → `/entry/$id`, paradigm → `/paradigm/$id`, dhātu → `/dhatu/$id`,

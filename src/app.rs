@@ -4,10 +4,13 @@
 //!   dictionary agent under `/api/agent/*` (`docs/agent.md`) and the saved Cheda texts under
 //!   `/api/vidyut/texts` (both admin-only via [`crate::auth::require_admin`]), and the AI readings
 //!   under `/api/vidyut/ai/*` (signed-in users, [`crate::auth::require_user`]).
+//! - `/api/mcp`: the same dictionaries and grammar as an MCP server ([`crate::mcp`]), for programs
+//!   with an API key ([`crate::auth::require_api_key`]).
 //! - Everything else: the built frontend from `STATIC_DIR` (SPA fallback to
 //!   its shell HTML) when set; otherwise 404. In dev Vite serves the frontend
 //!   and proxies `/api` here.
 
+use crate::auth::ApiKeyGate;
 use crate::state::AppState;
 use axum::Router;
 use axum::http::{StatusCode, Uri};
@@ -64,12 +67,17 @@ pub async fn init_state() -> Result<AppState, String> {
   if !better_auth_url.starts_with("http://") && !better_auth_url.starts_with("https://") {
     return Err("VITE_BETTER_AUTH_URL must be set: expected an http(s) URL".to_string());
   }
+  // Optional: only the routes behind an API key (`/api/mcp`) need it.
+  let internal_api_verify_secret = std::env::var("INTERNAL_API_VERIFY_SECRET")
+    .ok()
+    .map(|v| v.trim().to_string())
+    .filter(|v| !v.is_empty());
   let http = reqwest::Client::builder()
     .timeout(Duration::from_secs(10))
     .build()
     .map_err(|e| format!("failed to build HTTP client: {e}"))?;
   // Caches the 29-row dictionary list (refreshed with a TTL on read).
-  AppState::new(db, http, better_auth_url)
+  AppState::new(db, http, better_auth_url, internal_api_verify_secret)
     .await
     .map_err(|e| format!("failed to load dictionaries: {e}"))
 }
@@ -104,9 +112,15 @@ pub fn router(state: AppState) -> Router {
       state.clone(),
       crate::auth::require_admin,
     ));
+  // For AI clients elsewhere: an API key with the permission `dict: ["mcp"]`.
+  let mcp = crate::mcp::router(&state).route_layer(middleware::from_fn_with_state(
+    ApiKeyGate::new(&state, "dict", "mcp"),
+    crate::auth::require_api_key,
+  ));
   let api = api
     .merge(vidyut_ai)
     .merge(admin)
+    .merge(mcp)
     .route("/api/{*rest}", axum::routing::any(api_not_found))
     .with_state(state);
   let app = match std::env::var("STATIC_DIR").ok().filter(|s| !s.is_empty()) {
@@ -141,5 +155,33 @@ mod tests {
     assert_eq!(all.paths.paths.keys().filter(|p| guarded(p)).count(), 7);
     assert_eq!(public.paths.paths.keys().filter(|p| guarded(p)).count(), 0);
     assert_eq!(all.paths.paths.len(), public.paths.paths.len() + 7);
+  }
+
+  /// `/api/mcp` answers nobody without an API key, whatever the method, and is not a documented
+  /// (public) route.
+  #[tokio::test]
+  async fn mcp_needs_an_api_key() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+    let app = router(AppState::offline("http://127.0.0.1:1", Some("s3cret")));
+    for method in ["POST", "GET", "DELETE"] {
+      let req = Request::builder()
+        .method(method)
+        .uri("/api/mcp")
+        // A signed-in browser is not enough.
+        .header("cookie", "better-auth.session_token=x")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(Body::from(
+          r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+        ))
+        .unwrap();
+      let status = app.clone().oneshot(req).await.unwrap().status();
+      assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
+    }
+    let (_, all) = openapi_router().split_for_parts();
+    assert!(!all.paths.paths.contains_key("/api/mcp"));
+    assert!(all.paths.paths.contains_key("/api/words/find"));
   }
 }

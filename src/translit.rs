@@ -671,6 +671,37 @@ pub fn taught_nasals(key: &str) -> Option<String> {
   (taught != key).then_some(taught)
 }
 
+/// The key with the nasal of the class for an anusvāra before a stop (अंक → अङ्क, पंच → पञ्च).
+pub fn class_nasals(key: &str) -> String {
+  map_before_next(key, |c, next| match (c, nasal_of_stop(next)) {
+    (b'M', Some(n)) => n,
+    _ => c,
+  })
+}
+
+/// The other way round: anusvāra for a nasal before a stop of its class (अङ्क → अंक).
+pub fn anusvaras(key: &str) -> String {
+  map_before_next(key, |c, next| match nasal_of_stop(next) {
+    Some(n) if n == c => b'M',
+    _ => c,
+  })
+}
+
+/// How a word with this nasal can also be written: anusvāra and a stop of its class (ङ → ंक, ंख, ंग,
+/// ंघ). Empty for any other letter.
+pub fn nasal_as_anusvara(nasal: u8) -> Vec<String> {
+  class_of_nasal(nasal)
+    .bytes()
+    .filter(|&c| c != nasal)
+    .map(|c| format!("M{}", char::from(c)))
+    .collect()
+}
+
+/// Whether an SLP1 letter is a consonant (not a vowel, anusvāra or visarga).
+pub fn is_consonant(c: u8) -> bool {
+  c.is_ascii_alphabetic() && !is_vowel(c) && !matches!(c, b'M' | b'H')
+}
+
 /// Most spellings [`prefix_spellings`] gives.
 const MAX_PREFIXES: usize = 8;
 
