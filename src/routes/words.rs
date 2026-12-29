@@ -1,7 +1,7 @@
 //! Common, learner-friendly words that show a varṇa, akṣara or syllable (`/api/words/find`, and the
 //! MCP tool `find_words_by_akshara`), with their nominative singular and short glosses.
 
-use super::{ApiError, ApiResult, Dictionary, stmt};
+use super::{ApiError, Dictionary, stmt};
 use crate::agent::text::{senses_text, truncate};
 use crate::state::AppState;
 use crate::translit::{
@@ -12,6 +12,8 @@ use crate::vidyut::kosha;
 use crate::vidyut::prakriya::{self, LingaId, StemArgs, VacanaId};
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::http::header;
+use axum::response::IntoResponse;
 use regex::Regex;
 use schemars::JsonSchema;
 use sea_orm::{FromQueryResult, Value};
@@ -220,6 +222,15 @@ impl Target {
     };
     // Of a target that has ज्ञ itself there is nothing to leave out.
     let exclude_jnya = !slp1.contains("jY") && p.exclude_jnya.unwrap_or(first == b'Y');
+    // Common single vowels match vowel signs inside virtually every consonant across 100k–300k
+    // rows; independent svaras always have prefix hits, while rare F/x/X (ॠ/ऌ/ॡ) legitimately
+    // need contains mode.
+    if mode == Mode::Contains && needle.len() == 1 && b"aAiIuUfeEoO".contains(&needle.as_bytes()[0])
+    {
+      return Err(ApiError::bad_request(
+        "contains mode needs a consonant, syllable, or rare vowel (ॠ, ऌ, ॡ)",
+      ));
+    }
     Ok(Target {
       slp1,
       needle,
@@ -608,14 +619,28 @@ fn push_form(
   }
 }
 
+/// Whether an article is marked as an indeclinable (`ind.`) at the start.
+fn is_indeclinable(text: &str) -> bool {
+  static IND: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:\([^)]*\) ?|I\. |\d\. |Ved\. )*ind\.").expect("valid regex"));
+  IND.is_match(text)
+}
+
 /// Apte lists nominals in the nominative (अङ्कः, कमलम्); those in आ / ई are both stem and nominative.
 fn apte_nominatives(target: &Target, entries: &[&EntryRow]) -> Vec<NominativeForm> {
   let mut out = Vec::new();
   for e in entries.iter().filter(|e| e.dict == "apte") {
+    if is_root_article("apte", &e.text) || is_indeclinable(&e.text) {
+      continue;
+    }
     let (headword, stem) = (deva_key(&e.headword), e.key_slp1.as_str());
     let linga = if headword == stem {
-      // Not an indeclinable (पुनः) or a stem that Apte leaves as it is (राजन्).
+      // Not an indeclinable (पुनः, सदा), a root (दा, स्था), or a stem Apte leaves bare (राजन्).
       if !stem.ends_with(['A', 'I']) {
+        continue;
+      }
+      let g = genders(&e.text);
+      if !g.is_empty() && !g.contains(&LingaId::Stri) {
         continue;
       }
       Some(LingaId::Stri)
@@ -698,6 +723,12 @@ fn decline_singular(slp1: &str, linga: LingaId) -> Vec<String> {
   forms.map(restore).collect()
 }
 
+/// Whether an article notes a feminine stem in `-ī` (e.g. `mf(ई)n.`, `mf(ī)n.`, `f(ई)`).
+fn has_feminine_i_hint(article: &str) -> bool {
+  let head: String = article.chars().take(40).collect();
+  head.contains("f(ई)") || head.contains("f(ī)") || head.contains("f. (ई)")
+}
+
 /// Generated nominatives, in the genders the articles give.
 fn generated_nominatives(
   target: &Target,
@@ -705,16 +736,23 @@ fn generated_nominatives(
   entries: &[&EntryRow],
 ) -> Vec<NominativeForm> {
   let mut lingas: Vec<LingaId> = Vec::new();
+  let mut fem_i = false;
   for e in entries {
     // The works that give the gender first agree on it; do not collect every work's homonyms.
     lingas = genders(&e.text);
     if !lingas.is_empty() {
+      fem_i = has_feminine_i_hint(&e.text);
       break;
     }
   }
   let mut out = Vec::new();
   for l in lingas {
-    for form in decline_singular(slp1, l) {
+    let declined_slp1 = if l == LingaId::Stri && fem_i && slp1.ends_with('a') {
+      format!("{}I", &slp1[..slp1.len() - 1])
+    } else {
+      slp1.to_string()
+    };
+    for form in decline_singular(&declined_slp1, l) {
       push_form(&mut out, target, &form, Some(l), VacanaId::Eka, "vidyut");
     }
   }
@@ -1030,8 +1068,15 @@ pub async fn find_words(
 pub async fn find(
   State(state): State<AppState>,
   Query(p): Query<FindWordsParams>,
-) -> ApiResult<FindWordsResponse> {
-  Ok(Json(find_words(&state, p).await?))
+) -> Result<impl IntoResponse, ApiError> {
+  let body = find_words(&state, p).await?;
+  Ok((
+    [(
+      header::CACHE_CONTROL,
+      "public, max-age=3600, s-maxage=86400",
+    )],
+    Json(body),
+  ))
 }
 
 #[cfg(test)]
@@ -1076,6 +1121,53 @@ mod tests {
         "{q}"
       );
     }
+    // Common single vowels reject contains mode, while rare F/x/X (ॠ/ऌ/ॡ) are allowed.
+    for v in ["अ", "आ", "इ", "उ", "ऋ", "ए", "ऐ", "ओ", "औ"] {
+      let err = Target::new(&FindWordsParams {
+        mode: Some("contains".into()),
+        ..params(v)
+      })
+      .unwrap_err();
+      assert_eq!(err.0, axum::http::StatusCode::BAD_REQUEST, "{v}");
+    }
+    for v in ["ॠ", "ऌ", "ॡ"] {
+      assert!(
+        Target::new(&FindWordsParams {
+          mode: Some("contains".into()),
+          ..params(v)
+        })
+        .is_ok(),
+        "{v}"
+      );
+    }
+  }
+
+  #[test]
+  fn apte_skips_indeclinables_and_roots_and_fem_i_declines_to_i() {
+    let entry = |dict: &str, key: &str, hw: &str, text: &str| EntryRow {
+      key_slp1: key.into(),
+      dict: dict.into(),
+      headword: hw.into(),
+      text: text.into(),
+    };
+    let sada = entry("apte", "sadA", "सदा", "ind. Always, ever.");
+    assert!(apte_nominatives(&target("स"), &[&sada]).is_empty());
+    let da = entry("apte", "dA", "दा", "I. 1 P. (यच्छति) To give.");
+    assert!(apte_nominatives(&target("द"), &[&da]).is_empty());
+    let katha = entry("apte", "kaTA", "कथा", "A tale, story.");
+    let katha_noms = apte_nominatives(&target("क"), &[&katha]);
+    assert_eq!(katha_noms.len(), 1);
+    assert_eq!(katha_noms[0].form, "कथा");
+    assert_eq!(katha_noms[0].linga.as_deref(), Some("stri"));
+
+    let sundara = entry("mw", "sundara", "सुन्दर", "mf(ई)n. handsome, beautiful.");
+    let noms = generated_nominatives(&target("सु"), "sundara", &[&sundara]);
+    assert!(
+      noms
+        .iter()
+        .any(|n| n.form == "सुन्दरी" && n.linga.as_deref() == Some("stri")),
+      "{noms:?}"
+    );
   }
 
   #[test]

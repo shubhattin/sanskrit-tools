@@ -364,9 +364,10 @@ struct SearchOutput {
 
 async fn search_dictionaries(ctx: ToolCtx, input: SearchInput) -> Result<SearchOutput, String> {
   let state = ctx.state;
-  let all = routes::all_dictionaries(&state)
-    .await
-    .map_err(|e| e.to_string())?;
+  let all = routes::all_dictionaries(&state).await.map_err(|e| {
+    eprintln!("search_dictionaries: {e}");
+    "database error".to_string()
+  })?;
   let requested = input.dicts.unwrap_or_else(|| ctx.preferred_dicts.to_vec());
   let searched: Option<Vec<String>> =
     if requested.is_empty() || requested.iter().any(|d| d == "all") {

@@ -52,6 +52,8 @@ pub struct AuthUserInner {
   pub email: Option<String>,
   /// Has the admin role.
   pub admin: bool,
+  /// True when authenticated via an API key rather than a browser session cookie.
+  pub via_api_key: bool,
 }
 
 /// Extractor for the authenticated user, inserted by the layers here.
@@ -147,25 +149,26 @@ async fn authenticate(
   }
 }
 
-impl From<SessionUser> for AuthUser {
-  fn from(user: SessionUser) -> Self {
+impl SessionUser {
+  fn into_auth_user(self, via_api_key: bool) -> AuthUser {
     AuthUser(Arc::new(AuthUserInner {
-      admin: has_admin_role(user.role.as_deref()),
-      user_id: user.id,
-      email: user.email,
+      admin: has_admin_role(self.role.as_deref()),
+      user_id: self.id,
+      email: self.email,
+      via_api_key,
     }))
   }
 }
 
-async fn run_as(user: impl Into<AuthUser>, mut req: Request, next: Next) -> Response {
-  req.extensions_mut().insert(user.into());
+async fn run_as(user: AuthUser, mut req: Request, next: Next) -> Response {
+  req.extensions_mut().insert(user);
   next.run(req).await
 }
 
 /// Route layer: any signed-in user, by the Better Auth session cookie.
 pub async fn require_user(State(state): State<AppState>, req: Request, next: Next) -> Response {
   match authenticate(&state, req.method(), req.headers()).await {
-    Ok(user) => run_as(user, req, next).await,
+    Ok(user) => run_as(user.into_auth_user(false), req, next).await,
     Err(e) => e.into_response(),
   }
 }
@@ -173,7 +176,9 @@ pub async fn require_user(State(state): State<AppState>, req: Request, next: Nex
 /// Route layer: admin-only access via the Better Auth session cookie.
 pub async fn require_admin(State(state): State<AppState>, req: Request, next: Next) -> Response {
   match authenticate(&state, req.method(), req.headers()).await {
-    Ok(user) if has_admin_role(user.role.as_deref()) => run_as(user, req, next).await,
+    Ok(user) if has_admin_role(user.role.as_deref()) => {
+      run_as(user.into_auth_user(false), req, next).await
+    }
     Ok(_) => ApiError(StatusCode::FORBIDDEN, "admin access required".into()).into_response(),
     Err(e) => e.into_response(),
   }
@@ -184,34 +189,62 @@ pub async fn require_admin(State(state): State<AppState>, req: Request, next: Ne
 /// How long a verified key is trusted without asking again: a revoked key works at most this long.
 const API_KEY_TTL: Duration = Duration::from_secs(60);
 const API_KEY_CACHE_MAX: usize = 1024;
+/// Per-instance local limit while a key is served from cache (matches tsc-users' 300/min default).
+const API_KEY_LOCAL_LIMIT: u32 = 300;
 
 /// SHA-256 of a key and the permissions it was verified for; the key itself is not kept.
 type ApiKeyHash = [u8; 32];
 
+struct CachedApiKey {
+  at: Instant,
+  user: AuthUser,
+  hits: u32,
+}
+
+enum CacheHit {
+  Allowed(AuthUser),
+  RateLimited,
+}
+
 /// Keys that were found valid lately. Refusals are not kept: a new key, or one whose rate limit has
 /// passed, works at once.
 #[derive(Default)]
-pub struct ApiKeyCache(HashMap<ApiKeyHash, (Instant, AuthUser)>);
+pub struct ApiKeyCache(HashMap<ApiKeyHash, CachedApiKey>);
 
 impl ApiKeyCache {
-  fn get(&self, hash: &ApiKeyHash, now: Instant) -> Option<AuthUser> {
-    let (at, user) = self.0.get(hash)?;
-    (now.duration_since(*at) < API_KEY_TTL).then(|| user.clone())
+  fn take(&mut self, hash: &ApiKeyHash, now: Instant) -> Option<CacheHit> {
+    let entry = self.0.get_mut(hash)?;
+    if now.duration_since(entry.at) >= API_KEY_TTL {
+      self.0.remove(hash);
+      return None;
+    }
+    if entry.hits >= API_KEY_LOCAL_LIMIT {
+      return Some(CacheHit::RateLimited);
+    }
+    entry.hits += 1;
+    Some(CacheHit::Allowed(entry.user.clone()))
   }
 
   fn insert(&mut self, hash: ApiKeyHash, user: AuthUser, now: Instant) {
     if self.0.len() >= API_KEY_CACHE_MAX && !self.0.contains_key(&hash) {
       self
         .0
-        .retain(|_, (at, _)| now.duration_since(*at) < API_KEY_TTL);
+        .retain(|_, entry| now.duration_since(entry.at) < API_KEY_TTL);
       if self.0.len() >= API_KEY_CACHE_MAX {
-        let oldest = self.0.iter().min_by_key(|(_, (at, _))| *at);
+        let oldest = self.0.iter().min_by_key(|(_, entry)| entry.at);
         if let Some(oldest) = oldest.map(|(h, _)| *h) {
           self.0.remove(&oldest);
         }
       }
     }
-    self.0.insert(hash, (now, user));
+    self.0.insert(
+      hash,
+      CachedApiKey {
+        at: now,
+        user,
+        hits: 1,
+      },
+    );
   }
 }
 
@@ -308,11 +341,15 @@ async fn verify_api_key(gate: &ApiKeyGate, secret: &str, key: &str) -> Result<Au
   match res.status() {
     StatusCode::OK => {}
     StatusCode::SERVICE_UNAVAILABLE => {
-      eprintln!("api key verification failed: tsc-users has no INTERNAL_API_VERIFY_SECRET");
-      return Err(ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "auth service not configured".into(),
-      ));
+      let body = res.json::<VerifyResponse>().await.ok();
+      if body.as_ref().and_then(|b| b.code.as_deref()) == Some("NOT_CONFIGURED") {
+        eprintln!("api key verification failed: tsc-users has no INTERNAL_API_VERIFY_SECRET");
+        return Err(ApiError(
+          StatusCode::SERVICE_UNAVAILABLE,
+          "auth service not configured".into(),
+        ));
+      }
+      return Err(unavailable("status 503".into()));
     }
     // 401: our secret is not the one tsc-users has. Not the caller's fault.
     status => return Err(unavailable(format!("status {status}"))),
@@ -324,7 +361,7 @@ async fn verify_api_key(gate: &ApiKeyGate, secret: &str, key: &str) -> Result<Au
   let user = body
     .user
     .ok_or_else(|| unavailable("a valid key without a user".into()))?;
-  Ok(user.into())
+  Ok(user.into_auth_user(true))
 }
 
 async fn authenticate_key(gate: &ApiKeyGate, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
@@ -337,9 +374,15 @@ async fn authenticate_key(gate: &ApiKeyGate, headers: &HeaderMap) -> Result<Auth
     ));
   };
   let hash = gate.hash(key);
-  let known = gate.state.api_keys.read().await.get(&hash, Instant::now());
-  if let Some(user) = known {
-    return Ok(user);
+  let now = Instant::now();
+  if let Some(hit) = gate.state.api_keys.write().await.take(&hash, now) {
+    return match hit {
+      CacheHit::Allowed(user) => Ok(user),
+      CacheHit::RateLimited => Err(ApiError(
+        StatusCode::TOO_MANY_REQUESTS,
+        "api key rate limit exceeded".into(),
+      )),
+    };
   }
   let user = verify_api_key(gate, secret, key).await?;
   let mut cache = gate.state.api_keys.write().await;
@@ -352,7 +395,16 @@ async fn authenticate_key(gate: &ApiKeyGate, headers: &HeaderMap) -> Result<Auth
 pub async fn require_api_key(State(gate): State<ApiKeyGate>, req: Request, next: Next) -> Response {
   match authenticate_key(&gate, req.headers()).await {
     Ok(user) => run_as(user, req, next).await,
-    Err(e) => e.into_response(),
+    Err(e) => {
+      let unauthorized = e.0 == StatusCode::UNAUTHORIZED;
+      let mut res = e.into_response();
+      if unauthorized {
+        res
+          .headers_mut()
+          .insert(header::WWW_AUTHENTICATE, "Bearer".parse().unwrap());
+      }
+      res
+    }
   }
 }
 
@@ -429,7 +481,7 @@ mod tests {
       email: None,
       role: None,
     }
-    .into()
+    .into_auth_user(true)
   }
 
   #[test]
@@ -442,9 +494,26 @@ mod tests {
     let start = Instant::now();
     let mut cache = ApiKeyCache::default();
     cache.insert(hash(0), user("u0"), start);
-    assert!(cache.get(&hash(0), start + API_KEY_TTL / 2).is_some());
-    assert!(cache.get(&hash(0), start + API_KEY_TTL).is_none());
+    assert!(matches!(
+      cache.take(&hash(0), start + API_KEY_TTL / 2),
+      Some(CacheHit::Allowed(_))
+    ));
+    assert!(cache.take(&hash(0), start + API_KEY_TTL).is_none());
+    // Local rate limit trips on the 301st hit in one TTL window.
+    cache.insert(hash(77), user("u77"), start);
+    for _ in 1..API_KEY_LOCAL_LIMIT {
+      assert!(matches!(
+        cache.take(&hash(77), start + Duration::from_secs(1)),
+        Some(CacheHit::Allowed(_))
+      ));
+    }
+    assert!(matches!(
+      cache.take(&hash(77), start + Duration::from_secs(2)),
+      Some(CacheHit::RateLimited)
+    ));
+    cache.0.remove(&hash(77));
     // Full of keys still valid: the oldest goes.
+    cache.insert(hash(0), user("u0"), start);
     for i in 1..=API_KEY_CACHE_MAX {
       cache.insert(hash(i), user("u"), start + Duration::from_millis(i as u64));
     }
@@ -489,7 +558,11 @@ mod tests {
           "limited" => (StatusCode::OK, refuse("RATE_LIMITED")),
           "weak" => (StatusCode::OK, refuse("INSUFFICIENT_PERMISSIONS")),
           "banned" => (StatusCode::OK, refuse("USER_BANNED")),
-          "unset" => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))),
+          "unset" => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "valid": false, "code": "NOT_CONFIGURED", "message": "not configured" })),
+          ),
+          "outage" => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({}))),
           "broken" => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({}))),
           _ => (StatusCode::OK, refuse("INVALID_API_KEY")),
         }
@@ -561,6 +634,7 @@ mod tests {
       ("banned", StatusCode::UNAUTHORIZED),
       ("nonsense", StatusCode::UNAUTHORIZED),
       ("unset", StatusCode::SERVICE_UNAVAILABLE),
+      ("outage", StatusCode::BAD_GATEWAY),
       ("broken", StatusCode::BAD_GATEWAY),
     ] {
       let before = count();

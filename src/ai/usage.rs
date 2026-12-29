@@ -204,6 +204,7 @@ mod tests {
       user_id: "u1".into(),
       email: None,
       admin: false,
+      via_api_key: false,
     });
     // Without a key nothing is looked up.
     let gateway = GatewayAuth::default();

@@ -36,9 +36,10 @@ const INSTRUCTIONS: &str = "Sanskrit dictionaries (Monier-Williams, Apte, Amarak
    grammar. Look words up with search_dictionaries, then get_entry for a full article; \
    list_dictionaries gives the slugs. The vidyut_* tools generate and analyse forms by the grammar; \
    find_paradigms / get_paradigm have ready inflection tables. find_words_by_akshara finds common \
-   words that show a letter or syllable, for teaching the script. Sanskrit input can be in \
-   Devanagari, IAST, Harvard-Kyoto, ITRANS or SLP1; output is Devanagari. `page` links are paths on \
-   the dictionary's site.";
+   words that show a letter or syllable, for teaching the script (pass Devanagari, IAST or SLP1 — \
+   ASCII is read as SLP1 directly, not Harvard-Kyoto/ITRANS). Other tools accept Devanagari, IAST, \
+   Harvard-Kyoto, ITRANS or SLP1; output is Devanagari. `page` links are paths on the dictionary's \
+   site.";
 
 /// The MCP routes, not yet behind their auth layer ([`crate::app::router`] adds it).
 pub fn router(state: &AppState) -> Router<AppState> {

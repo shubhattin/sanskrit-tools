@@ -775,6 +775,7 @@ mod tests {
         user_id: id.into(),
         email: None,
         admin,
+        via_api_key: false,
       })
     };
     let (a, b, admin) = (reader("a", false), reader("b", false), reader("c", true));
@@ -814,6 +815,7 @@ mod tests {
       user_id: "u1".into(),
       email: None,
       admin: false,
+      via_api_key: false,
     });
     let open = |events: Vec<Result<String, String>>| Lines {
       events: futures_util::stream::iter(events).boxed(),
