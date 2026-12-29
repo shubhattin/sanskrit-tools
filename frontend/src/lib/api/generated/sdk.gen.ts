@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutAiChedaData, VidyutAiChedaErrors, VidyutAiChedaResponse, VidyutAiChedaResponses, VidyutAiJoinData, VidyutAiJoinErrors, VidyutAiJoinResponses, VidyutAiMeterData, VidyutAiMeterErrors, VidyutAiMeterResponses, VidyutAiOutlineData, VidyutAiOutlineErrors, VidyutAiOutlineResponse, VidyutAiOutlineResponses, VidyutAiTranslateData, VidyutAiTranslateErrors, VidyutAiTranslateResponse, VidyutAiTranslateResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutChangeTextData, VidyutChangeTextErrors, VidyutChangeTextResponses, VidyutChedaData, VidyutChedaErrors, VidyutChedaResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutRemoveTextData, VidyutRemoveTextErrors, VidyutRemoveTextResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSaveTextData, VidyutSaveTextErrors, VidyutSaveTextResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTextData, VidyutTextErrors, VidyutTextResponses, VidyutTextsData, VidyutTextsErrors, VidyutTextsResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses } from './types.gen';
+import type { DhatusGetData, DhatusGetErrors, DhatusGetResponses, DhatusListData, DhatusListErrors, DhatusListResponses, DictionariesBrowseData, DictionariesBrowseErrors, DictionariesBrowseResponses, DictionariesListData, DictionariesListErrors, DictionariesListResponses, EntriesGetData, EntriesGetErrors, EntriesGetResponses, ParadigmsGetData, ParadigmsGetErrors, ParadigmsGetResponses, ParadigmsListData, ParadigmsListErrors, ParadigmsListResponses, SearchQueryData, SearchQueryErrors, SearchQueryResponses, SearchSuggestData, SearchSuggestErrors, SearchSuggestResponses, SutrasGetData, SutrasGetErrors, SutrasGetResponses, SutrasListData, SutrasListErrors, SutrasListResponses, VidyutAiChedaData, VidyutAiChedaErrors, VidyutAiChedaResponse, VidyutAiChedaResponses, VidyutAiJoinData, VidyutAiJoinErrors, VidyutAiJoinResponses, VidyutAiMeterData, VidyutAiMeterErrors, VidyutAiMeterResponses, VidyutAiOutlineData, VidyutAiOutlineErrors, VidyutAiOutlineResponse, VidyutAiOutlineResponses, VidyutAiTranslateData, VidyutAiTranslateErrors, VidyutAiTranslateResponse, VidyutAiTranslateResponses, VidyutChandasData, VidyutChandasErrors, VidyutChandasResponses, VidyutChangeTextData, VidyutChangeTextErrors, VidyutChangeTextResponses, VidyutChedaData, VidyutChedaErrors, VidyutChedaResponses, VidyutDeriveData, VidyutDeriveErrors, VidyutDeriveResponses, VidyutDhatuData, VidyutDhatuErrors, VidyutDhatuResponses, VidyutDhatusData, VidyutDhatusErrors, VidyutDhatusResponses, VidyutKrdantaData, VidyutKrdantaErrors, VidyutKrdantaResponses, VidyutMetersData, VidyutMetersResponses, VidyutPadaData, VidyutPadaErrors, VidyutPadaResponses, VidyutRemoveTextData, VidyutRemoveTextErrors, VidyutRemoveTextResponses, VidyutSamasaData, VidyutSamasaErrors, VidyutSamasaResponses, VidyutSandhiJoinData, VidyutSandhiJoinErrors, VidyutSandhiJoinResponses, VidyutSandhiRulesData, VidyutSandhiRulesResponses, VidyutSandhiSplitAtData, VidyutSandhiSplitAtErrors, VidyutSandhiSplitAtResponses, VidyutSandhiSplitData, VidyutSandhiSplitErrors, VidyutSandhiSplitResponses, VidyutSaveTextData, VidyutSaveTextErrors, VidyutSaveTextResponses, VidyutSiteDhatuData, VidyutSiteDhatuErrors, VidyutSiteDhatuResponses, VidyutStryantaData, VidyutStryantaErrors, VidyutStryantaResponses, VidyutSubantaData, VidyutSubantaErrors, VidyutSubantaResponses, VidyutTaddhitaData, VidyutTaddhitaErrors, VidyutTaddhitaResponses, VidyutTextData, VidyutTextErrors, VidyutTextResponses, VidyutTextsData, VidyutTextsErrors, VidyutTextsResponses, VidyutTinantaData, VidyutTinantaErrors, VidyutTinantaResponses, WordsFindData, WordsFindErrors, WordsFindResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -353,6 +353,16 @@ export class Vidyut extends HeyApiClient {
     }
 }
 
+export class Words extends HeyApiClient {
+    /**
+     * Common words that show an akṣara, for those who learn the script: ranked by how many
+     * dictionaries have them and how often texts use them, with nominative forms and glosses.
+     */
+    public find<ThrowOnError extends boolean = false>(options: Options<WordsFindData, ThrowOnError>) {
+        return (options.client ?? this.client).get<WordsFindResponses, WordsFindErrors, ThrowOnError>({ url: '/api/words/find', ...options });
+    }
+}
+
 export class Api extends HeyApiClient {
     public static readonly __registry = new HeyApiRegistry<Api>();
     
@@ -397,5 +407,10 @@ export class Api extends HeyApiClient {
     private _vidyut?: Vidyut;
     get vidyut(): Vidyut {
         return this._vidyut ??= new Vidyut({ client: this.client });
+    }
+    
+    private _words?: Words;
+    get words(): Words {
+        return this._words ??= new Words({ client: this.client });
     }
 }

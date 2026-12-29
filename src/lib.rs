@@ -6,6 +6,7 @@ pub mod db_url;
 pub mod entities;
 pub mod gateway;
 pub mod import;
+pub mod mcp;
 pub mod openapi;
 pub mod routes;
 pub mod state;

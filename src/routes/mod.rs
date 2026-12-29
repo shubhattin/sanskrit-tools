@@ -13,6 +13,7 @@ pub mod paradigms;
 pub mod search;
 pub mod sutras;
 pub mod vidyut;
+pub mod words;
 
 use crate::entities::{dictionaries, entries, enums};
 use crate::state::AppState;
@@ -31,6 +32,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .merge(browse::openapi_router())
     .merge(search::openapi_router())
+    .merge(words::openapi_router())
     .merge(sutras::openapi_router())
     .merge(dhatus::openapi_router())
     .merge(paradigms::openapi_router())

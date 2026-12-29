@@ -407,6 +407,30 @@ export type ErrorBody = {
     error: string;
 };
 
+export type FindWordsResponse = {
+    /**
+     * `prefix` | `contains` | `prefix+contains`
+     */
+    effective_mode: string;
+    query: string;
+    /**
+     * The target in SLP1.
+     */
+    slp1: string;
+    /**
+     * `tier1` | `tier1+tier2` | `custom` (`dicts` was given)
+     */
+    tier_used: string;
+    /**
+     * Headword keys that match, spelling variants counted apart; `words` are the best of them.
+     */
+    total_candidates: number;
+    /**
+     * Best first.
+     */
+    words: Array<WordCandidate>;
+};
+
 export type Fit = 'full' | 'pada' | 'prefix';
 
 export type FormAnalysis = {
@@ -551,6 +575,25 @@ export type Misprint = {
      * As it stands in the text.
      */
     written: string;
+};
+
+export type NominativeForm = {
+    /**
+     * Devanagari
+     */
+    form: string;
+    /**
+     * `pum` | `stri` | `napumsaka`; null when not known or the same in all three.
+     */
+    linga?: string | null;
+    /**
+     * `ashtadhyayi_shabda` (curated table) | `apte` (its headword) | `vidyut` (generated)
+     */
+    source: string;
+    /**
+     * `eka`; `dvi` or `bahu` only for a word that has no singular (पञ्चन् → पञ्च).
+     */
+    vacana: string;
 };
 
 export type OptionalRule = {
@@ -979,6 +1022,53 @@ export type WordAnalysis = {
      * The word, as a part (known / dictionary / analyses).
      */
     word: Part;
+};
+
+export type WordCandidate = {
+    /**
+     * Corpus frequency on a log scale, 0 (not seen) to about 0.8.
+     */
+    commonness: number;
+    /**
+     * Number of searched dictionaries that have the word.
+     */
+    dict_count: number;
+    /**
+     * Their slugs.
+     */
+    dicts: Array<string>;
+    glosses: Array<WordGloss>;
+    /**
+     * Among the curated declensions of ashtadhyayi.com.
+     */
+    in_ashtadhyayi_shabda: boolean;
+    /**
+     * `prefix` | `contains`
+     */
+    match_position: string;
+    /**
+     * Nominative forms, one or more per gender. Empty for indeclinables and roots, and with
+     * `with_nominative=false`.
+     */
+    nominatives: Array<NominativeForm>;
+    score: number;
+    slp1: string;
+    /**
+     * Stem (prātipadika), Devanagari. Nasals are written as those of their class (अङ्क, not अंक).
+     */
+    stem: string;
+};
+
+export type WordGloss = {
+    /**
+     * Dictionary slug
+     */
+    dict: string;
+    /**
+     * Plain text, shortened.
+     */
+    gloss: string;
+    headword: string;
 };
 
 /**
@@ -2260,3 +2350,74 @@ export type VidyutTinantaResponses = {
 };
 
 export type VidyutTinantaResponse = VidyutTinantaResponses[keyof VidyutTinantaResponses];
+
+export type WordsFindData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Target varṇa, akṣara or syllable, in Devanagari (अ, का, ङ, क्ष, कॢ) or SLP1 (a, kA, Na, kza,
+         * kx). At most 30 characters.
+         */
+        q: string;
+        /**
+         * "prefer_prefix" (default): words that start with the target, and when there are few, words
+         * that have it elsewhere; for ङ ञ ण ळ and halanta targets (क्), which hardly start a word, always
+         * anywhere. "prefix": only at the start. "contains": anywhere.
+         */
+        mode?: string;
+        /**
+         * false: the exact sounds (क finds कमल, not काक or क्रम). true: the consonant with any vowel or in
+         * a conjunct (ङ finds गङ्गा). Default: true for ङ ञ ण ळ and halanta targets, else false.
+         */
+        allow_conjunct?: boolean;
+        /**
+         * Leave out words that have ञ only in ज्ञ, where it cannot be seen. Default: true when the target
+         * is ञ.
+         */
+        exclude_jnya?: boolean;
+        /**
+         * Comma-separated dictionary slugs to search instead of the default ones.
+         */
+        dicts?: string;
+        /**
+         * Shortest word, in SLP1 letters (default 2).
+         */
+        min_len?: number;
+        /**
+         * Longest word, in SLP1 letters (default 14, max 40).
+         */
+        max_len?: number;
+        /**
+         * Number of words (default 25, max 60).
+         */
+        limit?: number;
+        /**
+         * Give the nominative singular (प्रथमा एकवचनम्) of each word (default true).
+         */
+        with_nominative?: boolean;
+    };
+    url: '/api/words/find';
+};
+
+export type WordsFindErrors = {
+    /**
+     * Missing or too long query, unknown mode or dictionary
+     */
+    400: ErrorBody;
+    /**
+     * Database error
+     */
+    500: ErrorBody;
+};
+
+export type WordsFindError = WordsFindErrors[keyof WordsFindErrors];
+
+export type WordsFindResponses = {
+    /**
+     * Matching words, best first
+     */
+    200: FindWordsResponse;
+};
+
+export type WordsFindResponse = WordsFindResponses[keyof WordsFindResponses];

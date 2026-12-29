@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
+use crate::auth::ApiKeyCache;
 use crate::routes::Dictionary;
 
 /// How long the cached dictionary list is trusted. Dictionaries only change on
@@ -26,6 +27,11 @@ pub struct AppState {
   /// Better Auth server origin (`VITE_BETTER_AUTH_URL`, no trailing slash).
   /// Shared with the frontend's auth client.
   pub better_auth_url: String,
+  /// Shared with tsc-users, which verifies API keys only for those who have it
+  /// (`INTERNAL_API_VERIFY_SECRET`). `None`: routes that need an API key answer 503.
+  pub internal_api_verify_secret: Option<Arc<str>>,
+  /// API keys verified in the last minute ([`crate::auth::require_api_key`]).
+  pub api_keys: Arc<RwLock<ApiKeyCache>>,
   dictionaries: Arc<RwLock<DictionariesCache>>,
 }
 
@@ -35,17 +41,36 @@ impl AppState {
     db: DatabaseConnection,
     http: reqwest::Client,
     better_auth_url: String,
+    internal_api_verify_secret: Option<String>,
   ) -> Result<Self, sea_orm::DbErr> {
     let dictionaries = Arc::new(crate::routes::load_dictionaries(&db).await?);
     Ok(AppState {
       db,
       http,
       better_auth_url,
+      internal_api_verify_secret: internal_api_verify_secret.map(Arc::from),
+      api_keys: Arc::default(),
       dictionaries: Arc::new(RwLock::new(DictionariesCache {
         loaded_at: Instant::now(),
         dictionaries,
       })),
     })
+  }
+
+  /// State without a database, for tests of what does not need one.
+  #[cfg(test)]
+  pub fn offline(better_auth_url: &str, internal_api_verify_secret: Option<&str>) -> Self {
+    AppState {
+      db: DatabaseConnection::default(),
+      http: reqwest::Client::new(),
+      better_auth_url: better_auth_url.into(),
+      internal_api_verify_secret: internal_api_verify_secret.map(Arc::from),
+      api_keys: Arc::default(),
+      dictionaries: Arc::new(RwLock::new(DictionariesCache {
+        loaded_at: Instant::now(),
+        dictionaries: Arc::default(),
+      })),
+    }
   }
 
   /// The dictionary list, refreshed from the DB at most every

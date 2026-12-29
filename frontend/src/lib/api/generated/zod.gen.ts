@@ -310,6 +310,13 @@ export const zMisprint = z.object({
     written: z.string()
 });
 
+export const zNominativeForm = z.object({
+    form: z.string(),
+    linga: z.string().nullish(),
+    source: z.string(),
+    vacana: z.string()
+});
+
 export const zOutlineWord = z.object({
     at: z.array(z.array(z.int().gte(0))),
     text: z.string()
@@ -650,6 +657,34 @@ export const zStemRequest = z.object({
 export const zSubantaRequest = z.object({
     linga: zLingaId,
     stem: zStemArgs
+});
+
+export const zWordGloss = z.object({
+    dict: z.string(),
+    gloss: z.string(),
+    headword: z.string()
+});
+
+export const zWordCandidate = z.object({
+    commonness: z.number(),
+    dict_count: z.int().gte(0),
+    dicts: z.array(z.string()),
+    glosses: z.array(zWordGloss),
+    in_ashtadhyayi_shabda: z.boolean(),
+    match_position: z.string(),
+    nominatives: z.array(zNominativeForm),
+    score: z.number(),
+    slp1: z.string(),
+    stem: z.string()
+});
+
+export const zFindWordsResponse = z.object({
+    effective_mode: z.string(),
+    query: z.string(),
+    slp1: z.string(),
+    tier_used: z.string(),
+    total_candidates: z.int().gte(0),
+    words: z.array(zWordCandidate)
 });
 
 /**
@@ -1120,3 +1155,20 @@ export const zVidyutTinantaBody = zTinantaRequest;
  * Every lakāra of the root in this prayoga, per pada
  */
 export const zVidyutTinantaResponse = zConjugation;
+
+export const zWordsFindQuery = z.object({
+    q: z.string(),
+    mode: z.string().optional(),
+    allow_conjunct: z.boolean().optional(),
+    exclude_jnya: z.boolean().optional(),
+    dicts: z.string().optional(),
+    min_len: z.int().gte(0).optional(),
+    max_len: z.int().gte(0).optional(),
+    limit: z.int().gte(0).optional(),
+    with_nominative: z.boolean().optional()
+});
+
+/**
+ * Matching words, best first
+ */
+export const zWordsFindResponse = zFindWordsResponse;
