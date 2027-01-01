@@ -114,7 +114,12 @@ fn typing_suggestions_and_back(cx: &mut TestAppContext) {
   });
   // Alt+X: English, typed as it is
   press(cx, &["alt-x"]);
-  press(cx, &["ctrl-a"]);
+  let select_all = if cfg!(target_os = "macos") {
+    "cmd-a"
+  } else {
+    "ctrl-a"
+  };
+  press(cx, &[select_all]);
   press(cx, &["f", "i", "r", "e", "enter"]);
   view.read_with(cx, |v, _| {
     assert_eq!(

@@ -44,10 +44,22 @@ pub fn data_dir() -> Result<PathBuf, Vec<PathBuf>> {
 /// while the app runs).
 pub fn sqlite_uri(path: &Path) -> String {
   let p = path.to_string_lossy().replace('\\', "/");
+  // Windows' long form of a path (`\\?\C:\…`, `\\?\UNC\server\share\…`), which `canonicalize` and
+  // some launchers give: a URI takes the usual one.
+  let p = match p.strip_prefix("//?/") {
+    Some(rest) => match rest.strip_prefix("UNC/") {
+      Some(share) => format!("//{share}"),
+      None => rest.to_string(),
+    },
+    None => p,
+  };
   let mut out = String::from("file:");
-  // `C:/…` needs a leading slash in a URI
   if p.as_bytes().get(1) == Some(&b':') {
+    // `C:/…` needs a leading slash in a URI
     out.push('/');
+  } else if p.starts_with("//") {
+    // `//server/share`: after an empty authority, or `server` would be read as one
+    out.push_str("//");
   }
   for b in p.bytes() {
     match b {
@@ -75,5 +87,15 @@ mod tests {
       sqlite_uri(Path::new(r"C:\Program Files\x\dict.db")),
       "file:/C:/Program%20Files/x/dict.db?mode=ro&immutable=1"
     );
+    assert_eq!(
+      sqlite_uri(Path::new(r"\\?\D:\a b\data\dict.db")),
+      "file:/D:/a%20b/data/dict.db?mode=ro&immutable=1"
+    );
+    for share in [r"\\nas\apps\dict.db", r"\\?\UNC\nas\apps\dict.db"] {
+      assert_eq!(
+        sqlite_uri(Path::new(share)),
+        "file:////nas/apps/dict.db?mode=ro&immutable=1"
+      );
+    }
   }
 }

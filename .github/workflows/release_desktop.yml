@@ -126,14 +126,6 @@ jobs:
             cargo build --release --locked -p sanskrit-tools
           fi
 
-      # the lookups, every screen, and the window (headless), on the data that ships
-      - name: Test with the data
-        working-directory: desktop
-        env:
-          REQUIRE_DATA: "1"
-          SANSKRIT_TOOLS_DATA: ${{ github.workspace }}/desktop/data
-        run: cargo test --locked --workspace
-
       # each script runs the packaged app's `--check`
       - name: Package
         working-directory: desktop
@@ -155,8 +147,50 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # beside the builds, to hear of both at once
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        working-directory: desktop
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-release-test-${{ matrix.os }}
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+
+      - name: Get the dictionary data
+        run: sh desktop/scripts/fetch-data.sh
+
+      # the lookups, every screen, and the window (headless), on the data that ships
+      - name: Test with the data
+        working-directory: desktop
+        env:
+          REQUIRE_DATA: "1"
+          SANSKRIT_TOOLS_DATA: ${{ github.workspace }}/desktop/data
+        run: cargo test --locked --workspace
+
   publish:
-    needs: [meta, build]
+    needs: [meta, build, test]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:

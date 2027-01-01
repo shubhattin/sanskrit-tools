@@ -277,7 +277,10 @@ pub fn run(url: &str, out_dir: &Path, data_version: &str) -> Res {
   let mut text = String::from("The works in dict.db, and where they come from\n");
   for (name, by) in credits {
     let by = by.map(|b| crate::markup::plain(&b)).unwrap_or_default();
-    text.push_str(&format!("\n{name}\n  {}\n", by.trim().replace('\n', "\n  ")));
+    text.push_str(&format!(
+      "\n{name}\n  {}\n",
+      by.trim().replace('\n', "\n  ")
+    ));
   }
   std::fs::write(out_dir.join("ATTRIBUTION.txt"), text)?;
 
