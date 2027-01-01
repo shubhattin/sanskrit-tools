@@ -39,6 +39,7 @@ const FONTS: [&[u8]; 13] = [
 icon_assets!(pub ExtraIcons, [
   Keyboard, KeyboardOff, LibraryBig, ScrollText, Sprout, Table2, Combine, TextSearch, Music, SunMoon,
   GitBranch, Sparkles, BookOpen, Clock, Maximize2, AArrowDown, AArrowUp, UnfoldHorizontal,
+  HandHeart, RefreshCw, Download, Github, Globe, ExternalLink,
 ]);
 
 /// The varṇamālā arch of the first screen (`scripts/arch-svg.py`)
@@ -53,6 +54,18 @@ impl AssetSource for AppAssets {
     let own: Option<&'static [u8]> = match path {
       ARCH => Some(include_bytes!("../assets/arch.svg")),
       GLOW => Some(include_bytes!("../assets/glow.svg")),
+      "app/icon.png" => Some(include_bytes!("../assets/icon.png")),
+      "app/support/tsc-icon.png" => Some(include_bytes!("../assets/support/tsc-icon.png")),
+      "app/support/upi.svg" => Some(include_bytes!("../assets/support/upi.svg")),
+      "app/support/razorpay.svg" => Some(include_bytes!("../assets/support/razorpay.svg")),
+      "app/support/razorpay-dark.svg" => {
+        Some(include_bytes!("../assets/support/razorpay-dark.svg"))
+      }
+      "app/support/paypal.svg" => Some(include_bytes!("../assets/support/paypal.svg")),
+      "app/support/patreon.svg" => Some(include_bytes!("../assets/support/patreon.svg")),
+      "app/support/youtube.svg" => Some(include_bytes!("../assets/support/youtube.svg")),
+      "app/support/contribute.svg" => Some(include_bytes!("../assets/support/contribute.svg")),
+      crate::about::QR => Some(crate::about::qr_svg()),
       _ => None,
     };
     if let Some(bytes) = own {

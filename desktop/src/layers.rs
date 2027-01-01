@@ -566,7 +566,6 @@ impl AppView {
     match self.main.route {
       Route::Home => return self.home(window, cx),
       Route::Works => return self.works_page(window, cx),
-      Route::About => return self.about(cx),
       _ => {}
     }
     if !self.main.loading && self.main.page.blocks.is_empty() {
@@ -772,6 +771,8 @@ impl Render for AppView {
           .children(gap),
       )
       .children(lifted)
+      .children(self.update_notice(cx))
+      .children(self.about_dialog(window, cx))
       .children(self.popup(cx))
   }
 }

@@ -5,8 +5,8 @@
 > the main project. It is not kept in sync with it: features, fixes and data may lag behind.
 > **Agents:** do not update `desktop/` along with changes to the website unless asked to.
 
-The dictionaries and the grammar tools of the website, offline: Linux, Windows and macOS. No account,
-no network, nothing sent anywhere. Rust and GPUI ([gpui-kit](https://crates.io/crates/gpui-kit)), typing by
+The dictionaries and the grammar tools of the website, offline: Linux, Windows and macOS. No account;
+the only request it makes is for new releases (About → Check for updates automatically). Rust and GPUI ([gpui-kit](https://crates.io/crates/gpui-kit)), typing by
 [Lipi Lekhika](https://lipilekhika.in), grammar by vidyut. The AI parts of the website are not in it.
 
 ## Run it here
@@ -50,7 +50,7 @@ without its `server` feature: `translit`, `vidyut` and `paradigm_layout`.
 |---|---|
 | `store/` | `dict-store`: the data and all lookups, no UI. `schema.rs` the SQLite file, `export.rs` Postgres → file, `search.rs` the API's search (**mirrors `src/routes/search.rs`: change both**), `english.rs` full text with Postgres' ranking, `trgm.rs` "did you mean", `grammar.rs` sandhi splits, `cards.rs` what a form can be (the website's grammar card), `markup.rs` entry HTML → text with its links, `terms.rs` the glossary, `page/` every screen as data (`Route` → `Page` of `Block`s) |
 | `src/` | the window: `app.rs` (its state: page, panel, dialog, getting about), `layers.rs` (the frame, the panel, the dialog, popups), `chrome.rs` (rail, search bar, side lists, tool boxes), `screens.rs` (first screen, works, about), `blocks.rs` (how a block looks, in any of the three), `rich.rs` (linked text, a font per script), `ui.rs`, `typing.rs`, `theme.rs` |
-| `packaging/` | the Linux, Windows and macOS packages |
+| `packaging/` | the packages: a Linux AppImage (`tools.env` pins appimagetool and its runtime), a Windows zip, and a zip of the macOS app per chip |
 
 Screens are made off the UI thread by `page::load`, a pure function; tabs and choices are links to
 other routes. `opens_in` in `app.rs` says which routes open over the page. To look at a layout, name it:
@@ -88,3 +88,9 @@ REQUIRE_DATA=1 cargo test --workspace  # fails without the data
 
 The Windows program is not signed and the macOS app not notarized: both systems ask before the first
 start.
+
+**Build speed.** `desktop_ci.yml` keeps one cache of compiled dependencies per system (Linux,
+Windows, macOS on Apple silicon and for Intel), on `main` only: its `warm` job fills it when
+`Cargo.lock` or the toolchain changes, and weekly. Pull requests and releases only read it, so a
+release compiles the app's own crates and not GPUI and the rest. A dry run on another branch finds
+no cache and builds everything.

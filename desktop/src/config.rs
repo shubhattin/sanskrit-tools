@@ -17,6 +17,12 @@ pub struct Config {
   pub recent: Vec<String>,
   /// The work (slug) last read in the word panel
   pub word_work: Option<String>,
+  /// Ask GitHub now and then whether there is a newer version
+  pub check_updates: bool,
+  /// Its last answer
+  pub update: Option<crate::update::Checked>,
+  /// The newer version the reader said not to be told of again
+  pub update_dismissed: Option<String>,
 }
 
 impl Default for Config {
@@ -28,6 +34,9 @@ impl Default for Config {
       typing: true,
       recent: vec![],
       word_work: None,
+      check_updates: true,
+      update: None,
+      update_dismissed: None,
     }
   }
 }

@@ -2,6 +2,7 @@
 //! reader does. What is drawn from the data needs the data (`desktop/data`): without it, the
 //! window says what is missing, and that is drawn too.
 
+use crate::about::Dialog;
 use crate::app::{AppView, Back, Close, Pane, PopupKind};
 use crate::{asked, config, theme};
 use dict_store::Store;
@@ -78,7 +79,15 @@ fn every_screen_is_drawn(cx: &mut TestAppContext) {
       })
       .unwrap();
       settle(cx, w);
-      view.read_with(cx, |v, _| assert_eq!(v.main.route, route, "{spec}"));
+      view.update(cx, |v, cx| {
+        // (About is a dialog over the page)
+        if route == Route::About {
+          assert!(v.about.is_some());
+          v.close_top(cx);
+        } else {
+          assert_eq!(v.main.route, route, "{spec}");
+        }
+      });
     }
   }
 }
@@ -322,6 +331,29 @@ fn clicked(cx: &mut TestAppContext) {
     assert_eq!(side.page.title, "रामम्");
     assert_eq!(v.dialog.len(), 1);
   });
+}
+
+/// The About and Support dialogs open, are drawn, and Esc closes them.
+#[gpui_kit::test]
+fn about_and_support(cx: &mut TestAppContext) {
+  let Some((w, view)) = open(cx, "home") else {
+    return;
+  };
+  type Open = fn(&mut AppView, &mut gpui_kit::Context<AppView>);
+  let both: [(Open, Dialog); 2] = [
+    (AppView::open_about, Dialog::About),
+    (AppView::open_support, Dialog::Support),
+  ];
+  for (open, want) in both {
+    cx.update_window(w, |_, _, cx| view.update(cx, open))
+      .unwrap();
+    settle(cx, w);
+    view.read_with(cx, |v, _| assert_eq!(v.about, Some(want)));
+    cx.update_window(w, |_, window, cx| window.press("escape", cx))
+      .unwrap();
+    settle(cx, w);
+    view.read_with(cx, |v, _| assert_eq!(v.about, None));
+  }
 }
 
 #[gpui_kit::test]

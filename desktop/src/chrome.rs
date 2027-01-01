@@ -170,6 +170,23 @@ impl AppView {
           )),
       )
       .child(
+        div()
+          .id("support")
+          .cursor_pointer()
+          .mb_1()
+          .p_1p5()
+          .rounded(px(8.))
+          .hover(|s| s.bg(p.rose.opacity(0.12)))
+          .child(
+            gpui_kit::svg()
+              .path("app/support/contribute.svg")
+              .size(px(22.))
+              .text_color(p.rose),
+          )
+          .tooltip(tip("Support our projects"))
+          .on_click(cx.listener(|this, _, _, cx| this.open_support(cx))),
+      )
+      .child(
         h_flex()
           .child(
             icon_button("smaller", IconName::AArrowDown, &p)
@@ -199,9 +216,28 @@ impl AppView {
               })),
           )
           .child(
-            icon_button("about", IconName::Info, &p)
-              .tooltip(tip("About"))
-              .on_click(cx.listener(|this, _, window, cx| this.go(Route::About, window, cx))),
+            div()
+              .relative()
+              .child(
+                icon_button("about", IconName::Info, &p)
+                  .tooltip(tip(if self.newer().is_some() {
+                    "About: a new version is available"
+                  } else {
+                    "About"
+                  }))
+                  .on_click(cx.listener(|this, _, _, cx| this.open_about(cx))),
+              )
+              .when(self.newer().is_some(), |d| {
+                d.child(
+                  div()
+                    .absolute()
+                    .top(px(3.))
+                    .right(px(3.))
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(p.primary),
+                )
+              }),
           ),
       )
   }

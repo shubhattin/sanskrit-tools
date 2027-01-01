@@ -1,15 +1,16 @@
 name: Release Desktop App
 
-# Sanskrit Tools for Linux (tar.zst), Windows (zip) and macOS (disk image), each with the dictionary
-# data in it, in one GitHub release.
+# Sanskrit Tools for Linux (AppImage), Windows (zip) and macOS (the app in a zip, for Apple silicon
+# and for Intel), each with the dictionary data in it, in one GitHub release.
 #
 # - a pushed tag `desktop@v<version of desktop/Cargo.toml>` releases; a version with a suffix
 #   (`0.1.0-alpha.1`) is a pre-release
 # - Actions → Run workflow: a dry run by default (everything but the release; the packages are the
 #   run's artifacts), or a release for an existing tag
 #
-# Never for a commit or a pull request: these are full builds of three systems (half an hour).
-# desktop_ci.yml is the quick check.
+# Never for a commit or a pull request: desktop_ci.yml is the quick check. The dependencies come
+# compiled from the caches desktop_ci.yml keeps on main, so only the app's own crates are built
+# here (a run on another branch finds none, and builds them all). Builds and tests run side by side.
 #
 # The data comes from the release pinned in desktop/data-release.env (desktop/scripts/data-archive.sh).
 on:
@@ -33,8 +34,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# (the same as desktop_ci.yml's: they are part of the caches' keys)
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 defaults:
   run:
@@ -77,12 +80,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # the oldest image: the binary runs with its glibc (2.35) or newer
-          - { os: ubuntu-22.04, name: linux, file: "*.tar.zst" }
-          - { os: windows-latest, name: windows, file: "*.zip" }
-          - { os: macos-15, name: macos, file: "*.dmg" }
+          # the oldest image: the program runs with its glibc (2.35) or newer
+          - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu, file: "*.AppImage" }
+          - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc, file: "*.zip" }
+          - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin, file: "*.zip" }
+          # (built on Apple silicon too, and checked through Rosetta)
+          - { os: macos-15, key: macos-x86_64, target: x86_64-apple-darwin, file: "*.zip" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "12.0"
@@ -93,65 +98,67 @@ jobs:
         working-directory: desktop
         run: |
           rustup toolchain install
-          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+          rustup target add ${{ matrix.target }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
-          shared-key: desktop-release-${{ matrix.name }}
+          shared-key: desktop-${{ matrix.key }}
+          save-if: false
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zstd \
+          sudo apt-get install -y --no-install-recommends zstd fuse3 \
             pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
             libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+
+      - name: Rosetta (for the Intel build's check)
+        if: matrix.key == 'macos-x86_64'
+        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true
 
       - name: Get the dictionary data
         run: sh desktop/scripts/fetch-data.sh
 
       - name: Build
         working-directory: desktop
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then
-            cargo build --release --locked -p sanskrit-tools --target aarch64-apple-darwin --target x86_64-apple-darwin
-          else
-            cargo build --release --locked -p sanskrit-tools
-          fi
+        run: cargo build --release --locked -p sanskrit-tools --target ${{ matrix.target }}
 
       # each script runs the packaged app's `--check`
       - name: Package
         working-directory: desktop
         run: |
-          case "$RUNNER_OS" in
-            Linux) sh packaging/bundle-linux.sh target/release/sanskrit-tools data "$VERSION" dist ;;
-            Windows) sh packaging/bundle-windows.sh target/release/sanskrit-tools.exe data "$VERSION" dist ;;
-            macOS) BUILD=$GITHUB_RUN_NUMBER sh packaging/bundle-macos.sh target/aarch64-apple-darwin/release/sanskrit-tools \
-              target/x86_64-apple-darwin/release/sanskrit-tools data "$VERSION" dist ;;
+          bin=target/${{ matrix.target }}/release/sanskrit-tools
+          case "${{ matrix.key }}" in
+            linux) sh packaging/bundle-linux.sh "$bin" data "$VERSION" dist ;;
+            windows) sh packaging/bundle-windows.sh "$bin.exe" data "$VERSION" dist ;;
+            macos-arm64) BUILD=$GITHUB_RUN_NUMBER sh packaging/bundle-macos.sh "$bin" arm64 data "$VERSION" dist ;;
+            macos-x86_64) BUILD=$GITHUB_RUN_NUMBER sh packaging/bundle-macos.sh "$bin" x86_64 data "$VERSION" dist ;;
           esac
           ls -l dist
 
       - uses: actions/upload-artifact@v7
         with:
-          name: sanskrit-tools-${{ matrix.name }}
+          name: sanskrit-tools-${{ matrix.key }}
           path: desktop/dist/${{ matrix.file }}
           if-no-files-found: error
           # packed already
           compression-level: 0
           retention-days: 7
 
-  # beside the builds, to hear of both at once
+  # beside the builds
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        include:
+          - { os: ubuntu-22.04, key: linux }
+          - { os: windows-latest, key: windows }
+          - { os: macos-15, key: macos-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
 
@@ -163,7 +170,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
-          shared-key: desktop-release-test-${{ matrix.os }}
+          shared-key: desktop-${{ matrix.key }}
+          save-if: false
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
@@ -209,9 +217,10 @@ jobs:
             echo
             echo "| System | File | |"
             echo "|---|---|---|"
-            echo "| Linux (x86-64) | \`sanskrit-tools-$VERSION-linux-x86_64.tar.zst\` | \`tar xf\` it, then \`./sanskrit-tools\` or \`./install.sh\` |"
+            echo "| Linux (x86-64) | \`sanskrit-tools-$VERSION-linux-x86_64.AppImage\` | Make it executable, then run it |"
             echo "| Windows (x64) | \`sanskrit-tools-$VERSION-windows-x64.zip\` | Unpack, then \`sanskrit-tools.exe\` (unknown publisher: More info → Run anyway) |"
-            echo "| macOS 12+ | \`sanskrit-tools-$VERSION-macos.dmg\` | Not notarized: System Settings → Privacy & Security → Open Anyway |"
+            echo "| macOS 12+, Apple silicon | \`sanskrit-tools-$VERSION-macos-arm64.zip\` | Unzip, open the app. Not notarized: System Settings → Privacy & Security → Open Anyway |"
+            echo "| macOS 12+, Intel | \`sanskrit-tools-$VERSION-macos-x86_64.zip\` | The same |"
           } > notes.md
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest=false) ;; esac

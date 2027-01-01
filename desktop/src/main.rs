@@ -6,6 +6,7 @@
 //! data without a window and says whether all is well (the release builds run it).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod app;
 mod blocks;
 mod chrome;
@@ -18,6 +19,7 @@ mod typing;
 mod ui;
 #[cfg(test)]
 mod ui_tests;
+mod update;
 
 use dict_store::Store;
 use dict_store::page::{self, Block, DhatuTab, Route};
@@ -240,6 +242,12 @@ fn main() {
         let over = args.windows(2).filter(|a| a[0] == "--over");
         let over: Vec<Route> = over.map(|a| named(&a[1], store.as_ref().ok())).collect();
         let mut app = app::AppView::new(store, config, route, window, cx);
+        if args
+          .windows(2)
+          .any(|a| a[0] == "--open" && a[1] == "support:")
+        {
+          app.open_support(cx);
+        }
         for r in over {
           app.follow(app.top(), r, window, cx);
         }

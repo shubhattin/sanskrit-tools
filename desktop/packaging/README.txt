@@ -1,14 +1,9 @@
 Sanskrit Tools (alpha): Sanskrit dictionaries and grammar tools, offline.
 https://github.com/shubhattin/sanskrit-tools
 
-Keep the program and the "data" folder together.
-
-Linux    Run ./sanskrit-tools, or ./install.sh to add it to your app menu.
-         Needs a graphics driver with Vulkan, and glibc 2.35 or newer.
-Windows  Unpack the zip, then run sanskrit-tools.exe. Windows may warn about an unknown publisher:
-         More info > Run anyway.
-macOS    Drag the app to Applications. It is not notarized: on the first start macOS refuses it;
-         allow it in System Settings > Privacy & Security > Open Anyway.
-
-data/ATTRIBUTION.txt says where each work comes from.
-licenses/ has the licenses of the bundled fonts.
+Linux    Make the .AppImage executable (chmod +x, or Properties > Allow executing), then run it.
+         Needs FUSE, a graphics driver with Vulkan, and glibc 2.35 or newer.
+Windows  Unpack the zip and run sanskrit-tools.exe; keep the "data" folder beside it. Windows may
+         warn about an unknown publisher: More info > Run anyway.
+macOS    Unzip and open "Sanskrit Tools.app" (or move it to Applications first). It is not
+         notarized: allow it in System Settings > Privacy & Security > Open Anyway.

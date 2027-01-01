@@ -1,12 +1,12 @@
 #!/bin/sh
-# sanskrit-tools-<version>-macos.dmg: "Sanskrit Tools.app" with its data inside, one binary for
-# Apple silicon and Intel. Run on a Mac:
-#   packaging/bundle-macos.sh <arm64 binary> <x86_64 binary> <data dir> <version> [out dir]
+# sanskrit-tools-<version>-macos-<arch>.zip: "Sanskrit Tools.app" with its data inside, for one kind of
+# Mac (arm64: Apple silicon, x86_64: Intel). Run on a Mac:
+#   packaging/bundle-macos.sh <binary> <arm64|x86_64> <data dir> <version> [out dir]
 # Signed ad hoc (Apple silicon runs only signed code): there is no Apple Developer ID behind it, so
 # macOS asks to allow the app on its first start.
 set -eu
-arm=$1
-intel=$2
+bin=$1
+arch=$2
 data=$3
 version=$4
 out=$(mkdir -p "${5:-dist}" && cd "${5:-dist}" && pwd)
@@ -17,11 +17,7 @@ trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/stage"
 app="$stage/Sanskrit Tools.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/data" "$app/Contents/Resources/licenses"
-if [ "$arm" = "$intel" ]; then
-  cp "$arm" "$app/Contents/MacOS/sanskrit-tools"
-else
-  lipo -create -output "$app/Contents/MacOS/sanskrit-tools" "$arm" "$intel"
-fi
+cp "$bin" "$app/Contents/MacOS/sanskrit-tools"
 lipo -info "$app/Contents/MacOS/sanskrit-tools"
 # (a bundle's version is numbers only: 0.1.0-alpha.1 → 0.1.0)
 sed -e "s/@VERSION@/${version%%-*}/g" -e "s/@BUILD@/${BUILD:-1}/g" "$here/macos/Info.plist" > "$app/Contents/Info.plist"
@@ -42,14 +38,11 @@ iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 codesign --force --timestamp=none --sign - "$app"
 codesign --verify --strict --verbose "$app"
-# the data is found inside the bundle
+# the data is found inside the bundle (an Intel build runs through Rosetta on Apple silicon)
 (cd / && "$app/Contents/MacOS/sanskrit-tools" --check)
 
-ln -s /Applications "$stage/Applications"
-cp "$here/README.txt" "$stage/"
-dmg="$out/sanskrit-tools-$version-macos.dmg"
-rm -f "$dmg"
-# ULMO: LZMA, readable from macOS 10.15
-hdiutil create -volname "Sanskrit Tools" -srcfolder "$stage" -fs HFS+ -format ULMO -ov "$dmg"
-hdiutil verify "$dmg"
-echo "$dmg"
+zip="$out/sanskrit-tools-$version-macos-$arch.zip"
+rm -f "$zip"
+# ditto keeps what the app's signature covers; Finder opens the zip with a double-click
+(cd "$stage" && ditto -c -k --zlibCompressionLevel 9 --keepParent "Sanskrit Tools.app" "$zip")
+echo "$zip"

@@ -20,6 +20,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 dirs = "6.0.0"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+semver = "1"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
 gpui-kit = { version = "0.9.1", features = ["test-support"] }

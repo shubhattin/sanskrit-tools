@@ -133,6 +133,11 @@ pub struct AppView {
   /// Those open, the last opened on top
   pub(crate) layers: Vec<Pane>,
   pub popup: Option<Popup>,
+  /// The About dialog is open
+  pub(crate) about: Option<crate::about::Dialog>,
+  pub(crate) update_status: crate::update::Status,
+  pub(crate) update_task: Option<Task<()>>,
+  pub(crate) upi_copied: bool,
   serial: usize,
   back: Vec<(Route, ListOffset)>,
   forward: Vec<(Route, ListOffset)>,
@@ -274,6 +279,10 @@ impl AppView {
       dialog: vec![],
       layers: vec![],
       popup: None,
+      about: None,
+      update_status: crate::update::Status::Idle,
+      update_task: None,
+      upi_copied: false,
       serial: 0,
       back: vec![],
       forward: vec![],
@@ -304,8 +313,17 @@ impl AppView {
       _subscriptions: subs,
     };
     // (a word or a table asked for on the command line is a page like any other)
-    this.show(route, None, window, cx);
+    if route == Route::About {
+      this.show(Route::Home, None, window, cx);
+      this.open_about(cx);
+    } else {
+      this.show(route, None, window, cx);
+    }
     this.search.update(cx, |s, cx| s.focus(window, cx));
+    // (the tests ask nobody)
+    if !cfg!(test) {
+      this.check_updates(false, cx);
+    }
     this
   }
 
@@ -425,6 +443,10 @@ impl AppView {
 
   /// To a page of its own; the one shown now goes on the back list.
   pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    // (it is a dialog, over whatever is open)
+    if route == Route::About {
+      return self.open_about(cx);
+    }
     if route != self.main.route {
       let here = (self.main.route.clone(), self.main.list.logical_scroll_top());
       self.back.push(here);
@@ -454,7 +476,7 @@ impl AppView {
       list,
       ..new_view(serial, route)
     };
-    if matches!(self.main.route, Route::Home | Route::Works | Route::About) {
+    if matches!(self.main.route, Route::Home | Route::Works) {
       self.main.page = Arc::new(Page::default());
       self.main.list.reset(0);
     }
@@ -596,6 +618,11 @@ impl AppView {
   /// Esc: what is on top goes.
   pub(crate) fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
     if self.popup.take().is_some() {
+      cx.notify();
+      return true;
+    }
+    if self.about.is_some() {
+      (self.about, self.upi_copied) = (None, false);
       cx.notify();
       return true;
     }
@@ -1109,7 +1136,7 @@ impl AppView {
     cx.notify();
   }
 
-  fn save_settings(&self, cx: &mut Context<Self>) {
+  pub(crate) fn save_settings(&self, cx: &mut Context<Self>) {
     // (the tests leave the reader's own settings alone)
     if cfg!(test) {
       return;
