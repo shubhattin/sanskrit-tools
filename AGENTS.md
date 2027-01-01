@@ -5,6 +5,8 @@
 - TanStack Start (React 19, React Compiler, shadcn base-nova, Tailwind 4) SPA in `frontend/`.
 - Raw data (git-ignored): `dict_data/v2/` (`cologne/`, `ashtadhyayi/`, `indic-dict/`, `iwn/`): pinned, sha256-verified upstream sources, archived by `bun run data:backup`. The older StarDict bundle in the rest of `dict_data/` is read only for the Heritage inflection tables. Which source owns what (primary and secondary layers): `docs/sources.md`; analysis of every source: `docs/data.md`.
 
+- Desktop app (offline, Linux / Windows / macOS) in `desktop/`: its own Cargo workspace (GPUI via gpui-kit, SQLite), see `desktop/README.md`.
+
 # Structure
 
 - `src/translit.rs` – SLP1 / loose search keys (vidyut-lipi, lipilekhika "Normal" input) and spelling variants: `canon_key` compares keys, `spellings` (समं ↔ समम्, सञ्चार ↔ संचार, धर्म्म ↔ धर्म; same word) and `near_spellings` (तत्व ↔ तत्त्व) list what to look up. Query-side only: `entry_keys` keep each work's own spelling.
@@ -18,6 +20,8 @@
 - Cheda (`/vidyut/cheda`, `/vidyut/cheda/$id`; `docs/api.md` § Cheda) – reads a text of any length passage by passage: `src/routes/cheda.rs` (vidyut's splits, the AI's reading, translation and खण्डान्वयः as SSE; the last two only when asked for; the request names the `model` and reasoning `effort`, and an admin can have passages read again with `force`), `src/routes/cheda_texts.rs` (an admin's saved texts, table `cheda_texts`). Frontend: `frontend/src/components/vidyut/cheda/` (page, reader, passage layouts, word panel, library; `use-reader.ts` and `use-outlines.ts` run the streams), `frontend/src/lib/vidyut/` (`passages.ts` cuts the text, `reading.ts` merges candidates + AI + the reader's choices, `outline.ts` the खण्डान्वयः as tree and text, `cheda-store.ts` device state); the word panel (`word-details.tsx`, `dictionary-panel.tsx`, `forms-popover.tsx`) and split choices (`reading.tsx`) are shared with Sandhi's split tab. Store hooks must be named functions (`useChedaPrefs()`): the React Compiler does not see `store.use()` as a hook.
 - `src/routes/` – API handlers (entity queries; Postgres-specific SQL as typed raw `Statement`s + `FromQueryResult`); contract in `docs/api.md` (keep it in sync with the frontend types in `frontend/src/lib/api/`). `words.rs`: common words for an akṣara with nominatives (`/api/words/find`; live test: `cargo test --test words_live -- --ignored --nocapture`).
 - `frontend/src/routes/dict.index.tsx` – `/dict`, the Kośas (कोशाः) page: all works, and which of them search uses; `dict.$slug.tsx` browses one.
+- Crate feature `server` (default) – everything but `translit`, `vidyut` and `paradigm_layout` (table layout helpers), which the desktop app uses with `default-features = false`: keep those three free of server dependencies.
+- `desktop/` – the desktop app: `store/` (`dict-store`: SQLite export of the Postgres tables, lookups, `page.rs` = every screen as data) and `src/` (GPUI window). `desktop/store/src/search.rs` mirrors `src/routes/search.rs`, and `in_senses` in `page.rs` mirrors `IN_SENSES`: change both, then run `desktop/scripts/parity.py` against the running API.
 - `schema/schema.ts` – tables; migrations in `schema/migrations/` (snake_case columns).
 
 # Commands
@@ -30,6 +34,7 @@
 - `bun run data:backup [output]` – fetch + verify, then archive `dict_data/v2/` to `db/dict_data_v2.tar.gz` (reproducible); restore with `tar -xzf db/dict_data_v2.tar.gz -C dict_data`.
 - `bun run seed` – reproducible full seed of `PG_DATABASE_URL` (migrations + import + count check against `scripts/expected-counts.tsv`); `--url <db>` for another database, `--dump <file>` to restore a `bun run db:dump` file instead (no `dict_data` needed). After an intentional data change: `bash scripts/seed.sh --write-expected`. It refuses a database whose character type is not Unicode-aware (`LC_CTYPE=C`: English search would miss words); create it with `locale_provider builtin locale 'C.UTF-8'` (PG 17+) or a UTF-8 libc locale.
 - `bun run dev:api` (axum on :5780), `bun run dev` (Vite on :3010, proxies `/api`).
+- `bun run desktop` (the desktop app), `desktop:data` (local Postgres → `desktop/data/`), `desktop:fetch` (download the pinned data release instead), `desktop:archive` (pack a data release); tests: `cd desktop && cargo test --workspace`.
 - `cargo test --lib`, `cargo fmt`, `bun run check`, `bun run lint`, `bun run format`.
 
 # Deploy (Vercel, mirrors ../tsc-links)
@@ -39,6 +44,10 @@
 - Set `VITE_BETTER_AUTH_URL` (Better Auth server) in the Vercel project env too: it gates `/api/agent/*` to admin users, and the frontend auth client talks to it directly. Same value goes in `frontend/.env.local` for local dev. `INTERNAL_API_VERIFY_SECRET` (the value tsc-users has) is needed for `/api/mcp`, which answers 503 without it.
 - `sslrootcert=system` in connection strings (PlanetScale) is libpq-only: `schema/db-url.ts` and `src/db_url.rs` drop it for postgres.js / sqlx (still `sslmode=verify-full`); psql/pg_dump use the URL as is.
 - Self-host instead: `bun run build && bun run start` (axum serves SPA + API on :5780).
+
+# Desktop releases
+
+- Tag `desktop@v<version of desktop/Cargo.toml>` → `.github/workflows/release_desktop.yml` builds, tests and publishes all three packages (a suffix like `-alpha.1` makes a pre-release). Pull requests touching the packaging, and manual runs by default, are dry runs. The data is the release pinned in `desktop/data-release.env` (`desktop-data@v<n>`).
 
 # Conventions
 

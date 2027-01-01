@@ -1,0 +1,40 @@
+# The desktop app (Sanskrit Tools, offline): its own workspace, apart from the web API at the repo
+# root, so the web build (Vercel) never resolves GPUI. See desktop/README.md.
+[workspace]
+members = [".", "store"]
+resolver = "3"
+
+[package]
+name = "sanskrit-tools"
+version = "0.1.0-alpha.1"
+edition = "2024"
+publish = false
+description = "Sanskrit dictionaries and grammar tools, offline"
+
+[dependencies]
+dict-store = { path = "store" }
+sans_dict = { path = "..", default-features = false }
+gpui-kit = "0.9.1"
+lipilekhika = "1.2.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
+dirs = "6.0.0"
+
+[dev-dependencies]
+gpui-kit = { version = "0.9.1", features = ["test-support"] }
+
+[build-dependencies]
+embed-resource = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.vidyut-prakriya]
+debug-assertions = false

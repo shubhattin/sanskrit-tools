@@ -1,0 +1,5 @@
+# GPUI needs a newer compiler than the web API's pinned 1.94 (../rust-toolchain.toml).
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

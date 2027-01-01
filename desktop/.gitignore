@@ -1,0 +1,6 @@
+/target
+# the exported dictionary data (dict.db, manifest.json): `bun run desktop:data`, or
+# `bash desktop/scripts/fetch-data.sh` to download the pinned release
+/data/*
+!/data/README.md
+/dist
