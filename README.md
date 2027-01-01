@@ -1,76 +1,46 @@
 <div align="center">
 
-<img src="frontend/public/favicon.svg" width="64" height="64" alt="Sanskrit Tools icon" />
+<img src="frontend/public/favicon.svg" width="56" height="56" alt="Sanskrit Tools" />
 
 # Sanskrit Tools
 
-**Unified Sanskrit dictionary, Pāṇinian grammar engine, passage reader, and AI/MCP workbench — powered by Rust, Vidyut, and PostgreSQL.**
+Sanskrit dictionary, Pāṇinian grammar tools, and passage reader — on the web and offline on desktop.
 
-[![Live App](https://img.shields.io/badge/Live-tools.thesanskritchannel.org-4f46e5?style=for-the-badge)](https://tools.thesanskritchannel.org/)
-[![Desktop App](https://img.shields.io/badge/Download-Desktop_App_(alpha)-f59e0b?style=for-the-badge)](https://github.com/shubhattin/sanskrit-tools/releases?q=desktop%40v&expanded=true)
-[![Rust](https://img.shields.io/badge/Rust-Axum_%2B_Vidyut-000000?style=for-the-badge&logo=rust&logoColor=white)](#architecture)
-[![Frontend](https://img.shields.io/badge/React_19-TanStack_Start-0ea5e9?style=for-the-badge&logo=react&logoColor=white)](#architecture)
-[![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-10b981?style=for-the-badge)](#ai-agent--mcp-server)
+<p>
+  <a href="https://tools.thesanskritchannel.org/"><img src="docs/assets/btn-web.svg" height="38" alt="Try Web App" /></a>&nbsp;&nbsp;<a href="https://github.com/shubhattin/sanskrit-tools/releases?q=Sanskrit+Tools&expanded=true"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/btn-download-dark.svg" /><source media="(prefers-color-scheme: light)" srcset="docs/assets/btn-download-light.svg" /><img src="docs/assets/btn-download-light.svg" height="38" alt="Download Desktop" /></picture></a>
+</p>
+
+<sub><a href="https://tools.thesanskritchannel.org/">tools.thesanskritchannel.org</a> &nbsp;·&nbsp; Offline app for Linux, Windows &amp; macOS</sub>
 
 </div>
 
----
+## Features
 
-## Highlights
+- **42 dictionaries and reference works** — Search across Monier-Williams, Apte, Macdonell, BHSD, Vācaspatyam, Śabdakalpadruma, Amarakośa, Hindi/Kannada/Tamil lexicons, IndoWordNet synsets, and Aṣṭādhyāyī sūtras with commentaries.
+- **Sanskrit search and typing** — Built-in [Lipi Lekhika](https://lipilekhika.in) typing, automatic spelling variants (`समं` ↔ `समम्`, `धर्म्म` ↔ `धर्म`), and reverse lookup from inflected forms to their stems and roots.
+- **Pāṇinian grammar tools** — Step-by-step derivations (*prakriyā*), verb conjugations and noun declensions across all 2,229 Dhātupāṭha roots, sandhi joining and splitting, and meter scanning (*chandas*).
+- **Cheda passage reader** *(web)* — Read passages of any length with word splits, grammar analysis, translation, and *khaṇḍānvaya* (खण्डान्वयः) outlines.
+- **Dictionary and poetry assistant** *(web)* — Look up words and compose meter-verified verses with inline dictionary and grammar previews.
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>📚 42 Dictionaries &amp; Reference Works</strong><br/>
-      Search across Cologne lexicons (Monier-Williams, Apte, Macdonell, BHSD, Vācaspatyam, Śabdakalpadruma), <code>ashtadhyayi.com</code> sūtras &amp; commentaries, Hindi/Kannada/Tamil lexicons, Amarakośa, and IndoWordNet synsets.
-    </td>
-    <td width="50%" valign="top">
-      <strong>🔎 Forgiving Sanskrit &amp; Form Search</strong><br/>
-      Built-in <a href="https://lipilekhika.in">Lipi Lekhika</a> typing, spelling-variant matching (<code>समं ↔ समम्</code>, <code>धर्म्म ↔ धर्म</code>), and reverse form lookup across both the embedded <code>vidyut-kosha</code> FST and 6.4M stored paradigm forms.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>⚙️ Vidyut Grammar &amp; Cheda Reader</strong><br/>
-      Step-by-step Pāṇinian derivations (<em>prakriyā</em>), verb &amp; noun tables across all 2,229 Dhātupāṭha roots, sandhi joining/splitting, meter scanning (<em>chandas</em>), and passage-by-passage <strong>Cheda</strong> reading with translation and <em>khaṇḍānvaya</em> (खण्डान्वयः) outlines.
-    </td>
-    <td width="50%" valign="top">
-      <strong>🤖 AI Agent &amp; Stateless MCP Server</strong><br/>
-      Dictionary &amp; meter-verified poetry agent with inline quick-view previews, plus a read-only Streamable HTTP MCP endpoint (<code>/api/mcp</code>) exposing dictionary, grammar, and akṣara word-finder tools.
-    </td>
-  </tr>
-</table>
+## Desktop App (Alpha)
+
+All 42 dictionaries and grammar tools bundled for offline use — no account or internet connection required. (AI features such as Cheda translation and the poetry assistant remain web-only.)
+
+- **Linux (x86-64):** AppImage
+- **Windows (x64):** Portable `.zip`
+- **macOS (12+):** `.zip` for Apple silicon and Intel
+
+**[Download the latest desktop release →](https://github.com/shubhattin/sanskrit-tools/releases?q=Sanskrit+Tools&expanded=true)** · See [`desktop/README.md`](desktop/README.md) for usage, keyboard shortcuts, and build instructions.
+
+> *Note: The desktop app is currently experimental and may trail updates on the website.*
 
 ---
 
-## Desktop App (alpha)
+## Technical Overview
 
-The dictionaries and grammar tools, fully offline, for Linux, Windows and macOS: [`desktop/`](desktop/README.md).
+The web application pairs a **Rust** API (Axum, SeaORM, embedded Vidyut fork) backed by **PostgreSQL** with a **TanStack Start** (React 19, Tailwind CSS v4) single-page app. The offline desktop app is a separate Rust workspace built with **GPUI** and **SQLite**.
 
-[![Download the latest desktop release](https://img.shields.io/github/v/release/shubhattin/sanskrit-tools?include_prereleases&display_name=release&filter=Sanskrit%20Tools*&label=Download&style=for-the-badge&color=f59e0b)](https://github.com/shubhattin/sanskrit-tools/releases?q=desktop%40v&expanded=true)
-
----
-
-## Data & Grammar Layers
-
-| Area | Primary Source | Secondary / Companion |
-|---|---|---|
-| **Lexicons (42 works)** | Pinned, SHA-256 verified datasets (`dict_data/v2/`) | Cologne `csl-orig` (14), `ashtadhyayi.com` (11), `indic-dict` (16), IndoWordNet (1) |
-| **Sūtras & Dhātupāṭha** | `ashtadhyayi.com` sūtras, commentaries, vārttikas, roots | Cross-linked 1:1 with `vidyut` numbers |
-| **Verbs & Nouns** | `vidyut-prakriya` (live generation + sūtra-by-sūtra derivation) | Curated `ashtadhyayi_shabda` (9k declensions) + Heritage tables for reverse lookup |
-| **Form Analysis** | Embedded `vidyut-kosha` FST + 6.4M Postgres `paradigm_forms` | Feeds search grammar cards, Dhātu/Nāma tools, Cheda, and MCP |
-| **Meter, Sandhi, Cheda** | `vidyut-chandas`, `vidyut-sandhi`, `vidyut-cheda` | Optional AI disambiguation, translation, and *khaṇḍānvaya* (SSE streaming, cached) |
-
----
-
-## AI Agent & MCP Server
-
-- **Dictionary & Poetry Agent (`/agent`):** Admin-gated tool-calling workspace supporting general Sanskrit research and **Poetry & Chandas** mode (meter scanning, pattern-based word lookup, and server-verified verse composition).
-- **MCP Server (`/api/mcp`):** Stateless Streamable HTTP (`rmcp`, JSON responses) gated by API key, exposing read-only dictionary lookup, Vidyut grammar analysis/derivation, dictionary listing, and `find_words_by_akshara`.
-
----
-
-## Architecture
+### Architecture
 
 ```mermaid
 flowchart LR
@@ -85,11 +55,25 @@ flowchart LR
 |---|---|
 | `src/` | Axum REST/SSE API, SeaORM entities, bulk `COPY` data importer, Vidyut wrappers, AI agent, and `/api/mcp` |
 | `frontend/` | TanStack Start (React 19 + React Compiler, shadcn/ui, Tailwind v4) single-page app |
+| `desktop/` | Experimental offline desktop app (GPUI + SQLite); see [`desktop/README.md`](desktop/README.md) |
 | `schema/` | Drizzle schema & PostgreSQL migrations (source of truth for DB structure) |
 | `api/vercel.rs` | Vercel Rust runtime adapter for `/api/*` |
 | `docs/` | Detailed contracts: [`sources.md`](docs/sources.md), [`data.md`](docs/data.md), [`api.md`](docs/api.md), [`agent.md`](docs/agent.md) |
 
----
+### Data & Grammar Layers
+
+| Area | Primary Source | Secondary / Companion |
+|---|---|---|
+| **Lexicons (42 works)** | Pinned, SHA-256 verified datasets (`dict_data/v2/`) | Cologne `csl-orig` (14), `ashtadhyayi.com` (11), `indic-dict` (16), IndoWordNet (1) |
+| **Sūtras & Dhātupāṭha** | `ashtadhyayi.com` sūtras, commentaries, vārttikas, roots | Cross-linked 1:1 with `vidyut` numbers |
+| **Verbs & Nouns** | `vidyut-prakriya` (live generation + sūtra-by-sūtra derivation) | Curated `ashtadhyayi_shabda` (9k declensions) + Heritage tables for reverse lookup |
+| **Form Analysis** | Embedded `vidyut-kosha` FST + 6.4M Postgres `paradigm_forms` | Feeds search grammar cards, Dhātu/Nāma tools, Cheda, and MCP |
+| **Meter, Sandhi, Cheda** | `vidyut-chandas`, `vidyut-sandhi`, `vidyut-cheda` | Optional AI disambiguation, translation, and *khaṇḍānvaya* (SSE streaming, cached) |
+
+### AI Agent & MCP Server
+
+- **Dictionary & Poetry Agent (`/agent`):** Admin-gated tool-calling workspace supporting general Sanskrit research and **Poetry & Chandas** mode (meter scanning, pattern-based word lookup, and server-verified verse composition).
+- **MCP Server (`/api/mcp`):** Stateless Streamable HTTP (`rmcp`, JSON responses) gated by API key, exposing read-only dictionary lookup, Vidyut grammar analysis/derivation, dictionary listing, and `find_words_by_akshara`.
 
 <details>
 <summary><strong>Local Development &amp; Seeding</strong></summary>
