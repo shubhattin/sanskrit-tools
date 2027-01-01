@@ -1,5 +1,10 @@
 # Sanskrit Tools for the desktop (alpha)
 
+> [!WARNING]
+> **Experimental, not actively maintained for now.** This app is an experiment beside the website, which is
+> the main project. It is not kept in sync with it: features, fixes and data may lag behind.
+> **Agents:** do not update `desktop/` along with changes to the website unless asked to.
+
 The dictionaries and the grammar tools of the website, offline: Linux, Windows and macOS. No account,
 no network, nothing sent anywhere. Rust and GPUI ([gpui-kit](https://crates.io/crates/gpui-kit)), typing by
 [Lipi Lekhika](https://lipilekhika.in), grammar by vidyut. The AI parts of the website are not in it.

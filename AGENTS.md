@@ -5,7 +5,7 @@
 - TanStack Start (React 19, React Compiler, shadcn base-nova, Tailwind 4) SPA in `frontend/`.
 - Raw data (git-ignored): `dict_data/v2/` (`cologne/`, `ashtadhyayi/`, `indic-dict/`, `iwn/`): pinned, sha256-verified upstream sources, archived by `bun run data:backup`. The older StarDict bundle in the rest of `dict_data/` is read only for the Heritage inflection tables. Which source owns what (primary and secondary layers): `docs/sources.md`; analysis of every source: `docs/data.md`.
 
-- Desktop app (offline, Linux / Windows / macOS) in `desktop/`: its own Cargo workspace (GPUI via gpui-kit, SQLite), see `desktop/README.md`.
+- Desktop app (offline, Linux / Windows / macOS) in `desktop/`: its own Cargo workspace (GPUI via gpui-kit, SQLite), see `desktop/README.md`. **Experimental, not actively maintained for now**: do not carry website changes over to it unless asked.
 
 # Structure
 
@@ -21,7 +21,7 @@
 - `src/routes/` – API handlers (entity queries; Postgres-specific SQL as typed raw `Statement`s + `FromQueryResult`); contract in `docs/api.md` (keep it in sync with the frontend types in `frontend/src/lib/api/`). `words.rs`: common words for an akṣara with nominatives (`/api/words/find`; live test: `cargo test --test words_live -- --ignored --nocapture`).
 - `frontend/src/routes/dict.index.tsx` – `/dict`, the Kośas (कोशाः) page: all works, and which of them search uses; `dict.$slug.tsx` browses one.
 - Crate feature `server` (default) – everything but `translit`, `vidyut` and `paradigm_layout` (table layout helpers), which the desktop app uses with `default-features = false`: keep those three free of server dependencies.
-- `desktop/` – the desktop app: `store/` (`dict-store`: SQLite export of the Postgres tables, lookups, `page.rs` = every screen as data) and `src/` (GPUI window). `desktop/store/src/search.rs` mirrors `src/routes/search.rs`, and `in_senses` in `page.rs` mirrors `IN_SENSES`: change both, then run `desktop/scripts/parity.py` against the running API.
+- `desktop/` – the desktop app: `store/` (`dict-store`: SQLite export of the Postgres tables, lookups, `page.rs` = every screen as data) and `src/` (GPUI window). `desktop/store/src/search.rs` mirrors `src/routes/search.rs`, and `in_senses` in `page.rs` mirrors `IN_SENSES`; they are not kept in sync for now. When asked to sync them, change both, then run `desktop/scripts/parity.py` against the running API.
 - `schema/schema.ts` – tables; migrations in `schema/migrations/` (snake_case columns).
 
 # Commands
