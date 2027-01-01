@@ -21,7 +21,7 @@
 - `src/routes/` – API handlers (entity queries; Postgres-specific SQL as typed raw `Statement`s + `FromQueryResult`); contract in `docs/api.md` (keep it in sync with the frontend types in `frontend/src/lib/api/`). `words.rs`: common words for an akṣara with nominatives (`/api/words/find`; live test: `cargo test --test words_live -- --ignored --nocapture`).
 - `frontend/src/routes/dict.index.tsx` – `/dict`, the Kośas (कोशाः) page: all works, and which of them search uses; `dict.$slug.tsx` browses one.
 - Crate feature `server` (default) – everything but `translit`, `vidyut` and `paradigm_layout` (table layout helpers), which the desktop app uses with `default-features = false`: keep those three free of server dependencies.
-- `desktop/` – the desktop app: `store/` (`dict-store`: SQLite export of the Postgres tables, lookups, `page.rs` = every screen as data) and `src/` (GPUI window). `desktop/store/src/search.rs` mirrors `src/routes/search.rs`, and `in_senses` in `page.rs` mirrors `IN_SENSES`; they are not kept in sync for now. When asked to sync them, change both, then run `desktop/scripts/parity.py` against the running API.
+- `desktop/` – the desktop app: `store/` (`dict-store`: SQLite export of the Postgres tables, lookups, `page/` = every screen as data) and `src/` (GPUI window; links open in a side panel or a dialog over the page, `opens_in` in `app.rs`). `desktop/store/src/search.rs` mirrors `src/routes/search.rs`, `in_senses` in `page/entry.rs` mirrors `IN_SENSES`, `cards.rs` the grammar card; they are not kept in sync for now. When asked to sync them, change both, then run `desktop/scripts/parity.py` against the running API.
 - `schema/schema.ts` – tables; migrations in `schema/migrations/` (snake_case columns).
 
 # Commands

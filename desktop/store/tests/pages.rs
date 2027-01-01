@@ -1,6 +1,8 @@
 //! Every kind of screen on the real data (skipped without it, see `data.rs`).
 
 use dict_store::Store;
+use dict_store::cards::Source;
+use dict_store::markup::Go;
 use dict_store::page::*;
 use sans_dict::vidyut::prakriya::*;
 
@@ -13,17 +15,57 @@ fn store() -> Option<Store> {
 }
 
 fn routes_of(b: &Block) -> Vec<Route> {
+  let table = |t: &Table| -> Vec<Route> {
+    let cells = t.rows.iter().flat_map(|r| &r.1);
+    let forms = cells.flat_map(|c| &c.forms);
+    forms.filter_map(|f| f.to.clone()).collect()
+  };
+  let to = |c: &Choice| c.to.clone();
   match b {
-    Block::Choices { items, .. } => items.iter().map(|c| c.to.clone()).collect(),
+    Block::Choices { items, .. } => items.iter().map(to).collect(),
+    Block::Fold { groups, .. } => groups.iter().flat_map(|g| &g.1).map(to).collect(),
     Block::Links { items, .. } => items.iter().map(|c| c.1.clone()).collect(),
-    Block::Table { rows, .. } => rows
+    Block::Actions(a) => a.iter().map(|c| c.2.clone()).collect(),
+    Block::Table(t) => table(t),
+    Block::Grid(g) => g.iter().flat_map(table).collect(),
+    Block::List { items, .. } => items
       .iter()
-      .flat_map(|r| &r.1)
-      .filter_map(|c| c.to.clone())
+      .flat_map(|d| {
+        let forms = d.forms.iter().filter_map(|f| f.to.clone());
+        forms.chain(d.decline.clone()).collect::<Vec<_>>()
+      })
       .collect(),
+    Block::Hero(h) => h.prev.iter().chain(&h.next).map(|x| x.1.clone()).collect(),
     Block::Step { to, .. } => to.iter().cloned().collect(),
-    Block::Analysis { to, lookup, .. } => to.iter().cloned().chain([lookup.clone()]).collect(),
+    Block::Optional(o) => o.iter().filter_map(|x| x.1.clone()).collect(),
+    Block::Pratyaharas(p) => p.iter().filter_map(|x| x.to.clone()).collect(),
     Block::Reading { words, .. } => words.iter().map(|w| w.to.clone()).collect(),
+    Block::Grammar(c) => {
+      let sources = c
+        .words
+        .iter()
+        .flat_map(|w| &w.lines)
+        .flat_map(|l| &l.sources);
+      sources
+        .flat_map(|s| match s {
+          Source::Vidyut { derive, forms } => {
+            let derive = derive.iter().map(|d| d.1.clone());
+            derive.chain(forms.clone()).collect::<Vec<_>>()
+          }
+          Source::Table { to, .. } => to.iter().cloned().collect(),
+        })
+        .collect()
+    }
+    Block::Entry(e) => {
+      let rich = e.senses.iter().chain(e.extra.iter().map(|x| &x.1));
+      let spots = rich.flat_map(|r| &r.spots).filter_map(|s| match &s.go {
+        Go::Word(w) => Some(Route::word(w.clone())),
+        Go::Sutra(id) => Some(Route::sutra(id.clone())),
+        Go::Url(_) => None,
+      });
+      let refs = e.sutra.clone().map(Route::sutra).into_iter();
+      refs.chain(e.dhatu.map(Route::dhatu)).chain(spots).collect()
+    }
     _ => vec![],
   }
 }
@@ -32,14 +74,14 @@ fn ok(s: &Store, r: &Route) -> Page {
   let p = load(s, r, None);
   for b in &p.blocks {
     assert!(!matches!(b, Block::Error(_)), "{r:?}: {b:?}");
-    if let Block::Jump(j) = b {
-      for (name, _, ix) in j {
-        assert!(
-          matches!(p.blocks.get(*ix), Some(Block::Work { dict, .. }) if dict.short_name == *name),
-          "{r:?}: {name}"
-        );
-      }
-    }
+  }
+  for x in &p.places {
+    let at = p.blocks.get(x.at);
+    assert!(
+      matches!(at, Some(Block::Work { dict, .. }) if dict.short_name == x.name),
+      "{r:?}: {}",
+      x.name
+    );
   }
   p
 }
@@ -55,6 +97,8 @@ fn every_screen_and_its_links() {
     prayoga: PrayogaId::Kartari,
     sanadi: sanadi.to_vec(),
     upasargas: up.iter().map(|x| x.to_string()).collect(),
+    work: None,
+    mark: None,
   };
   let start = [
     Route::search("धर्म"),
@@ -63,11 +107,18 @@ fn every_screen_and_its_links() {
       q: "fire".into(),
       english: true,
     },
-    Route::Sutra("6.1.077".into()),
+    Route::sutra("6.1.077"),
+    Route::Shivasutras,
+    Route::Pratyaharas,
+    Route::word("धर्म"),
+    Route::word("रामेण"),
+    Route::word("अनुगच्छति"),
+    Route::word("तथैव"),
     verb(DhatuTab::Tinanta, &[], &[]),
-    verb(DhatuTab::Tinanta, &[SanadiId::Nic], &["प्र", "आ"]),
+    verb(DhatuTab::Tinanta, &[SanadiId::Nic], &["प्र", "आङ्"]),
     verb(DhatuTab::Krdanta, &[], &["सम्"]),
     verb(DhatuTab::Works, &[], &[]),
+    verb(DhatuTab::Tables, &[], &[]),
     Route::noun("राम", LingaId::Pum),
     Route::noun("नदी", LingaId::Stri),
     Route::Noun {
@@ -75,8 +126,10 @@ fn every_screen_and_its_links() {
         stem: "शिव".into()
       },
       linga: LingaId::Pum,
-      taddhita: true,
+      tab: NounTab::Taddhita,
+      mark: None,
     },
+    Route::noun("राजन् + पुरुष", LingaId::Pum),
     Route::Split("रामश्चैव".into()),
     Route::Join("न इति".into()),
     Route::Cheda("धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः ।\nमामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥ १ ॥".into()),
@@ -138,6 +191,85 @@ fn contents() {
     words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
     ["रामः", "च", "एव", "गच्छति"]
   );
+}
+
+/// A form is pointed out wherever it is opened from: in its card, its panel, its tables.
+#[test]
+fn a_form_and_its_tables() {
+  let Some(s) = store() else { return };
+  let marked = |p: &Page| -> Vec<String> {
+    let tables = p.blocks.iter().flat_map(|b| match b {
+      Block::Table(t) => vec![t.clone()],
+      Block::Grid(g) => g.clone(),
+      _ => vec![],
+    });
+    let rows = tables.flat_map(|t| t.rows).flat_map(|r| r.1);
+    let cells = rows.filter(|c| c.marked).flat_map(|c| c.forms);
+    cells.map(|f| f.text).collect()
+  };
+  for (q, lemma) in [("रामेण", "राम"), ("गच्छति", "गम्")] {
+    let p = ok(&s, &Route::search(q));
+    let Some(Block::Grammar(c)) = p.blocks.first() else {
+      panic!("{q}: {:?}", p.blocks.first())
+    };
+    assert_eq!(
+      (c.words[0].lemma.as_str(), c.form.as_deref()),
+      (lemma, Some(q))
+    );
+    assert!(c.likely <= c.words.len());
+    let mut tables = 0;
+    for r in routes_of(&p.blocks[0]) {
+      if matches!(
+        r,
+        Route::Noun { .. } | Route::Dhatu { .. } | Route::Paradigm { .. }
+      ) {
+        let t = ok(&s, &r);
+        assert!(marked(&t).iter().any(|f| f == q), "{r:?}: {:?}", marked(&t));
+        // the page opens where the form is
+        assert!(
+          t.focus.is_some() || matches!(r, Route::Noun { .. }),
+          "{r:?}"
+        );
+        tables += 1;
+      }
+    }
+    assert!(tables >= 3, "{q}: {tables}");
+    // the panel on the word: the features of the form, and the entries of its stem
+    let w = ok(&s, &Route::word(q));
+    assert!(
+      w.blocks
+        .iter()
+        .any(|b| matches!(b, Block::Features(f) if f.len() == 3))
+    );
+    assert!(
+      w.blocks.iter().any(
+        |b| matches!(b, Block::Entry(e) if e.headword.starts_with(lemma.trim_end_matches('्')))
+      ),
+      "{w:?}"
+    );
+  }
+  // a word of a passage opens as it was read there, not as its letters' likeliest form
+  let p = ok(&s, &Route::Cheda("धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः".into()));
+  let words = p.blocks.iter().find_map(|b| match b {
+    Block::Reading { words, .. } => Some(words),
+    _ => None,
+  });
+  for w in words.unwrap() {
+    let panel = ok(&s, &w.to);
+    let Some(Block::Title { sub, .. }) = panel.blocks.first() else {
+      panic!("{panel:?}")
+    };
+    assert!(
+      sub.contains(&w.lemma) || w.lemma == w.text,
+      "{}: {sub}",
+      w.text
+    );
+  }
+  // one derivation of several is the one clicked
+  let p = ok(&s, &Route::search("गच्छति"));
+  let derive = routes_of(&p.blocks[0]);
+  let derive = derive.iter().find(|r| matches!(r, Route::Derive { .. }));
+  assert_eq!(ok(&s, derive.unwrap()).title, "गच्छति");
 }
 
 /// What people can type does not break a screen: it is an error message at worst.

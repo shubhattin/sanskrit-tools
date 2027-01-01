@@ -1,34 +1,44 @@
-//! The window: the sidebar, the search bar with its suggestions, the lists beside the text, the
-//! tools' forms, and the page itself (`crate::blocks` draws it).
+//! The window's state: the page, what is open over it, the search bar and the boxes, and how one
+//! gets from one thing to another.
+//!
+//! What a link leads to opens in place: a word, an entry, a sūtra, a derivation in the panel at the
+//! side; tables of forms in a dialog. Both keep their trail, and the page behind stays as it is.
+//! With Ctrl (Cmd), or from their head, they open as the page.
 
 use crate::config::Config;
-use crate::rich;
-use crate::theme::{self, DEVA, Palette, pal};
+use crate::theme;
 use crate::typing::LiveTyping;
-use dict_store::page::{self, Page, Route, Section};
+use dict_store::markup::Go;
+use dict_store::page::{self, Act, Block, Page, Route, Section, WordView};
+use dict_store::terms::{self, Term};
 use dict_store::types::{Dhatu, Suggestion, Sutra};
-use dict_store::{OpenError, Store, labels};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use dict_store::{OpenError, Store};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{
-  AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-  InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-  MouseButton, ParentElement as _, Render, ScrollStrategy, SharedString, Stateful,
-  StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
-  Window, deferred, div, list, px, relative, uniform_list,
+  App, AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, ListAlignment, ListOffset,
+  ListState, Pixels, Point, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window,
+  px,
 };
 use sans_dict::translit::{deva_key, query_keys};
 use sans_dict::vidyut::prakriya::LingaId;
-use std::ops::Range;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 gpui_kit::actions!(
   sanskrit_tools,
-  [FocusSearch, Back, Forward, ZoomIn, ZoomOut, ZoomReset, Quit]
+  [
+    FocusSearch,
+    Back,
+    Forward,
+    Close,
+    Previous,
+    Next,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Quit
+  ]
 );
 
 /// Types a key into an `InputState` / `TextareaState` through Lipi Lekhika. True when it took it.
@@ -63,67 +73,115 @@ macro_rules! type_key {
   }};
 }
 
+/// Where a page is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pane {
+  Main,
+  /// The panel at the side
+  Side,
+  /// The dialog over the page
+  Dialog,
+}
+
+/// Where a link leads, unless asked for as the page.
+pub fn opens_in(r: &Route) -> Pane {
+  match r {
+    Route::Word(_) | Route::Entry(_) | Route::Sutra { .. } | Route::Derive { .. } => Pane::Side,
+    Route::Noun { .. } | Route::Paradigm { .. } | Route::Dhatu { .. } | Route::Meters => {
+      Pane::Dialog
+    }
+    _ => Pane::Main,
+  }
+}
+
+/// A page being shown.
+pub struct View {
+  /// Tells it from any other, before and after
+  pub serial: usize,
+  pub route: Route,
+  pub page: Arc<Page>,
+  pub list: ListState,
+  pub loading: bool,
+  /// The folded parts opened: (block, part)
+  pub open: HashSet<(usize, usize)>,
+  task: Option<Task<()>>,
+}
+
+/// What hangs at the pointer until the next click.
+pub struct Popup {
+  pub serial: usize,
+  pub at: Point<Pixels>,
+  pub kind: PopupKind,
+}
+
+pub enum PopupKind {
+  Term(&'static Term),
+  /// Several things one button can open: (name, where)
+  Menu(Pane, Vec<(String, Route)>),
+  /// The works search looks in
+  Works,
+}
+
 pub struct AppView {
   pub store: Option<Arc<Store>>,
-  error: Option<String>,
-  config: Config,
-  pub route: Route,
-  pub page: Page,
-  pub list: ListState,
-  loading: bool,
+  pub(crate) error: Option<String>,
+  pub(crate) config: Config,
+  pub main: View,
+  /// The trails of the panel and the dialog, the last of each shown
+  pub side: Vec<View>,
+  pub dialog: Vec<View>,
+  /// Those open, the last opened on top
+  pub(crate) layers: Vec<Pane>,
+  pub popup: Option<Popup>,
+  serial: usize,
   back: Vec<(Route, ListOffset)>,
   forward: Vec<(Route, ListOffset)>,
+  /// The work last read on a sūtra and on a root: the next one opens on it
+  sutra_work: Option<i64>,
+  dhatu_work: Option<i64>,
 
-  search: Entity<InputState>,
-  search_live: LiveTyping,
-  english: bool,
-  suggestions: Vec<Suggestion>,
-  picked: Option<usize>,
+  pub(crate) search: Entity<InputState>,
+  pub(crate) search_live: LiveTyping,
+  pub(crate) english: bool,
+  pub(crate) suggestions: Vec<Suggestion>,
+  pub(crate) picked: Option<usize>,
 
   /// The box over a side list (a headword, a sūtra, a root), and the nouns' stem
-  filter: Entity<InputState>,
-  filter_live: LiveTyping,
-  tool: Entity<TextareaState>,
-  tool_live: LiveTyping,
+  pub(crate) filter: Entity<InputState>,
+  pub(crate) filter_live: LiveTyping,
+  pub(crate) tool: Entity<TextareaState>,
+  pub(crate) tool_live: LiveTyping,
 
   /// The sūtras / roots with their search keys, and which of them the filter leaves
-  sutras: Arc<Vec<(Sutra, String)>>,
-  dhatus: Arc<Vec<(Dhatu, String)>>,
-  shown: Vec<usize>,
-  gana: Option<i64>,
-  side: UniformListScrollHandle,
+  pub(crate) sutras: Arc<Vec<(Sutra, String)>>,
+  pub(crate) dhatus: Arc<Vec<(Dhatu, String)>>,
+  pub(crate) shown: Vec<usize>,
+  pub(crate) gana: Option<i64>,
+  pub(crate) adhyaya: Option<i64>,
+  pub(crate) pada: Option<i64>,
+  pub(crate) rows: UniformListScrollHandle,
   /// The section the filter and tool boxes are filled for
   boxes_for: Option<Section>,
 
-  pub copied: Option<usize>,
-  focus: FocusHandle,
-  load_task: Option<Task<()>>,
+  /// The word of a text the pointer is on: (pane, block, part, spot)
+  pub(crate) pointed: Option<(Pane, usize, usize, usize)>,
+  pub(crate) copied: Option<(Pane, usize)>,
+  pub(crate) focus: FocusHandle,
   suggest_task: Option<Task<()>>,
   copied_task: Option<Task<()>>,
   _subscriptions: Vec<Subscription>,
 }
 
-/// A clickable piece with a hover colour.
-pub fn press(id: impl Into<ElementId>, p: &Palette) -> Stateful<Div> {
-  let hover = p.accent;
-  div().id(id).cursor_pointer().hover(move |s| s.bg(hover))
-}
-
-/// The same, or the chosen one of several, filled with the main colour.
-fn press_or_on(id: impl Into<ElementId>, on: bool, p: &Palette) -> Stateful<Div> {
-  if on {
-    div()
-      .id(id)
-      .cursor_pointer()
-      .bg(p.primary)
-      .text_color(p.primary_fg)
-  } else {
-    press(id, p)
+fn new_view(serial: usize, route: Route) -> View {
+  View {
+    serial,
+    route,
+    page: Arc::new(Page::default()),
+    list: ListState::new(0, ListAlignment::Top, px(900.)),
+    loading: false,
+    open: HashSet::new(),
+    task: None,
   }
-}
-
-pub fn deva(t: impl Into<SharedString>) -> Div {
-  div().font_family(DEVA).child(t.into())
 }
 
 impl AppView {
@@ -152,7 +210,7 @@ impl AppView {
             this.search_live.clear();
             this.close_suggestions(cx);
           }
-          InputEvent::Focus => {}
+          InputEvent::Focus => cx.notify(),
         },
       ),
       cx.subscribe_in(
@@ -197,8 +255,8 @@ impl AppView {
           .await;
         let _ = this.update(cx, |this, cx| {
           (this.sutras, this.dhatus) = made;
-          this.refilter();
-          this.reveal();
+          this.refilter(cx);
+          this.reveal(false);
           cx.notify();
         });
         cx.background_executor()
@@ -211,12 +269,16 @@ impl AppView {
       store,
       error,
       config,
-      route: Route::Home,
-      page: Page::default(),
-      list: ListState::new(0, ListAlignment::Top, px(900.)),
-      loading: false,
+      main: new_view(0, Route::Home),
+      side: vec![],
+      dialog: vec![],
+      layers: vec![],
+      popup: None,
+      serial: 0,
       back: vec![],
       forward: vec![],
+      sutra_work: None,
+      dhatu_work: None,
       search,
       search_live: LiveTyping::new(),
       english: false,
@@ -230,51 +292,145 @@ impl AppView {
       dhatus: Default::default(),
       shown: vec![],
       gana: None,
-      side: UniformListScrollHandle::new(),
+      adhyaya: None,
+      pada: None,
+      rows: UniformListScrollHandle::new(),
       boxes_for: None,
+      pointed: None,
       copied: None,
       focus: cx.focus_handle(),
-      load_task: None,
       suggest_task: None,
       copied_task: None,
       _subscriptions: subs,
     };
+    // (a word or a table asked for on the command line is a page like any other)
     this.show(route, None, window, cx);
     this.search.update(cx, |s, cx| s.focus(window, cx));
     this
   }
 
-  fn search_hint(english: bool) -> &'static str {
+  pub(crate) fn search_hint(english: bool) -> &'static str {
     if english {
       "Search the English meanings: fire, son of…"
     } else {
-      "पदम् अन्विष्यताम् — dharma, rAmeNa, धर्म…"
+      "dharma, rAmeNa, धर्म…"
     }
   }
 
-  // ---- navigation ----
+  // ---- what is shown ----
 
-  /// Goes to a screen; the one shown now goes on the back list.
+  pub fn view(&self, pane: Pane) -> Option<&View> {
+    match pane {
+      Pane::Main => Some(&self.main),
+      Pane::Side => self.side.last(),
+      Pane::Dialog => self.dialog.last(),
+    }
+  }
+
+  pub fn view_mut(&mut self, pane: Pane) -> Option<&mut View> {
+    match pane {
+      Pane::Main => Some(&mut self.main),
+      Pane::Side => self.side.last_mut(),
+      Pane::Dialog => self.dialog.last_mut(),
+    }
+  }
+
+  /// What is on top.
+  pub fn top(&self) -> Pane {
+    self.layers.last().copied().unwrap_or(Pane::Main)
+  }
+
+  fn trail(&mut self, pane: Pane) -> Option<&mut Vec<View>> {
+    match pane {
+      Pane::Main => None,
+      Pane::Side => Some(&mut self.side),
+      Pane::Dialog => Some(&mut self.dialog),
+    }
+  }
+
+  fn next_serial(&mut self) -> usize {
+    self.serial += 1;
+    self.serial
+  }
+
+  /// The works search looks in; `None` for all.
+  fn works(&self) -> Option<Vec<i64>> {
+    let (off, store) = (&self.config.works_off, self.store.as_ref()?);
+    (!off.is_empty()).then(|| {
+      let on = store
+        .dictionaries()
+        .iter()
+        .filter(|d| !off.contains(&d.slug));
+      on.map(|d| d.id).collect()
+    })
+  }
+
+  /// The same place, with what the reader last chose on others like it.
+  fn with_habits(&self, route: Route) -> Route {
+    match route {
+      Route::Word(w) if w.work.is_none() => {
+        let slug = self.config.word_work.as_deref();
+        let store = self.store.as_ref();
+        let work = slug.and_then(|s| Some(store?.dictionary_by_slug(s)?.id));
+        Route::Word(WordView { work, ..w })
+      }
+      Route::Sutra { id, work: None } => Route::Sutra {
+        id,
+        work: self.sutra_work,
+      },
+      r => r,
+    }
+  }
+
+  /// Makes the page of the view shown in `pane`, off this thread.
+  fn load(&mut self, pane: Pane, at: Option<ListOffset>, cx: &mut Context<Self>) {
+    let (Some(store), works) = (self.store.clone(), self.works()) else {
+      return;
+    };
+    let Some(v) = self.view_mut(pane) else { return };
+    v.loading = true;
+    let (route, serial) = (v.route.clone(), v.serial);
+    // (a task replaced is a task dropped: an older page never lands on a newer one)
+    v.task = Some(cx.spawn(async move |this, cx| {
+      let page = cx
+        .background_executor()
+        .spawn(async move { page::load(&store, &route, works) })
+        .await;
+      let _ = this.update(cx, |this, cx| {
+        let mut all = this.side.iter_mut().chain(&mut this.dialog);
+        let found = if this.main.serial == serial {
+          Some(&mut this.main)
+        } else {
+          all.find(|v| v.serial == serial)
+        };
+        let Some(v) = found else { return };
+        v.list.reset(page.blocks.len());
+        if let Some(at) = at {
+          v.list.scroll_to(at);
+        } else if let Some(ix) = page.focus {
+          v.list.scroll_to(ListOffset {
+            item_ix: ix,
+            offset_in_item: px(0.),
+          });
+        }
+        v.page = Arc::new(page);
+        v.loading = false;
+        cx.notify();
+      });
+    }));
+    cx.notify();
+  }
+
+  // ---- getting about ----
+
+  /// To a page of its own; the one shown now goes on the back list.
   pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
-    if route != self.route {
-      self
-        .back
-        .push((self.route.clone(), self.list.logical_scroll_top()));
+    if route != self.main.route {
+      let here = (self.main.route.clone(), self.main.list.logical_scroll_top());
+      self.back.push(here);
       self.forward.clear();
     }
     self.show(route, None, window, cx);
-  }
-
-  fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-    let (from, to) = if forward {
-      (&mut self.forward, &mut self.back)
-    } else {
-      (&mut self.back, &mut self.forward)
-    };
-    if let Some((route, at)) = from.pop() {
-      to.push((self.route.clone(), self.list.logical_scroll_top()));
-      self.show(route, Some(at), window, cx);
-    }
   }
 
   fn show(
@@ -285,46 +441,283 @@ impl AppView {
     cx: &mut Context<Self>,
   ) {
     self.close_suggestions(cx);
-    self.copied = None;
+    self.close_layers();
+    (self.copied, self.pointed) = (None, None);
     self.fill_boxes(&route, window, cx);
-    let same_place = matches!((&self.route, &route), (Route::Dhatu { id: a, .. }, Route::Dhatu { id: b, .. }) if a == b)
-      || matches!(
-        (&self.route, &route),
-        (Route::Noun { .. }, Route::Noun { .. })
-      );
-    let at = at.or_else(|| same_place.then(|| self.list.logical_scroll_top()));
-    self.route = route.clone();
-    self.reveal();
-    let Some(store) = self.store.clone() else {
-      return;
+    self.remember(&route, cx);
+    let serial = self.next_serial();
+    let list = self.main.list.clone();
+    let seen = self.main.route.section() == route.section() && self.has_side_list();
+    self.main = View {
+      // (the page before stays in sight until this one is made)
+      page: self.main.page.clone(),
+      list,
+      ..new_view(serial, route)
     };
-    self.loading = true;
-    let off = &self.config.works_off;
-    let works = (!off.is_empty()).then(|| {
-      store
-        .dictionaries()
-        .iter()
-        .filter(|d| !off.contains(&d.slug))
-        .map(|d| d.id)
-        .collect::<Vec<_>>()
-    });
-    // (a task replaced is a task dropped: an older page never lands on a newer one)
-    self.load_task = Some(cx.spawn(async move |this, cx| {
-      let page = cx
-        .background_executor()
-        .spawn(async move { page::load(&store, &route, works) })
-        .await;
-      let _ = this.update(cx, |this, cx| {
-        this.list.reset(page.blocks.len());
-        if let Some(at) = at {
-          this.list.scroll_to(at);
-        }
-        this.page = page;
-        this.loading = false;
-        cx.notify();
-      });
-    }));
+    if matches!(self.main.route, Route::Home | Route::Works | Route::About) {
+      self.main.page = Arc::new(Page::default());
+      self.main.list.reset(0);
+    }
+    self.reveal(seen);
+    self.load(Pane::Main, at, cx);
+  }
+
+  /// Another choice on the same page: it is shown in its place.
+  pub fn choose(&mut self, pane: Pane, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    match &route {
+      Route::Word(WordView { work: Some(w), .. }) => {
+        let slug = self.store.as_ref().and_then(|s| s.dictionary(*w));
+        self.config.word_work = slug.map(|d| d.slug.clone());
+        self.save_settings(cx);
+      }
+      Route::Sutra { work: Some(w), .. } => self.sutra_work = Some(*w),
+      Route::Dhatu { work: Some(w), .. } => self.dhatu_work = Some(*w),
+      _ => {}
+    }
+    let route = match route {
+      Route::Dhatu {
+        id,
+        tab,
+        prayoga,
+        sanadi,
+        upasargas,
+        work: None,
+        mark,
+      } => Route::Dhatu {
+        id,
+        tab,
+        prayoga,
+        sanadi,
+        upasargas,
+        work: self.dhatu_work,
+        mark,
+      },
+      r => r,
+    };
+    if pane == Pane::Main {
+      self.fill_boxes(&route, window, cx);
+    }
+    self.pointed = None;
+    let Some(v) = self.view_mut(pane) else { return };
+    v.route = route;
+    let at = v.list.logical_scroll_top();
+    self.load(pane, Some(at), cx);
+  }
+
+  /// To the one before or after (a sūtra, a root, an entry), where this one is shown.
+  pub fn turn(&mut self, pane: Pane, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    if pane == Pane::Main {
+      return self.go(route, window, cx);
+    }
+    self.pointed = None;
+    let serial = self.next_serial();
+    if let Some(v) = self.view_mut(pane) {
+      *v = View {
+        page: v.page.clone(),
+        list: v.list.clone(),
+        ..new_view(serial, route)
+      };
+      self.load(pane, None, cx);
+    }
+  }
+
+  /// Follows a link of `from`: in place, or as the page (Ctrl, or what has no smaller form).
+  pub fn follow(&mut self, from: Pane, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    self.popup = None;
+    let to = opens_in(&route);
+    if to == Pane::Main || window.modifiers().secondary(cx) {
+      return self.open_page(route, window, cx);
+    }
+    self.open(from, to, route, cx);
+  }
+
+  /// A route as a page of its own. A word's is the search for it.
+  pub fn open_page(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+    let route = match route {
+      Route::Word(w) => Route::search(w.text),
+      r => r,
+    };
+    self.go(route, window, cx)
+  }
+
+  fn open(&mut self, from: Pane, to: Pane, route: Route, cx: &mut Context<Self>) {
+    let route = self.with_habits(route);
+    self.pointed = None;
+    let serial = self.next_serial();
+    let Some(trail) = self.trail(to) else { return };
+    // a link of the panel goes on its trail; one of anything else starts a new one
+    if from != to {
+      trail.clear();
+    }
+    if trail.last().is_none_or(|v| v.route != route) {
+      trail.push(new_view(serial, route));
+    }
+    self.layers.retain(|l| *l != to);
+    self.layers.push(to);
+    self.load(to, None, cx);
+  }
+
+  pub fn press_spot(&mut self, from: Pane, go: &Go, window: &mut Window, cx: &mut Context<Self>) {
+    match go {
+      Go::Url(u) => cx.open_url(u),
+      Go::Word(w) => self.follow(from, Route::word(w.clone()), window, cx),
+      Go::Sutra(id) => self.follow(from, Route::sutra(id.clone()), window, cx),
+    }
+  }
+
+  fn close_layers(&mut self) {
+    self.side.clear();
+    self.dialog.clear();
+    self.layers.clear();
+    self.popup = None;
+  }
+
+  pub fn close_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+    if let Some(t) = self.trail(pane) {
+      t.clear();
+    }
+    self.layers.retain(|l| *l != pane);
+    (self.popup, self.pointed) = (None, None);
     cx.notify();
+  }
+
+  /// Back along the trail of a panel, to its `n`th view; past its start it closes.
+  pub fn back_to(&mut self, pane: Pane, n: usize, cx: &mut Context<Self>) {
+    self.pointed = None;
+    if n == 0 {
+      return self.close_pane(pane, cx);
+    }
+    if let Some(t) = self.trail(pane) {
+      t.truncate(n);
+    }
+    cx.notify();
+  }
+
+  /// Esc: what is on top goes.
+  pub(crate) fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
+    if self.popup.take().is_some() {
+      cx.notify();
+      return true;
+    }
+    match self.layers.last() {
+      Some(l) => {
+        self.close_pane(*l, cx);
+        true
+      }
+      None => false,
+    }
+  }
+
+  pub(crate) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if self.popup.take().is_some() {
+      return cx.notify();
+    }
+    if let Some(l) = self.layers.last().copied() {
+      let n = self.trail(l).map_or(0, |t| t.len());
+      return self.back_to(l, n.saturating_sub(1), cx);
+    }
+    if let Some((route, at)) = self.back.pop() {
+      let here = (self.main.route.clone(), self.main.list.logical_scroll_top());
+      self.forward.push(here);
+      self.show(route, Some(at), window, cx);
+    }
+  }
+
+  pub(crate) fn step_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    if let Some((route, at)) = self.forward.pop() {
+      let here = (self.main.route.clone(), self.main.list.logical_scroll_top());
+      self.back.push(here);
+      self.show(route, Some(at), window, cx);
+    }
+  }
+
+  pub(crate) fn can_step(&self) -> (bool, bool) {
+    (
+      !self.back.is_empty() || !self.layers.is_empty(),
+      !self.forward.is_empty(),
+    )
+  }
+
+  /// The sūtra, root or entry beside the one on top.
+  pub(crate) fn turn_page(&mut self, by: i64, window: &mut Window, cx: &mut Context<Self>) {
+    let pane = self.top();
+    let Some(v) = self.view(pane) else { return };
+    let beside = match &v.route {
+      Route::Sutra { .. } => v.page.blocks.iter().find_map(|b| match b {
+        Block::Hero(h) => Some(if by < 0 { &h.prev } else { &h.next }.clone()?.1),
+        _ => None,
+      }),
+      Route::Work { dict, seq } => {
+        let n = self.store.as_ref().and_then(|s| s.dictionary(*dict));
+        let n = n.map_or(0, |d| d.entry_count);
+        let seq = seq + by;
+        (0..n)
+          .contains(&seq)
+          .then_some(Route::Work { dict: *dict, seq })
+      }
+      Route::Dhatu { id, .. } => {
+        let at = self.dhatus.iter().position(|d| d.0.id == *id);
+        let next = at.and_then(|i| i.checked_add_signed(by as isize));
+        next
+          .and_then(|i| self.dhatus.get(i))
+          .map(|d| Route::dhatu(d.0.id))
+      }
+      _ => None,
+    };
+    if let Some(r) = beside {
+      self.turn(pane, r, window, cx);
+    }
+  }
+
+  pub fn toggle_fold(&mut self, pane: Pane, block: usize, part: usize, cx: &mut Context<Self>) {
+    if let Some(v) = self.view_mut(pane) {
+      if !v.open.remove(&(block, part)) {
+        v.open.insert((block, part));
+      }
+      v.list.remeasure_items(block..block + 1);
+      cx.notify();
+    }
+  }
+
+  pub fn point_at(
+    &mut self,
+    at: (Pane, usize, usize),
+    spot: Option<usize>,
+    cx: &mut Context<Self>,
+  ) {
+    let now = spot.map(|s| (at.0, at.1, at.2, s));
+    // (leaving one text comes after entering the next)
+    let mine = self.pointed.is_some_and(|p| (p.0, p.1, p.2) == at);
+    if now != self.pointed && (now.is_some() || mine) {
+      self.pointed = now;
+      cx.notify();
+    }
+  }
+
+  // ---- popups ----
+
+  pub fn pop(&mut self, at: Point<Pixels>, kind: PopupKind, cx: &mut Context<Self>) {
+    let serial = self.next_serial();
+    self.popup = Some(Popup { serial, at, kind });
+    cx.notify();
+  }
+
+  pub fn explain(&mut self, term: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+    if let Some(t) = terms::lookup(term) {
+      self.pop(at, PopupKind::Term(t), cx);
+    }
+  }
+
+  pub(crate) fn close_popup(&mut self, serial: usize, window: &mut Window, cx: &mut Context<Self>) {
+    if self.popup.as_ref().is_some_and(|p| p.serial == serial) {
+      let works = matches!(self.popup.take().map(|p| p.kind), Some(PopupKind::Works));
+      // other works were chosen: the results are of those
+      if works && matches!(self.main.route, Route::Search { .. }) {
+        let r = self.main.route.clone();
+        self.choose(Pane::Main, r, window, cx);
+      }
+      cx.notify();
+    }
   }
 
   /// The boxes show what the screen is about.
@@ -338,6 +731,9 @@ impl AppView {
         }
       });
     }
+    if *route == Route::Home {
+      self.search.update(cx, |s, cx| s.set_value("", window, cx));
+    }
     let section = route.section();
     if self.boxes_for != Some(section) {
       self.boxes_for = Some(section);
@@ -346,7 +742,7 @@ impl AppView {
         Section::Works => "Go to a headword…",
         Section::Sutras => "A sūtra or its number: 6.1.77",
         Section::Dhatus => "A root, its meaning or number",
-        _ => "प्रातिपदिकम् — rAma, nadI…",
+        _ => "rAma, nadI… or a compound: rAjan puruSha",
       };
       self.filter.update(cx, |s, cx| {
         s.set_value("", window, cx);
@@ -363,7 +759,7 @@ impl AppView {
         s.set_value("", window, cx);
         s.set_placeholder(hint, window, cx);
       });
-      self.refilter();
+      self.refilter_with(String::new(), section);
     }
     let tool = match route {
       Route::Split(t) | Route::Join(t) | Route::Cheda(t) | Route::Chandas(t) => Some(t.clone()),
@@ -377,25 +773,36 @@ impl AppView {
         }
       });
     }
-    if let Route::Noun {
-      stem: sans_dict::vidyut::prakriya::StemArgs::Basic { stem },
-      ..
-    } = route
+    if let Route::Noun { stem, .. } = route
+      && let Some(text) = page::stem_text(stem)
     {
       self.filter_live.clear();
       self.filter.update(cx, |s, cx| {
-        if s.value() != stem.as_str() {
-          s.set_value(stem.clone(), window, cx);
+        if s.value() != text.as_str() {
+          s.set_value(text, window, cx);
         }
       });
     }
   }
 
-  /// Scrolls the side list to what is open.
-  fn reveal(&mut self) {
-    let ix = match &self.route {
+  /// Keeps a search among the recent ones.
+  fn remember(&mut self, route: &Route, cx: &mut Context<Self>) {
+    if let Route::Search { q, .. } = route
+      && self.config.recent.first() != Some(q)
+      && !q.is_empty()
+    {
+      self.config.recent.retain(|r| r != q);
+      self.config.recent.insert(0, q.clone());
+      self.config.recent.truncate(12);
+      self.save_settings(cx);
+    }
+  }
+
+  /// Scrolls the side list to what is open: no more than needed, in a list already in sight.
+  fn reveal(&mut self, seen: bool) {
+    let ix = match &self.main.route {
       Route::Work { seq, .. } => Some(*seq as usize),
-      Route::Sutra(id) => self
+      Route::Sutra { id, .. } => self
         .shown
         .iter()
         .position(|i| self.sutras.get(*i).is_some_and(|s| s.0.id == *id)),
@@ -406,13 +813,18 @@ impl AppView {
       _ => None,
     };
     if let Some(ix) = ix {
-      self.side.scroll_to_item(ix, ScrollStrategy::Nearest);
+      let how = if seen {
+        ScrollStrategy::Nearest
+      } else {
+        ScrollStrategy::Center
+      };
+      self.rows.scroll_to_item(ix, how);
     }
   }
 
   // ---- search bar ----
 
-  fn set_english(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn set_english(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
     if self.english != on {
       self.english = on;
       self.search_live.clear();
@@ -458,25 +870,24 @@ impl AppView {
     }));
   }
 
-  fn submit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn submit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let picked = self
       .picked
       .and_then(|i| self.suggestions.get(i))
       .map(|s| s.headword.clone());
     let q = picked.unwrap_or_else(|| self.search.read(cx).value().trim().to_string());
     if !q.is_empty() {
-      self.go(
-        Route::Search {
-          q,
-          english: self.english,
-        },
-        window,
-        cx,
-      );
+      let english = self.english;
+      self.go(Route::Search { q, english }, window, cx);
     }
   }
 
-  fn search_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn search_key(
+    &mut self,
+    e: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     let k = &e.keystroke;
     let m = &k.modifiers;
     let key = k.key.to_lowercase();
@@ -503,7 +914,10 @@ impl AppView {
       return;
     }
     if key == "escape" {
-      self.close_suggestions(cx);
+      if !self.suggestions.is_empty() {
+        self.close_suggestions(cx);
+        cx.stop_propagation();
+      }
       return;
     }
     if !self.english
@@ -516,9 +930,14 @@ impl AppView {
 
   // ---- side lists and tools ----
 
-  fn filter_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn filter_key(
+    &mut self,
+    e: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
     // An English work's headwords and English meanings are typed as they are; numbers too.
-    let latin = match &self.route {
+    let latin = match &self.main.route {
       Route::Work { dict, .. } => self
         .store
         .as_ref()
@@ -526,17 +945,16 @@ impl AppView {
         .is_some_and(|d| d.src_lang == "en"),
       _ => false,
     };
-    let digit = e
-      .keystroke
-      .key_char
-      .as_deref()
-      .is_some_and(|c| c.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    let digit = e.keystroke.key_char.as_deref().is_some_and(|c| {
+      c.chars()
+        .all(|c| c.is_ascii_digit() || c == '.' || c == '+')
+    });
     if !latin && !digit && type_key!(self.filter, self.filter_live, e, window, cx) {
       self.filter_changed(window, cx);
     }
   }
 
-  fn tool_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn tool_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
     let m = &e.keystroke.modifiers;
     if e.keystroke.key == "enter" && (m.control || m.platform) {
       self.run_tool(window, cx);
@@ -547,10 +965,10 @@ impl AppView {
   }
 
   fn filter_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    match self.route.section() {
+    match self.main.route.section() {
       Section::Sutras | Section::Dhatus => {
-        self.refilter_with(self.filter.read(cx).value().trim().to_string());
-        self.side.scroll_to_item(0, ScrollStrategy::Top);
+        self.refilter(cx);
+        self.rows.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
       }
       Section::Works => self.jump(window, cx),
@@ -558,24 +976,24 @@ impl AppView {
     }
   }
 
-  fn filter_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let to = match self.route.section() {
+  pub(crate) fn filter_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let to = match self.main.route.section() {
       Section::Nouns => {
         let stem = self.filter.read(cx).value().trim().to_string();
-        let linga = match &self.route {
+        let linga = match &self.main.route {
           Route::Noun { linga, .. } => *linga,
           _ => LingaId::Pum,
         };
         (!stem.is_empty()).then(|| Route::noun(&stem, linga))
       }
-      Section::Sutras => self
-        .shown
-        .first()
-        .map(|i| Route::Sutra(self.sutras[*i].0.id.clone())),
-      Section::Dhatus => self
-        .shown
-        .first()
-        .map(|i| Route::dhatu(self.dhatus[*i].0.id)),
+      Section::Sutras => {
+        let first = self.shown.first().and_then(|i| self.sutras.get(*i));
+        first.map(|s| self.with_habits(Route::sutra(s.0.id.clone())))
+      }
+      Section::Dhatus => {
+        let first = self.shown.first().and_then(|i| self.dhatus.get(*i));
+        first.map(|d| Route::dhatu(d.0.id))
+      }
       _ => None,
     };
     if let Some(r) = to {
@@ -586,22 +1004,23 @@ impl AppView {
   /// In a work: to the first entry of what is typed.
   fn jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let q = self.filter.read(cx).value().trim().to_string();
-    let (Route::Work { dict, .. }, Some(s), false) = (&self.route, &self.store, q.is_empty())
+    let (Route::Work { dict, .. }, Some(s), false) = (&self.main.route, &self.store, q.is_empty())
     else {
       return;
     };
     let dict = *dict;
     if let Ok(Some(seq)) = s.browse_jump(dict, &q) {
       self.show(Route::Work { dict, seq }, None, window, cx);
-      self.side.scroll_to_item(seq as usize, ScrollStrategy::Top);
+      self.rows.scroll_to_item(seq as usize, ScrollStrategy::Top);
     }
   }
 
-  fn refilter(&mut self) {
-    self.refilter_with(String::new());
+  pub(crate) fn refilter(&mut self, cx: &App) {
+    let q = self.filter.read(cx).value().trim().to_string();
+    self.refilter_with(q, self.main.route.section());
   }
 
-  fn refilter_with(&mut self, q: String) {
+  fn refilter_with(&mut self, q: String, section: Section) {
     let lower = q.to_lowercase();
     // ०१.१ and 1.1 alike, without the padding of the ids (6.1.077)
     let number = |s: &str| -> String {
@@ -616,16 +1035,18 @@ impl AppView {
     let is_number = q.starts_with(|c: char| c.is_ascii_digit());
     let keys = query_keys(&q);
     let by_key = |k: &str| keys.iter().any(|x| k.contains(x.as_str()));
-    self.shown = match self.route.section() {
+    self.shown = match section {
       Section::Sutras => (0..self.sutras.len())
         .filter(|i| {
           let (s, k) = &self.sutras[*i];
-          q.is_empty()
-            || if is_number {
-              number(&s.id).starts_with(&nq)
-            } else {
-              by_key(k)
-            }
+          self.adhyaya.is_none_or(|a| a == s.adhyaya)
+            && self.pada.is_none_or(|p| p == s.pada)
+            && (q.is_empty()
+              || if is_number {
+                number(&s.id).starts_with(&nq)
+              } else {
+                by_key(k)
+              })
         })
         .collect(),
       Section::Dhatus => {
@@ -654,11 +1075,11 @@ impl AppView {
     };
   }
 
-  fn run_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub(crate) fn run_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let t = self.tool.read(cx).value().to_string();
-    let to = match &self.route {
+    let to = match &self.main.route {
       Route::Join(_) => Route::Join(t),
-      _ => match self.route.section() {
+      r => match r.section() {
         Section::Cheda => Route::Cheda(t),
         Section::Chandas => Route::Chandas(t),
         _ => Route::Split(t),
@@ -669,23 +1090,37 @@ impl AppView {
 
   // ---- settings ----
 
-  fn set_zoom(&mut self, z: f32, cx: &mut Context<Self>) {
+  pub(crate) fn set_zoom(&mut self, z: f32, cx: &mut Context<Self>) {
     self.config.zoom = (z * 20.).round() / 20.;
     self.config.zoom = self.config.zoom.clamp(0.7, 1.8);
     self.settings_changed(cx);
-    self.list.remeasure();
+    for v in [&self.main]
+      .into_iter()
+      .chain(&self.side)
+      .chain(&self.dialog)
+    {
+      v.list.remeasure();
+    }
   }
 
-  fn settings_changed(&mut self, cx: &mut Context<Self>) {
+  pub(crate) fn settings_changed(&mut self, cx: &mut Context<Self>) {
     theme::apply(self.config.look, self.config.zoom, cx);
+    self.save_settings(cx);
+    cx.notify();
+  }
+
+  fn save_settings(&self, cx: &mut Context<Self>) {
+    // (the tests leave the reader's own settings alone)
+    if cfg!(test) {
+      return;
+    }
     let c = self.config.clone();
     cx.background_executor()
       .spawn(async move { c.save() })
       .detach();
-    cx.notify();
   }
 
-  fn toggle_work(&mut self, slugs: Vec<String>, on: bool, cx: &mut Context<Self>) {
+  pub(crate) fn toggle_works(&mut self, slugs: Vec<String>, on: bool, cx: &mut Context<Self>) {
     self.config.works_off.retain(|s| !slugs.contains(s));
     if !on {
       self.config.works_off.extend(slugs);
@@ -693,9 +1128,9 @@ impl AppView {
     self.settings_changed(cx);
   }
 
-  pub fn copy(&mut self, ix: usize, text: String, cx: &mut Context<Self>) {
+  pub fn copy(&mut self, at: (Pane, usize), text: String, cx: &mut Context<Self>) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-    self.copied = Some(ix);
+    self.copied = Some(at);
     self.copied_task = Some(cx.spawn(async move |this, cx| {
       cx.background_executor()
         .timer(Duration::from_millis(1400))
@@ -721,1025 +1156,16 @@ impl AppView {
       .map(|s| s.headword.clone())
       .collect()
   }
-
-  // ---- view ----
-
-  fn nav(
-    &self,
-    icon: IconName,
-    name: &'static str,
-    hint: &'static str,
-    to: Route,
-    cx: &mut Context<Self>,
-  ) -> impl IntoElement + use<> {
-    let p = pal(cx);
-    let on = self.route.section() == to.section();
-    press(name, &p)
-      .flex()
-      .items_center()
-      .gap_2p5()
-      .px_2p5()
-      .py_1p5()
-      .rounded(px(8.))
-      .when(on, |d| d.bg(p.accent))
-      .child(
-        Icon::new(icon)
-          .small()
-          .text_color(if on { p.primary } else { p.muted_fg }),
-      )
-      .child(
-        v_flex()
-          .child(
-            deva(name)
-              .text_sm()
-              .line_height(relative(1.35))
-              .when(on, |d| d.font_weight(FontWeight::BOLD)),
-          )
-          .child(
-            div()
-              .text_xs()
-              .line_height(relative(1.3))
-              .text_color(p.muted_fg)
-              .child(hint),
-          ),
-      )
-      .on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
-  }
-
-  fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-    let p = pal(cx);
-    let first_sutra = self
-      .sutras
-      .first()
-      .map(|s| s.0.id.clone())
-      .unwrap_or_else(|| "1.1.001".into());
-    let first_dhatu = self.dhatus.first().map(|d| d.0.id).unwrap_or(1);
-    let look = self.config.look;
-    v_flex()
-      .w(px(196. * self.config.zoom))
-      .flex_none()
-      .h_full()
-      .p_2()
-      .gap_0p5()
-      .bg(p.side)
-      .border_r_1()
-      .border_color(p.border)
-      .child(
-        press("home", &p)
-          .flex()
-          .items_center()
-          .gap_2()
-          .px_2()
-          .py_2()
-          .mb_1()
-          .rounded(px(8.))
-          .child(
-            div()
-              .size(px(30. * self.config.zoom))
-              .rounded(px(8.))
-              .bg(gpui_kit::rgb(0x4f46e5))
-              .text_color(gpui_kit::white())
-              .flex()
-              .items_center()
-              .justify_center()
-              .child(deva("अ").font_weight(FontWeight::BOLD)),
-          )
-          .child(div().font_weight(FontWeight::BOLD).child(crate::NAME))
-          .on_click(cx.listener(|this, _, window, cx| this.go(Route::Home, window, cx))),
-      )
-      .child(self.nav(IconName::Search, "अन्वेषणम्", "Search", Route::Home, cx))
-      .child(self.nav(IconName::Library, "कोशाः", "Dictionaries", Route::Works, cx))
-      .child(self.nav(
-        IconName::ScrollText,
-        "सूत्राणि",
-        "Aṣṭādhyāyī",
-        Route::Sutra(first_sutra),
-        cx,
-      ))
-      .child(self.nav(
-        IconName::Sprout,
-        "धातवः",
-        "Roots and their forms",
-        Route::dhatu(first_dhatu),
-        cx,
-      ))
-      .child(self.nav(
-        IconName::Table2,
-        "नामरूपाणि",
-        "Declension",
-        Route::noun("", LingaId::Pum),
-        cx,
-      ))
-      .child(self.nav(
-        IconName::Combine,
-        "सन्धिः",
-        "Split and join",
-        Route::Split(String::new()),
-        cx,
-      ))
-      .child(self.nav(
-        IconName::TextSearch,
-        "पदच्छेदः",
-        "Read a passage",
-        Route::Cheda(String::new()),
-        cx,
-      ))
-      .child(self.nav(
-        IconName::Music,
-        "छन्दः",
-        "Meter",
-        Route::Chandas(String::new()),
-        cx,
-      ))
-      .child(div().flex_1())
-      .child(
-        h_flex()
-          .gap_1()
-          .child(
-            self
-              .icon_button("look", IconName::SunMoon, &p)
-              .tooltip(tip(format!("Theme: {}", look.label())))
-              .on_click(cx.listener(|this, _, _, cx| {
-                this.config.look = this.config.look.next();
-                this.settings_changed(cx);
-              })),
-          )
-          .child(
-            self
-              .text_button("smaller", "A−", &p)
-              .tooltip(tip("Smaller text"))
-              .on_click(cx.listener(|this, _, _, cx| {
-                let z = this.config.zoom - 0.1;
-                this.set_zoom(z, cx)
-              })),
-          )
-          .child(
-            self
-              .text_button("larger", "A+", &p)
-              .tooltip(tip("Larger text"))
-              .on_click(cx.listener(|this, _, _, cx| {
-                let z = this.config.zoom + 0.1;
-                this.set_zoom(z, cx)
-              })),
-          )
-          .child(div().flex_1())
-          .child(
-            self
-              .icon_button("about", IconName::Info, &p)
-              .tooltip(tip("About"))
-              .on_click(cx.listener(|this, _, window, cx| this.go(Route::About, window, cx))),
-          ),
-      )
-  }
-
-  fn icon_button(&self, id: &'static str, icon: IconName, p: &Palette) -> Stateful<Div> {
-    press(id, p)
-      .p_1p5()
-      .rounded(px(7.))
-      .child(Icon::new(icon).small().text_color(p.muted_fg))
-  }
-
-  fn text_button(&self, id: &'static str, t: &'static str, p: &Palette) -> Stateful<Div> {
-    press(id, p)
-      .px_1p5()
-      .py_1()
-      .rounded(px(7.))
-      .text_sm()
-      .text_color(p.muted_fg)
-      .child(t)
-  }
-
-  fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-    let p = pal(cx);
-    let suggestions =
-      (!self.suggestions.is_empty()).then(|| deferred(self.suggestion_list(cx)).with_priority(1));
-    let mode = |en: bool, id: &'static str, label: &'static str, hint: &'static str| {
-      let on = self.english == en;
-      press_or_on(id, on, &p)
-        .px_2p5()
-        .py_1()
-        .rounded(px(6.))
-        .text_sm()
-        .when(!on, |d| d.text_color(p.muted_fg))
-        .child(rich::text(label))
-        .tooltip(tip(hint))
-        .on_click(cx.listener(move |this, _, window, cx| {
-          this.set_english(en, window, cx);
-          this.search.update(cx, |s, cx| s.focus(window, cx));
-          cx.notify();
-        }))
-    };
-    let typing = self.config.typing && !self.english;
-    let arrow = |id: &'static str, icon, on: bool, fwd: bool, hint: &'static str| {
-      self
-        .icon_button(id, icon, &p)
-        .when(!on, |d| d.opacity(0.35))
-        .tooltip(tip(hint))
-        .on_click(cx.listener(move |this, _, window, cx| this.step(fwd, window, cx)))
-    };
-    h_flex()
-      .relative()
-      .flex_none()
-      .gap_2()
-      .px_3()
-      .py_2()
-      .border_b_1()
-      .border_color(p.border)
-      .child(
-        h_flex()
-          .child(arrow(
-            "back",
-            IconName::ArrowLeft,
-            !self.back.is_empty(),
-            false,
-            "Back (Alt ←)",
-          ))
-          .child(arrow(
-            "forward",
-            IconName::ArrowRight,
-            !self.forward.is_empty(),
-            true,
-            "Forward (Alt →)",
-          )),
-      )
-      .child(
-        div()
-          .relative()
-          .flex_1()
-          .capture_key_down(cx.listener(Self::search_key))
-          .child(
-            Input::new(&self.search)
-              .large()
-              .font_family(DEVA)
-              .prefix(Icon::new(IconName::Search).small().text_color(p.muted_fg))
-              .cleanable(true),
-          )
-          .children(suggestions),
-      )
-      .child(
-        h_flex()
-          .p_0p5()
-          .gap_0p5()
-          .rounded(px(8.))
-          .bg(p.muted)
-          .child(mode(
-            false,
-            "mode-sa",
-            "संस्कृतम्",
-            "Sanskrit words and forms (Alt X)",
-          ))
-          .child(mode(true, "mode-en", "English", "English meanings (Alt X)")),
-      )
-      .child(
-        self
-          .icon_button(
-            "typing",
-            if typing {
-              IconName::Keyboard
-            } else {
-              IconName::KeyboardOff
-            },
-            &p,
-          )
-          .when(typing, |d| d.bg(p.accent))
-          .tooltip(tip(if typing {
-            "Lipi Lekhika typing is on: dharma → धर्म"
-          } else {
-            "Lipi Lekhika typing is off"
-          }))
-          .on_click(cx.listener(|this, _, _, cx| {
-            this.config.typing = !this.config.typing;
-            this.search_live.clear();
-            this.settings_changed(cx);
-          })),
-      )
-  }
-
-  fn suggestion_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-    let p = pal(cx);
-    v_flex()
-      .absolute()
-      .top(relative(1.))
-      .left_0()
-      .right_0()
-      .mt_1()
-      .p_1()
-      .occlude()
-      .bg(p.card)
-      .border_1()
-      .border_color(p.border)
-      .rounded(px(10.))
-      .shadow_lg()
-      .children(self.suggestions.iter().enumerate().map(|(i, s)| {
-        let word = s.headword.clone();
-        press(("suggestion", i), &p)
-          .flex()
-          .items_center()
-          .justify_between()
-          .px_3()
-          .py_1()
-          .rounded(px(6.))
-          .when(self.picked == Some(i), |d| d.bg(p.accent))
-          .child(deva(s.headword.clone()))
-          .child(
-            div()
-              .text_xs()
-              .text_color(p.muted_fg)
-              .child(s.count.to_string()),
-          )
-          // (on press: the box losing focus closes the list before a click ends)
-          .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-              this.go(Route::search(word.clone()), window, cx)
-            }),
-          )
-      }))
-  }
-
-  fn side_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-    let p = pal(cx);
-    let section = self.route.section();
-    let store = self.store.clone()?;
-    let (n, title) = match &self.route {
-      Route::Work { dict, .. } => {
-        let d = store.dictionary(*dict)?;
-        (d.entry_count as usize, d.name.clone())
-      }
-      _ if section == Section::Sutras => (self.shown.len(), format!("{} सूत्राणि", self.shown.len())),
-      Route::Dhatu { .. } => (self.shown.len(), format!("{} धातवः", self.shown.len())),
-      _ => return None,
-    };
-    let rows = uniform_list(
-      "side-rows",
-      n,
-      cx.processor(move |this, range: Range<usize>, _, cx| this.side_rows(&store, range, cx)),
-    )
-    .track_scroll(&self.side)
-    .size_full();
-    Some(
-      v_flex()
-        .w(px(290. * self.config.zoom))
-        .flex_none()
-        .h_full()
-        .border_r_1()
-        .border_color(p.border)
-        .child(
-          v_flex()
-            .p_2()
-            .gap_1p5()
-            .border_b_1()
-            .border_color(p.border)
-            .child(
-              div()
-                .px_1()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(rich::text(title)),
-            )
-            .child(
-              div().capture_key_down(cx.listener(Self::filter_key)).child(
-                Input::new(&self.filter)
-                  .small()
-                  .font_family(DEVA)
-                  .cleanable(true),
-              ),
-            )
-            .when(section == Section::Dhatus, |d| {
-              d.child(h_flex().gap_0p5().flex_wrap().children((1..=10).map(|g| {
-                let on = self.gana == Some(g);
-                press_or_on(("gana", g as usize), on, &p)
-                  .px_1p5()
-                  .rounded(px(5.))
-                  .text_xs()
-                  .line_height(relative(1.6))
-                  .child(g.to_string())
-                  .tooltip(tip(labels::gana(g)))
-                  .on_click(cx.listener(move |this, _, _, cx| {
-                    this.gana = (this.gana != Some(g)).then_some(g);
-                    this.refilter_with(this.filter.read(cx).value().trim().to_string());
-                    cx.notify();
-                  }))
-              })))
-            }),
-        )
-        .child(
-          div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(rows)
-            .vertical_scrollbar(&self.side),
-        ),
-    )
-  }
-
-  fn side_rows(
-    &mut self,
-    store: &Store,
-    range: Range<usize>,
-    cx: &mut Context<Self>,
-  ) -> Vec<AnyElement> {
-    let p = pal(cx);
-    let row = |ix: usize,
-               on: bool,
-               left: String,
-               main: String,
-               note: String,
-               to: Route,
-               cx: &mut Context<Self>| {
-      press(("row", ix), &p)
-        .h(px(30. * self.config.zoom))
-        .w_full()
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_2()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .when(on, |d| d.bg(p.accent))
-        .when(!left.is_empty(), |d| {
-          d.child(
-            div()
-              .flex_none()
-              .text_xs()
-              .text_color(p.muted_fg)
-              .child(left),
-          )
-        })
-        .child(
-          div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .text_sm()
-            .when(on, |d| d.text_color(p.primary))
-            .child(rich::text(main)),
-        )
-        .when(!note.is_empty(), |d| {
-          d.child(
-            div()
-              .flex_none()
-              .max_w(relative(0.5))
-              .overflow_hidden()
-              .text_xs()
-              .text_color(p.muted_fg)
-              .child(rich::text(note)),
-          )
-        })
-        .on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
-        .into_any_element()
-    };
-    match self.route.clone() {
-      Route::Work { dict, seq } => store
-        .browse(dict, range.start as i64, range.end as i64)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|b| {
-          row(
-            b.seq as usize,
-            b.seq == seq,
-            String::new(),
-            b.headword,
-            String::new(),
-            Route::Work { dict, seq: b.seq },
-            cx,
-          )
-        })
-        .collect(),
-      Route::Dhatu { id, .. } => range
-        .filter_map(|i| Some((i, self.dhatus.get(*self.shown.get(i)?)?.0.clone())))
-        .map(|(i, d)| {
-          row(
-            i,
-            d.id == id,
-            d.number.clone(),
-            d.root,
-            d.artha,
-            Route::dhatu(d.id),
-            cx,
-          )
-        })
-        .collect(),
-      r => range
-        .filter_map(|i| Some((i, self.sutras.get(*self.shown.get(i)?)?.0.clone())))
-        .map(|(i, s)| {
-          let on = matches!(&r, Route::Sutra(id) if *id == s.id);
-          row(
-            i,
-            on,
-            format!("{}.{}.{}", s.adhyaya, s.pada, s.num),
-            s.text,
-            String::new(),
-            Route::Sutra(s.id),
-            cx,
-          )
-        })
-        .collect(),
-    }
-  }
-
-  /// The box of a tool, over its answer.
-  fn tool_form(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-    let p = pal(cx);
-    let section = self.route.section();
-    let button = |label: &'static str| {
-      div()
-        .id("run")
-        .cursor_pointer()
-        .px_4()
-        .py_1p5()
-        .rounded(px(8.))
-        .bg(p.primary)
-        .text_color(p.primary_fg)
-        .text_sm()
-        .font_weight(FontWeight::BOLD)
-        .hover(|s| s.opacity(0.9))
-        .child(label)
-    };
-    let form = match section {
-      Section::Nouns => h_flex()
-        .gap_2()
-        .child(
-          div()
-            .flex_1()
-            .capture_key_down(cx.listener(Self::filter_key))
-            .child(
-              Input::new(&self.filter)
-                .large()
-                .font_family(DEVA)
-                .cleanable(true),
-            ),
-        )
-        .child(
-          button("Decline")
-            .on_click(cx.listener(|this, _, window, cx| this.filter_entered(window, cx))),
-        )
-        .into_any_element(),
-      Section::Sandhi | Section::Cheda | Section::Chandas => {
-        let tall = section != Section::Sandhi;
-        let samples: &[&str] = match section {
-          Section::Cheda => &["धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः ।\nमामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥"],
-          Section::Chandas => &[
-            "वागर्थाविव सम्पृक्तौ वागर्थप्रतिपत्तये ।\nजगतः पितरौ वन्दे पार्वतीपरमेश्वरौ ॥",
-            "कश्चित्कान्ताविरहगुरुणा स्वाधिकारात्प्रमत्तः",
-          ],
-          _ => &["रामश्चैव", "इत्युक्त्वा", "वागर्थाविव"],
-        };
-        v_flex()
-          .gap_2()
-          .child(
-            div().capture_key_down(cx.listener(Self::tool_key)).child(
-              Textarea::new(&self.tool)
-                .font_family(DEVA)
-                .h(px(if tall { 104. } else { 62. } * self.config.zoom)),
-            ),
-          )
-          .child(
-            h_flex()
-              .gap_2()
-              .items_center()
-              .child(
-                button(match section {
-                  Section::Cheda => "Read",
-                  Section::Chandas => "Find the meter",
-                  _ => "Go",
-                })
-                .tooltip(tip("Ctrl Enter"))
-                .on_click(cx.listener(|this, _, window, cx| this.run_tool(window, cx))),
-              )
-              .child(div().text_xs().text_color(p.muted_fg).child("Try"))
-              .children(samples.iter().enumerate().map(|(i, t)| {
-                let t = *t;
-                let short: String = t.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-                press(("sample", i), &p)
-                  .px_2()
-                  .py_0p5()
-                  .rounded(px(6.))
-                  .border_1()
-                  .border_color(p.border)
-                  .child(deva(short).text_sm())
-                  .on_click(cx.listener(move |this, _, window, cx| {
-                    this.tool.update(cx, |s, cx| s.set_value(t, window, cx));
-                    this.run_tool(window, cx);
-                  }))
-              })),
-          )
-          .into_any_element()
-      }
-      _ => return None,
-    };
-    Some(
-      div()
-        .flex_none()
-        .px_5()
-        .py_3()
-        .border_b_1()
-        .border_color(p.border)
-        .child(form)
-        .into_any_element(),
-    )
-  }
-
-  fn home(&self, cx: &mut Context<Self>) -> AnyElement {
-    let p = pal(cx);
-    let Some(s) = &self.store else {
-      return div().into_any_element();
-    };
-    let entries: i64 = s.dictionaries().iter().map(|d| d.entry_count).sum();
-    let words = [
-      "धर्म",
-      "रामेण",
-      "अग्नि",
-      "गच्छति",
-      "विद्या",
-      "आत्मन्",
-      "शक्ति",
-      "मेघदूत",
-    ];
-    v_flex()
-      .size_full()
-      .items_center()
-      .justify_center()
-      .gap_4()
-      .p_6()
-      .child(
-        deva("संस्कृतसाधनानि")
-          .text_size(px(40. * self.config.zoom))
-          .line_height(relative(1.4))
-          .font_weight(FontWeight::BOLD),
-      )
-      .child(div().text_color(p.muted_fg).child(format!(
-        "{} works, {} entries, and the grammar: all on this computer.",
-        s.dictionaries().len(),
-        thousands(entries)
-      )))
-      .child(h_flex().gap_2().flex_wrap().justify_center().children(
-        words.into_iter().enumerate().map(|(i, w)| {
-          press(("word", i), &p)
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .bg(p.card)
-            .border_1()
-            .border_color(p.border)
-            .child(deva(w))
-            .on_click(cx.listener(move |this, _, window, cx| this.go(Route::search(w), window, cx)))
-        }),
-      ))
-      .child(div().text_xs().text_color(p.muted_fg).child(rich::text(
-        if cfg!(target_os = "macos") {
-          "⌘ K  search    ·    ⌥ X  Sanskrit / English    ·    ⌥ ← →  back, forward"
-        } else {
-          "Ctrl K  search    ·    Alt X  Sanskrit / English    ·    Alt ← →  back, forward"
-        },
-      )))
-      .into_any_element()
-  }
-
-  fn works(&self, cx: &mut Context<Self>) -> AnyElement {
-    let p = pal(cx);
-    let Some(s) = &self.store else {
-      return div().into_any_element();
-    };
-    let kinds = [
-      ("lexicon", "कोशाः", "Dictionaries"),
-      ("thesaurus", "पर्यायकोशाः", "Thesauri"),
-      ("sutra_commentary", "सूत्रव्याख्याः", "On the sūtras"),
-      ("dhatu_work", "धातुग्रन्थाः", "On the roots"),
-      ("concordance", "पदानुक्रमण्यः", "Concordances"),
-    ];
-    let all_on = self.config.works_off.is_empty();
-    let all: Vec<String> = s.dictionaries().iter().map(|d| d.slug.clone()).collect();
-    let mut page = v_flex().p_5().gap_5().child(
-      h_flex()
-        .justify_between()
-        .child(
-          v_flex()
-            .child(deva("कोशाः").text_2xl().font_weight(FontWeight::BOLD))
-            .child(
-              div()
-                .text_sm()
-                .text_color(p.muted_fg)
-                .child("Open a work to read it. The ticks say where search looks."),
-            ),
-        )
-        .child(
-          press("all-works", &p)
-            .px_3()
-            .py_1()
-            .rounded(px(7.))
-            .border_1()
-            .border_color(p.border)
-            .text_sm()
-            .child(if all_on { "Search none" } else { "Search all" })
-            .on_click(cx.listener(move |this, _, _, cx| {
-              let on = !this.config.works_off.is_empty();
-              this.toggle_work(all.clone(), on, cx)
-            })),
-        ),
-    );
-    for (kind, name, hint) in kinds {
-      let tone = theme::work_tone(kind, &p);
-      let cards = s.dictionaries().iter().filter(|d| d.kind == kind).map(|d| {
-        let on = !self.config.works_off.contains(&d.slug);
-        let (id, slug) = (d.id, d.slug.clone());
-        h_flex()
-          .w(px(292. * self.config.zoom))
-          .rounded(px(10.))
-          .bg(p.card)
-          .border_1()
-          .border_color(p.border)
-          .overflow_hidden()
-          .child(
-            div()
-              .w(px(4.))
-              .h_full()
-              .bg(tone.opacity(if on { 0.8 } else { 0.2 })),
-          )
-          .child(
-            press(("work", d.id as usize), &p)
-              .flex_1()
-              .min_w_0()
-              .px_3()
-              .py_2()
-              .child(
-                div()
-                  .text_sm()
-                  .font_weight(FontWeight::BOLD)
-                  .line_height(relative(1.35))
-                  .child(rich::text(d.name.clone())),
-              )
-              .child(div().text_xs().text_color(p.muted_fg).child(format!(
-                "{} → {}  ·  {} entries",
-                language(&d.src_lang),
-                language(&d.tgt_lang),
-                thousands(d.entry_count)
-              )))
-              .on_click(cx.listener(move |this, _, window, cx| {
-                this.go(Route::Work { dict: id, seq: 0 }, window, cx)
-              })),
-          )
-          .child(
-            press(("tick", d.id as usize), &p)
-              .m_2()
-              .size(px(20.))
-              .flex_none()
-              .rounded(px(5.))
-              .border_1()
-              .border_color(if on { p.primary } else { p.border })
-              .when(on, |x| x.bg(p.primary))
-              .flex()
-              .items_center()
-              .justify_center()
-              .when(on, |x| {
-                x.child(Icon::new(IconName::Check).xsmall().text_color(p.primary_fg))
-              })
-              .tooltip(tip(if on {
-                "Search looks here"
-              } else {
-                "Search leaves this out"
-              }))
-              .on_click(
-                cx.listener(move |this, _, _, cx| this.toggle_work(vec![slug.clone()], !on, cx)),
-              ),
-          )
-      });
-      page = page.child(
-        v_flex()
-          .gap_2()
-          .child(
-            h_flex()
-              .gap_2()
-              .items_center()
-              .child(div().size(px(8.)).rounded_full().bg(tone))
-              .child(deva(name).font_weight(FontWeight::BOLD))
-              .child(div().text_sm().text_color(p.muted_fg).child(hint)),
-          )
-          .child(div().flex().flex_wrap().gap_2().children(cards)),
-      );
-    }
-    div()
-      .id("works")
-      .size_full()
-      .child(page.overflow_y_scrollbar())
-      .into_any_element()
-  }
-
-  fn about(&self, cx: &mut Context<Self>) -> AnyElement {
-    let p = pal(cx);
-    let link = |id: &'static str, label: &'static str, url: &'static str| {
-      press(id, &p)
-        .px_1()
-        .rounded(px(5.))
-        .text_color(p.primary)
-        .child(label)
-        .on_click(move |_, _, cx| cx.open_url(url))
-    };
-    let data = self
-      .store
-      .as_ref()
-      .map(|s| format!("Data version {} in {}", s.data_version(), s.dir().display()));
-    let credits = self
-      .store
-      .iter()
-      .flat_map(|s| s.dictionaries())
-      .filter_map(|d| {
-        let a = d.attribution.as_ref()?;
-        Some(
-          v_flex()
-            .py_1()
-            .child(
-              div()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(rich::text(d.name.clone())),
-            )
-            .child(
-              div()
-                .text_sm()
-                .text_color(p.muted_fg)
-                .child(rich::text(dict_store::markup::plain(a))),
-            ),
-        )
-      });
-    let page = v_flex()
-      .p_6()
-      .gap_3()
-      .max_w(px(760. * self.config.zoom))
-      .child(
-        div()
-          .text_2xl()
-          .font_weight(FontWeight::BOLD)
-          .child(crate::NAME),
-      )
-      .child(format!("Version {}", env!("CARGO_PKG_VERSION")))
-      .children(data.map(|d| div().text_sm().text_color(p.muted_fg).child(d)))
-      .child(
-        h_flex()
-          .gap_3()
-          .child(link("site", "The website", crate::WEBSITE))
-          .child(link("source", "Source code", crate::SOURCE)),
-      )
-      .child("Grammar: Ambuda's vidyut. Typing: Lipi Lekhika. Fonts: Noto (SIL Open Font License).")
-      .child(
-        div()
-          .mt_3()
-          .text_lg()
-          .font_weight(FontWeight::BOLD)
-          .child("Where the works come from"),
-      )
-      .children(credits);
-    div()
-      .id("about-page")
-      .size_full()
-      .child(page.overflow_y_scrollbar())
-      .into_any_element()
-  }
-
-  /// No data: what is missing and where it is looked for.
-  fn no_data(&self, error: &str, cx: &mut Context<Self>) -> AnyElement {
-    let p = pal(cx);
-    v_flex()
-      .size_full()
-      .items_center()
-      .justify_center()
-      .gap_3()
-      .p_8()
-      .child(
-        Icon::new(IconName::TriangleAlert)
-          .large()
-          .text_color(p.amber),
-      )
-      .child(
-        div()
-          .text_xl()
-          .font_weight(FontWeight::BOLD)
-          .child("The dictionary data is missing"),
-      )
-      .child(
-        v_flex()
-          .text_sm()
-          .text_color(p.muted_fg)
-          .children(error.lines().map(|l| div().child(l.to_string()))),
-      )
-      .into_any_element()
-  }
-
-  fn main_view(&self, cx: &mut Context<Self>) -> AnyElement {
-    let p = pal(cx);
-    if let Some(e) = &self.error {
-      return self.no_data(e, cx);
-    }
-    match self.route {
-      Route::Home => return self.home(cx),
-      Route::Works => return self.works(cx),
-      Route::About => return self.about(cx),
-      _ => {}
-    }
-    let rows = list(
-      self.list.clone(),
-      cx.processor(|this, ix: usize, _, cx| this.block(ix, cx)),
-    )
-    .size_full();
-    div()
-      .relative()
-      .size_full()
-      .when(self.loading, |d| d.opacity(0.6))
-      .when(!self.loading && self.page.blocks.is_empty(), |d| {
-        d.child(
-          div()
-            .p_8()
-            .text_color(p.muted_fg)
-            .child(match self.route.section() {
-              Section::Nouns => "Type a stem (प्रातिपदिकम्) and press Enter for all its forms.",
-              Section::Cheda => "Every word is separated and explained by the grammar, offline.",
-              Section::Chandas => "The syllables are weighed and the meter named.",
-              _ => "",
-            }),
-        )
-      })
-      .child(rows)
-      .vertical_scrollbar(&self.list)
-      .into_any_element()
-  }
 }
 
-pub fn tip(
-  t: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
-  let t: SharedString = t.into();
-  move |window, cx| gpui_kit::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
-}
-
-pub fn thousands(n: i64) -> String {
-  let s = n.to_string();
-  let mut out = String::new();
-  for (i, c) in s.chars().enumerate() {
-    if i > 0 && (s.len() - i).is_multiple_of(3) {
-      out.push(',');
-    }
-    out.push(c);
-  }
-  out
-}
-
-fn language(code: &str) -> &'static str {
-  match code {
-    "sa" => "Sanskrit",
-    "en" => "English",
-    "hi" => "Hindi",
-    "kn" => "Kannada",
-    "ta" => "Tamil",
-    _ => "",
-  }
-}
-
-impl Render for AppView {
-  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let p = pal(cx);
-    h_flex()
-      .track_focus(&self.focus)
-      .size_full()
-      .items_start()
-      .bg(p.bg)
-      .text_color(p.fg)
-      .font_family(theme::LATIN)
-      .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-        this.search.update(cx, |s, cx| {
-          s.focus(window, cx);
-          let end = s.value().len();
-          s.set_selected_range(0..end, cx);
-        })
-      }))
-      .on_action(cx.listener(|this, _: &Back, window, cx| this.step(false, window, cx)))
-      .on_action(cx.listener(|this, _: &Forward, window, cx| this.step(true, window, cx)))
-      .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.set_zoom(this.config.zoom + 0.1, cx)))
-      .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.set_zoom(this.config.zoom - 0.1, cx)))
-      .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(1., cx)))
-      .child(self.sidebar(cx))
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w_0()
-          .h_full()
-          .child(self.top_bar(cx))
-          .child(
-            div()
-              .flex()
-              .flex_1()
-              .min_h_0()
-              .w_full()
-              .children(self.side_list(cx))
-              .child(
-                v_flex()
-                  .flex_1()
-                  .min_w_0()
-                  .h_full()
-                  .children(self.tool_form(cx))
-                  .child(div().flex_1().min_h_0().w_full().child(self.main_view(cx))),
-              ),
-          ),
-      )
+/// The icon of something one can do.
+pub fn act_icon(a: Act) -> gpui_kit::assets::IconName {
+  use gpui_kit::assets::IconName as I;
+  match a {
+    Act::Forms => I::Table2,
+    Act::Derive => I::GitBranch,
+    Act::Search => I::Search,
+    Act::Book => I::BookOpen,
+    Act::Open => I::ArrowRight,
   }
 }

@@ -24,6 +24,23 @@ The app looks for its data (`dict.db`) in `$SANSKRIT_TOOLS_DATA`, then in `data/
 (on macOS also the bundle's `Resources/data`), and in debug builds in `desktop/data/`. Settings:
 `sanskrit-tools/config.json` in the system's config folder.
 
+## Finding one's way
+
+Links open in place, and the page stays: a word, an entry, a sūtra or a derivation in the panel at the
+side, which keeps its trail; declensions, conjugations and other tables in a dialog, the form one came
+from marked. Every Sanskrit word of a text can be clicked, also those the source does not link, and so
+can the sūtras it cites (`Pāṇ. vi, 4, 38`, `P. I. 1. 14`, `पा॰ ६.१.१०१`). Dotted names are grammar terms
+that explain themselves.
+
+| Keys | |
+|---|---|
+| Esc | closes what is on top |
+| Alt ← → (or the mouse's buttons) | back along the panel's trail, then the pages; forward |
+| Alt ↑ ↓ | the sūtra, root or entry before or after |
+| Ctrl click (⌘ click) | opens a link as the page |
+| Ctrl K, Alt X | the search bar; Sanskrit or English |
+| Ctrl + − 0 | text size |
+
 ## How it is made
 
 This folder is a Cargo workspace of its own, so the web build never sees GPUI. It uses the web crate
@@ -31,18 +48,24 @@ without its `server` feature: `translit`, `vidyut` and `paradigm_layout`.
 
 | | |
 |---|---|
-| `store/` | `dict-store`: the data and all lookups, no UI. `schema.rs` the SQLite file, `export.rs` Postgres → file, `search.rs` the API's search (**mirrors `src/routes/search.rs`: change both**), `english.rs` full text with Postgres' ranking, `trgm.rs` "did you mean", `grammar.rs` sandhi splits, `page.rs` every screen as data (`Route` → `Page` of `Block`s) |
-| `src/` | the window: `app.rs` (navigation, search bar, side lists, forms), `blocks.rs` (how a block looks), `rich.rs` (entry markup, a font per script), `typing.rs`, `theme.rs` |
+| `store/` | `dict-store`: the data and all lookups, no UI. `schema.rs` the SQLite file, `export.rs` Postgres → file, `search.rs` the API's search (**mirrors `src/routes/search.rs`: change both**), `english.rs` full text with Postgres' ranking, `trgm.rs` "did you mean", `grammar.rs` sandhi splits, `cards.rs` what a form can be (the website's grammar card), `markup.rs` entry HTML → text with its links, `terms.rs` the glossary, `page/` every screen as data (`Route` → `Page` of `Block`s) |
+| `src/` | the window: `app.rs` (its state: page, panel, dialog, getting about), `layers.rs` (the frame, the panel, the dialog, popups), `chrome.rs` (rail, search bar, side lists, tool boxes), `screens.rs` (first screen, works, about), `blocks.rs` (how a block looks, in any of the three), `rich.rs` (linked text, a font per script), `ui.rs`, `typing.rs`, `theme.rs` |
 | `packaging/` | the Linux, Windows and macOS packages |
 
 Screens are made off the UI thread by `page::load`, a pure function; tabs and choices are links to
-other routes, so back and forward work everywhere.
+other routes. `opens_in` in `app.rs` says which routes open over the page. To look at a layout, name it:
+`sanskrit-tools --open sa:रामेण --over noun:राम --over derive:राम`.
+
+`store/src/terms.json` is the website's glossary: after changing `frontend/src/lib/grammar-terms.ts`
+run `bun desktop/scripts/terms.ts`. `shivasutra.json` and `pratyahara.json` are ashtadhyayi.com's.
 
 `scripts/parity.py` compares the store with a running web API on the same database, query by query.
 Run it after changing search on either side.
 
-Fonts: a face without a Latin `m` is passed over by GPUI on Linux, so use Noto's "full" builds;
-`scripts/symbols-font.py` makes the small font for `√` and other signs Noto lacks.
+Fonts: Inter (subset of the 4.1 release to Latin, Greek and signs) and Noto for the scripts. A face
+without a Latin `m` is passed over by GPUI on Linux, so use Noto's "full" builds;
+`scripts/symbols-font.py` makes the small font for `√` and other signs they lack, `scripts/arch-svg.py`
+the letters of the first screen.
 
 ## Tests
 

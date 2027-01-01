@@ -1,8 +1,9 @@
-//! Entry markup → GPUI text: one wrapping text with styled runs and links. Each run gets the
-//! bundled font of its script (GPUI would pick any installed one for Devanagari in Latin text).
+//! Text → GPUI text: one wrapping text with styled runs, and the words in it that lead somewhere.
+//! Each run gets the bundled font of its script (GPUI would pick any installed one for Devanagari
+//! in Latin text).
 
-use crate::theme::{DEVA, KANNADA, LATIN, Palette, SYMBOLS, TAMIL};
-use dict_store::markup::{Link, Run, Style};
+use crate::theme::{DEVA, KANNADA, LATIN, Palette, SYMBOLS, TAMIL, WIDE};
+use dict_store::markup::{Go, Rich, Style};
 use gpui_kit::{
   AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveText,
   IntoElement as _, SharedString, StyledText, UnderlineStyle, Window, px,
@@ -20,6 +21,8 @@ fn font_of(c: char) -> Option<&'static str> {
     }
     // joiners belong to the letters around them
     '\u{200c}' | '\u{200d}' | '\u{25cc}' => None,
+    '\u{0310}' | '\u{0370}'..='\u{03ff}' | '\u{1f00}'..='\u{1fff}' => Some(WIDE),
+    '¹' | '²' | '³' | '\u{2070}'..='\u{209f}' => Some(LATIN),
     c if c.is_alphabetic() || c.is_ascii_graphic() => Some(LATIN),
     _ => None,
   }
@@ -44,13 +47,12 @@ pub fn by_font(text: &str) -> Vec<(Range<usize>, &'static str)> {
 pub fn text(t: impl Into<SharedString>) -> StyledText {
   let t: SharedString = t.into();
   let parts = by_font(&t);
+  let plain = parts
+    .iter()
+    .map(|(r, _)| (r.clone(), HighlightStyle::default()))
+    .collect::<Vec<_>>();
   StyledText::new(t)
-    .with_highlights(
-      parts
-        .iter()
-        .map(|(r, _)| (r.clone(), HighlightStyle::default()))
-        .collect::<Vec<_>>(),
-    )
+    .with_highlights(plain)
     .with_font_family_overrides(
       parts
         .into_iter()
@@ -59,29 +61,10 @@ pub fn text(t: impl Into<SharedString>) -> StyledText {
     )
 }
 
-const SUP: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
-const SUB: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
-
-/// One text cannot have two sizes: raised and lowered digits are written with their own letters.
-fn shifted(run: &Run) -> String {
-  let digits = if run.style.sup {
-    SUP
-  } else if run.style.sub {
-    SUB
-  } else {
-    return run.text.clone();
-  };
-  run
-    .text
-    .chars()
-    .map(|c| c.to_digit(10).map_or(c, |d| digits[d as usize]))
-    .collect()
-}
-
 fn highlight(s: &Style, p: &Palette) -> HighlightStyle {
   let mut h = HighlightStyle::default();
   if s.bold {
-    h.font_weight = Some(FontWeight::BOLD);
+    h.font_weight = Some(FontWeight::SEMIBOLD);
   }
   if s.italic {
     h.font_style = Some(FontStyle::Italic);
@@ -89,75 +72,126 @@ fn highlight(s: &Style, p: &Palette) -> HighlightStyle {
   if s.small || s.page || s.cite || s.lost {
     h.color = Some(p.muted_fg);
   }
-  if s.link.is_some() {
-    h.color = Some(p.primary);
-    h.underline = Some(UnderlineStyle {
-      thickness: px(1.),
-      color: Some(p.primary.opacity(0.35)),
-      wavy: false,
-    });
-  }
   h
 }
 
-/// The runs as one element; `on_link` is called with the link clicked.
-pub fn runs(
-  id: impl Into<ElementId>,
-  runs: &[Run],
-  p: &Palette,
-  on_link: impl Fn(&Link, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-  let mut all = String::new();
-  let (mut marks, mut fonts) = (Vec::new(), Vec::new());
-  let (mut ranges, mut links) = (Vec::new(), Vec::new());
-  for r in runs {
-    let t = shifted(r);
-    let at = all.len();
-    let h = highlight(&r.style, p);
-    for (x, f) in by_font(&t) {
-      let x = at + x.start..at + x.end;
-      marks.push((x.clone(), h));
-      fonts.push((x, SharedString::from(f)));
-    }
-    if let Some(l) = &r.style.link {
-      ranges.push(at..at + t.len());
-      links.push(l.clone());
-    }
-    all.push_str(&t);
-  }
-  let styled = StyledText::new(all)
-    .with_highlights(marks)
-    .with_font_family_overrides(fonts);
-  if links.is_empty() {
-    return styled.into_any_element();
-  }
-  InteractiveText::new(id, styled)
-    .on_click(ranges, move |i, window, cx| on_link(&links[i], window, cx))
-    .into_any_element()
+/// What a fragment's words do: pressed, and pointed at (the index of a spot, or of none).
+pub struct Touch<P, H> {
+  pub press: P,
+  pub point: H,
+  /// The spot pointed at now
+  pub at: Option<usize>,
 }
 
-/// A snippet with `\u{1}`…`\u{2}` around the words searched for, as runs.
-pub fn snippet(s: &str) -> Vec<Run> {
-  let mut out = Vec::new();
-  for (i, part) in s.split('\u{1}').enumerate() {
-    let (hit, rest) = if i == 0 {
-      ("", part)
-    } else {
-      part.split_once('\u{2}').unwrap_or((part, ""))
-    };
-    for (t, bold) in [(hit, true), (rest, false)] {
-      if !t.is_empty() {
-        out.push(Run {
-          text: t.into(),
-          style: Style {
-            bold,
-            ..Default::default()
-          },
+/// A fragment as one element.
+pub fn rich<P, H>(id: impl Into<ElementId>, r: &Rich, p: &Palette, touch: Touch<P, H>) -> AnyElement
+where
+  P: Fn(&Go, &mut Window, &mut App) + 'static,
+  H: Fn(Option<usize>, &mut Window, &mut App) + 'static,
+{
+  // cut at every change: of style, of font, of spot
+  let mut cuts: Vec<usize> = r
+    .spans
+    .iter()
+    .map(|s| s.0.start)
+    .chain(r.spots.iter().flat_map(|s| [s.range.start, s.range.end]))
+    .collect();
+  let fonts = by_font(&r.text);
+  cuts.extend(fonts.iter().map(|f| f.0.start));
+  cuts.push(r.text.len());
+  cuts.sort_unstable();
+  cuts.dedup();
+  let (mut span, mut spot) = (0, 0);
+  let mut marks = Vec::with_capacity(cuts.len());
+  for w in cuts.windows(2) {
+    let (a, b) = (w[0], w[1]);
+    while span + 1 < r.spans.len() && r.spans[span].0.end <= a {
+      span += 1;
+    }
+    while spot < r.spots.len() && r.spots[spot].range.end <= a {
+      spot += 1;
+    }
+    let mut h = r
+      .spans
+      .get(span)
+      .map(|s| highlight(&s.1, p))
+      .unwrap_or_default();
+    if let Some(s) = r.spots.get(spot).filter(|s| s.range.start <= a) {
+      let here = touch.at == Some(spot);
+      if s.marked || here {
+        h.color = Some(p.primary);
+        h.underline = Some(UnderlineStyle {
+          thickness: px(1.),
+          color: Some(p.primary.opacity(if here { 0.9 } else { 0.35 })),
+          wavy: false,
         });
       }
     }
+    marks.push((a..b, h));
   }
-  out
+  let styled = StyledText::new(r.text.clone())
+    .with_highlights(marks)
+    .with_font_family_overrides(
+      fonts
+        .into_iter()
+        .map(|(r, f)| (r, SharedString::from(f)))
+        .collect::<Vec<_>>(),
+    );
+  if r.spots.is_empty() {
+    return styled.into_any_element();
+  }
+  let ranges: Vec<Range<usize>> = r.spots.iter().map(|s| s.range.clone()).collect();
+  let gos: Vec<Go> = r.spots.iter().map(|s| s.go.clone()).collect();
+  let (find, press, point) = (ranges.clone(), touch.press, touch.point);
+  InteractiveText::new(id, styled)
+    .on_click(ranges, move |i, window, cx| press(&gos[i], window, cx))
+    .on_hover(move |i, _, window, cx| {
+      point(
+        i.and_then(|i| find.iter().position(|r| r.contains(&i))),
+        window,
+        cx,
+      )
+    })
+    .into_any_element()
+}
+
+/// `t` coloured from one end to the other, a syllable at a time (a gradient, which text cannot have).
+pub fn shaded(t: &str, stops: &[gpui_kit::Hsla]) -> StyledText {
+  let mut starts: Vec<usize> = Vec::new();
+  let mut joined = false;
+  for (i, c) in t.char_indices() {
+    let sign = matches!(c, '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}');
+    if !sign && !joined {
+      starts.push(i);
+    }
+    joined = c == '\u{94d}';
+  }
+  let n = starts.len().max(2) - 1;
+  starts.push(t.len());
+  let mix = |x: f32| {
+    let x = x * (stops.len() - 1) as f32;
+    let i = (x as usize).min(stops.len() - 2);
+    let (a, b, f) = (stops[i].to_rgb(), stops[i + 1].to_rgb(), x - i as f32);
+    let m = |a: f32, b: f32| a + (b - a) * f;
+    gpui_kit::Rgba {
+      r: m(a.r, b.r),
+      g: m(a.g, b.g),
+      b: m(a.b, b.b),
+      a: 1.,
+    }
+  };
+  let marks: Vec<_> = starts
+    .windows(2)
+    .enumerate()
+    .map(|(i, w)| {
+      let h = HighlightStyle {
+        color: Some(mix(i as f32 / n as f32).into()),
+        ..Default::default()
+      };
+      (w[0]..w[1], h)
+    })
+    .collect();
+  StyledText::new(t.to_string()).with_highlights(marks)
 }
 
 #[cfg(test)]
@@ -177,19 +211,11 @@ mod tests {
     assert!(f.windows(2).all(|w| w[0].0.end == w[1].0.start) && f.last().unwrap().0.end == t.len());
     assert!(by_font("").is_empty());
     assert_eq!(
-      by_font("(√ गम्)").iter().map(|x| x.1).collect::<Vec<_>>(),
-      [LATIN, SYMBOLS, DEVA, LATIN]
-    );
-  }
-
-  #[test]
-  fn marks_in_a_snippet() {
-    let r = snippet("the \u{1}fire\u{2} of");
-    assert_eq!(
-      r.iter()
-        .map(|x| (x.text.as_str(), x.style.bold))
+      by_font("(√ गम्) Gk. ἄγω")
+        .iter()
+        .map(|x| x.1)
         .collect::<Vec<_>>(),
-      [("the ", false), ("fire", true), (" of", false)]
+      [LATIN, SYMBOLS, DEVA, LATIN, WIDE]
     );
   }
 }

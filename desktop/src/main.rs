@@ -1,16 +1,21 @@
 //! Sanskrit Tools for the desktop: the dictionaries and the grammar tools of the website, offline.
 //!
 //! `sanskrit-tools [word]` opens (with a search); `--open <kind>:<text>` opens another screen
-//! (`en`, `split`, `join`, `cheda`, `chandas`, `noun`, `sutra`, `dhatu`, `work`); `--check` reads the
+//! (`en`, `split`, `join`, `cheda`, `chandas`, `noun`, `sutra`, `dhatu`, `work`), and each
+//! `--over <kind>:<text>` one over it, as a link would (`word`, `derive` too); `--check` reads the
 //! data without a window and says whether all is well (the release builds run it).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod blocks;
+mod chrome;
 mod config;
+mod layers;
 mod rich;
+mod screens;
 mod theme;
 mod typing;
+mod ui;
 #[cfg(test)]
 mod ui_tests;
 
@@ -20,7 +25,7 @@ use gpui_kit::{
   AppContext as _, Bounds, KeyBinding, QuitMode, TitlebarOptions, WindowBounds, WindowDecorations,
   WindowOptions, px, size,
 };
-use sans_dict::vidyut::prakriya::LingaId;
+use sans_dict::vidyut::prakriya::{LingaId, VacanaId, VibhaktiId, WordSpec};
 
 pub const NAME: &str = "Sanskrit Tools";
 pub const WEBSITE: &str = "https://tools.thesanskritchannel.org";
@@ -28,14 +33,18 @@ pub const SOURCE: &str = "https://github.com/shubhattin/sanskrit-tools";
 
 /// The screen the command line asks for.
 fn asked(args: &[String], store: Option<&Store>) -> Route {
-  let spec = match args.iter().position(|a| a == "--open") {
-    Some(i) => args.get(i + 1).cloned().unwrap_or_default(),
-    None => match args.iter().find(|a| !a.starts_with("--")) {
-      Some(w) => format!("sa:{w}"),
-      None => return Route::Home,
+  match args.iter().position(|a| a == "--open") {
+    Some(i) => named(args.get(i + 1).map_or("", |s| s), store),
+    None => match args.iter().position(|a| !a.starts_with("--")) {
+      Some(i) if i == 0 || args[i - 1] != "--over" => Route::search(args[i].clone()),
+      _ => Route::Home,
     },
-  };
-  let (kind, text) = spec.split_once(':').unwrap_or((&spec, ""));
+  }
+}
+
+/// A screen by name: `sutra:6.1.077`.
+fn named(spec: &str, store: Option<&Store>) -> Route {
+  let (kind, text) = spec.split_once(':').unwrap_or((spec, ""));
   let text = text.to_string();
   match kind {
     "sa" => Route::search(text),
@@ -48,7 +57,19 @@ fn asked(args: &[String], store: Option<&Store>) -> Route {
     "cheda" => Route::Cheda(text),
     "chandas" => Route::Chandas(text),
     "noun" => Route::noun(&text, LingaId::Pum),
-    "sutra" => Route::Sutra(text),
+    "word" => Route::word(text),
+    "derive" => {
+      let spec = WordSpec::Subanta {
+        stem: page::stem_of(&text),
+        linga: LingaId::Pum,
+        vibhakti: VibhaktiId::Trtiya,
+        vacana: VacanaId::Eka,
+      };
+      Route::derive(spec, None)
+    }
+    "sutra" => Route::sutra(text),
+    "shivasutras" => Route::Shivasutras,
+    "pratyaharas" => Route::Pratyaharas,
     "works" => Route::Works,
     "about" => Route::About,
     "dhatu" => store
@@ -64,6 +85,8 @@ fn asked(args: &[String], store: Option<&Store>) -> Route {
         prayoga,
         sanadi: vec![],
         upasargas: vec![],
+        work: None,
+        mark: None,
       },
       _ => Route::Home,
     },
@@ -142,6 +165,9 @@ fn shortcuts() -> Vec<KeyBinding> {
     KeyBinding::new(main_key!("]"), Forward, None),
     KeyBinding::new("alt-left", Back, None),
     KeyBinding::new("alt-right", Forward, None),
+    KeyBinding::new("alt-up", Previous, None),
+    KeyBinding::new("alt-down", Next, None),
+    KeyBinding::new("escape", Close, None),
   ]
 }
 
@@ -211,7 +237,13 @@ fn main() {
       cx.new(|cx| {
         let store = Store::open_default();
         let route = asked(&args, store.as_ref().ok());
-        app::AppView::new(store, config, route, window, cx)
+        let over = args.windows(2).filter(|a| a[0] == "--over");
+        let over: Vec<Route> = over.map(|a| named(&a[1], store.as_ref().ok())).collect();
+        let mut app = app::AppView::new(store, config, route, window, cx);
+        for r in over {
+          app.follow(app.top(), r, window, cx);
+        }
+        app
       })
     });
     if let Err(e) = opened {

@@ -13,6 +13,10 @@ pub struct Config {
   pub works_off: Vec<String>,
   /// Lipi Lekhika typing in the Sanskrit search bar
   pub typing: bool,
+  /// The last searches, newest first
+  pub recent: Vec<String>,
+  /// The work (slug) last read in the word panel
+  pub word_work: Option<String>,
 }
 
 impl Default for Config {
@@ -22,6 +26,8 @@ impl Default for Config {
       zoom: 1.,
       works_off: vec![],
       typing: true,
+      recent: vec![],
+      word_work: None,
     }
   }
 }
