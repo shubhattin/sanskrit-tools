@@ -93,6 +93,16 @@ if [[ $WRITE_EXPECTED -eq 1 ]]; then
 fi
 
 echo "==> target: $REDACTED"
+# English search needs a Unicode-aware character type. Under LC_CTYPE=C,
+# to_tsvector glues ‘ ’ “ ” — … onto the next word and lower() folds ASCII only
+# (Śiva ≠ śiva), and search_en is a stored generated column, so every row keeps it.
+ctype_ok=$(psql "$(libpq_url "$URL")" -XAtc "select lower('Ś') = 'ś' and to_tsvector('simple', 'a—b') = to_tsvector('simple', 'a b')")
+if [[ "$ctype_ok" != t ]]; then
+  echo "The database's character type is not Unicode-aware (LC_CTYPE=C?), so English search would miss words." >&2
+  echo "Recreate it with a UTF-8 locale (SLP1 keys keep their explicit COLLATE \"C\"), e.g.:" >&2
+  echo "  create database sans_dict template template0 encoding 'UTF8' locale_provider builtin locale 'C.UTF-8';" >&2
+  exit 1
+fi
 if [[ $DATA_ONLY -eq 1 && -z "$DUMP" ]]; then
   echo "--data-only needs --dump <file>" >&2; exit 1
 fi
