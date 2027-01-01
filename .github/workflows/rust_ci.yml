@@ -1,0 +1,52 @@
+name: Rust CI
+
+# The web API and importer at the repo root (the desktop app has its own: desktop_ci.yml).
+on:
+  pull_request:
+    paths: &paths
+      - "src/**"
+      - "api/**"
+      - "tests/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/rust_ci.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup component add rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-ci
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Formatting
+        run: cargo fmt -- --check
+      # what the desktop app takes of this crate
+      - name: Without the server
+        run: cargo check --locked --lib --no-default-features
+      - name: Everything builds
+        run: cargo check --locked --all-targets
+      - name: Test
+        run: cargo test --locked --lib
