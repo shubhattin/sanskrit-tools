@@ -1,14 +1,29 @@
+// The web API, importer, agent and MCP server (feature `server`, on by default).
+#[cfg(feature = "server")]
 pub mod agent;
+#[cfg(feature = "server")]
 pub mod ai;
+#[cfg(feature = "server")]
 pub mod app;
+#[cfg(feature = "server")]
 pub mod auth;
+#[cfg(feature = "server")]
 pub mod db_url;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod gateway;
+#[cfg(feature = "server")]
 pub mod import;
+#[cfg(feature = "server")]
 pub mod mcp;
+#[cfg(feature = "server")]
 pub mod openapi;
+#[cfg(feature = "server")]
 pub mod routes;
+#[cfg(feature = "server")]
 pub mod state;
+// Shared with the desktop app (`desktop/`): transliteration, search keys and vidyut.
+pub mod paradigm_layout;
 pub mod translit;
 pub mod vidyut;

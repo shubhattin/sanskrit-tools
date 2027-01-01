@@ -1,0 +1,228 @@
+name: Release Desktop App
+
+# Sanskrit Tools for Linux (AppImage), Windows (zip) and macOS (the app in a zip, for Apple silicon
+# and for Intel), each with the dictionary data in it, in one GitHub release.
+#
+# - a pushed tag `desktop@v<version of desktop/Cargo.toml>` releases; a version with a suffix
+#   (`0.1.0-alpha.1`) is a pre-release
+# - Actions → Run workflow: a dry run by default (everything but the release; the packages are the
+#   run's artifacts), or a release for an existing tag
+#
+# Never for a commit or a pull request: desktop_ci.yml is the quick check. The dependencies come
+# compiled from the caches desktop_ci.yml keeps on main, so only the app's own crates are built
+# here (a run on another branch finds none, and builds them all). Builds and tests run side by side.
+#
+# The data comes from the release pinned in desktop/data-release.env (desktop/scripts/data-archive.sh).
+on:
+  push:
+    tags:
+      - "desktop@v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: build, test and package, publish nothing"
+        type: boolean
+        default: true
+      tag:
+        description: "For a release: the existing tag (desktop@v1.2.3)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# (the same as desktop_ci.yml's: they are part of the caches' keys)
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          version=$(grep -m1 '^version' desktop/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          tag="desktop@v$version"
+          publish=false
+          if [ "$EVENT" = push ]; then
+            publish=true asked=$REF
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$DRY_RUN" = false ]; then
+            publish=true asked=$INPUT_TAG
+          fi
+          if [ "$publish" = true ] && [ "$asked" != "$tag" ]; then
+            echo "::error::the tag is '$asked', but desktop/Cargo.toml has version $version ($tag)"
+            exit 1
+          fi
+          echo "$tag, publish: $publish"
+          { echo "version=$version"; echo "tag=$tag"; echo "publish=$publish"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest image: the program runs with its glibc (2.35) or newer
+          - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu, file: "*.AppImage" }
+          - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc, file: "*.zip" }
+          - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin, file: "*.zip" }
+          # (built on Apple silicon too, and checked through Rosetta)
+          - { os: macos-15, key: macos-x86_64, target: x86_64-apple-darwin, file: "*.zip" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        working-directory: desktop
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-${{ matrix.key }}
+          save-if: false
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd fuse3 \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+
+      - name: Rosetta (for the Intel build's check)
+        if: matrix.key == 'macos-x86_64'
+        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license || true
+
+      - name: Get the dictionary data
+        run: sh desktop/scripts/fetch-data.sh
+
+      - name: Build
+        working-directory: desktop
+        run: cargo build --release --locked -p sanskrit-tools --target ${{ matrix.target }}
+
+      # each script runs the packaged app's `--check`
+      - name: Package
+        working-directory: desktop
+        run: |
+          bin=target/${{ matrix.target }}/release/sanskrit-tools
+          case "${{ matrix.key }}" in
+            linux) sh packaging/bundle-linux.sh "$bin" data "$VERSION" dist ;;
+            windows) sh packaging/bundle-windows.sh "$bin.exe" data "$VERSION" dist ;;
+            macos-arm64) BUILD=$GITHUB_RUN_NUMBER sh packaging/bundle-macos.sh "$bin" arm64 data "$VERSION" dist ;;
+            macos-x86_64) BUILD=$GITHUB_RUN_NUMBER sh packaging/bundle-macos.sh "$bin" x86_64 data "$VERSION" dist ;;
+          esac
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sanskrit-tools-${{ matrix.key }}
+          path: desktop/dist/${{ matrix.file }}
+          if-no-files-found: error
+          # packed already
+          compression-level: 0
+          retention-days: 7
+
+  # beside the builds
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, key: linux }
+          - { os: windows-latest, key: windows }
+          - { os: macos-15, key: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        working-directory: desktop
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-${{ matrix.key }}
+          save-if: false
+
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+
+      - name: Get the dictionary data
+        run: sh desktop/scripts/fetch-data.sh
+
+      # the lookups, every screen, and the window (headless), on the data that ships
+      - name: Test with the data
+        working-directory: desktop
+        env:
+          REQUIRE_DATA: "1"
+          SANSKRIT_TOOLS_DATA: ${{ github.workspace }}/desktop/data
+        run: cargo test --locked --workspace
+
+  publish:
+    needs: [meta, build, test]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the packages
+        run: |
+          gh run download "$GITHUB_RUN_ID" --dir all
+          mkdir files && mv all/*/* files/
+          cd files && sha256sum * | tee SHA256SUMS.txt
+      - name: Release
+        run: |
+          {
+            echo "Sanskrit dictionaries and grammar tools, offline: everything is in the download (about 1.4 GB unpacked)."
+            echo
+            echo "| System | File | |"
+            echo "|---|---|---|"
+            echo "| Linux (x86-64) | \`sanskrit-tools-$VERSION-linux-x86_64.AppImage\` | Make it executable, then run it |"
+            echo "| Windows (x64) | \`sanskrit-tools-$VERSION-windows-x64.zip\` | Unpack, then \`sanskrit-tools.exe\` (unknown publisher: More info → Run anyway) |"
+            echo "| macOS 12+, Apple silicon | \`sanskrit-tools-$VERSION-macos-arm64.zip\` | Unzip, open the app. Not notarized: System Settings → Privacy & Security → Open Anyway |"
+            echo "| macOS 12+, Intel | \`sanskrit-tools-$VERSION-macos-x86_64.zip\` | The same |"
+          } > notes.md
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; *) flags+=(--latest=false) ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Sanskrit Tools $VERSION" --notes-file notes.md "${flags[@]}"
+          gh release upload "$TAG" files/* --clobber

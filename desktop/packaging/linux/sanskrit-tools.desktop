@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sanskrit Tools
+GenericName=Sanskrit Dictionary
+Comment=Sanskrit dictionaries and grammar tools, offline
+Exec=sanskrit-tools
+Icon=sanskrit-tools
+Terminal=false
+Categories=Education;Dictionary;Languages;
+Keywords=sanskrit;dictionary;kosha;grammar;panini;devanagari;
+StartupWMClass=sanskrit-tools

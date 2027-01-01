@@ -1,0 +1,118 @@
+name: Desktop App CI
+
+# Quick checks of the desktop app (unoptimized builds; release_desktop.yml makes the packages):
+# - each commit of a pull request: Linux only, formatting, clippy and the tests
+# - after a merge: also that it compiles on Windows and macOS
+#
+# The compiled dependencies are cached once per system, on main only (the cache of a branch serves
+# nobody else, and the space is small): "warm" fills a system's cache when Cargo.lock or the
+# toolchain changes, and keeps it in use weekly (unused caches go after 7 days). Everything else only
+# restores it, the releases too: a tag's run may read main's caches.
+on:
+  pull_request:
+    paths: &paths
+      - "desktop/**"
+      - "src/lib.rs"
+      - "src/translit.rs"
+      - "src/paradigm_layout.rs"
+      - "src/vidyut/**"
+      - "Cargo.toml"
+      - ".github/workflows/desktop_ci.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# (the same as release_desktop.yml's: they are part of the caches' keys)
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+defaults:
+  run:
+    shell: bash
+    working-directory: desktop
+
+jobs:
+  check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-linux
+          save-if: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --features dict-store/export -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+
+  # On main: each system's cache, and that the app compiles there.
+  warm:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu, test: true }
+          - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc, test: true }
+          - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin, test: true }
+          - { os: macos-15, key: macos-x86_64, target: x86_64-apple-darwin, test: false }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-${{ matrix.key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install build dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+      # what the release and the checks build, when the cache has it not yet
+      - name: Release build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked -p sanskrit-tools --target ${{ matrix.target }}
+      - name: Clippy (for the check's cache)
+        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: cargo clippy --locked --workspace --all-targets --features dict-store/export
+      - name: Compile the tests
+        if: matrix.test
+        run: cargo test --locked --workspace --no-run
+      - name: Compile
+        if: ${{ !matrix.test }}
+        run: cargo check --locked --workspace --target ${{ matrix.target }}

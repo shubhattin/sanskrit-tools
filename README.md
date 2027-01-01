@@ -42,6 +42,12 @@
 
 ---
 
+## Desktop App (alpha)
+
+The dictionaries and grammar tools, fully offline, for Linux, Windows and macOS: [`desktop/`](desktop/README.md). Downloads are on the [releases page](https://github.com/shubhattin/sanskrit-tools/releases) (`desktop@v…`).
+
+---
+
 ## Data & Grammar Layers
 
 | Area | Primary Source | Secondary / Companion |
