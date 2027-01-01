@@ -7,6 +7,7 @@
 **Unified Sanskrit dictionary, Pāṇinian grammar engine, passage reader, and AI/MCP workbench — powered by Rust, Vidyut, and PostgreSQL.**
 
 [![Live App](https://img.shields.io/badge/Live-tools.thesanskritchannel.org-4f46e5?style=for-the-badge)](https://tools.thesanskritchannel.org/)
+[![Desktop App](https://img.shields.io/badge/Download-Desktop_App_(alpha)-f59e0b?style=for-the-badge)](https://github.com/shubhattin/sanskrit-tools/releases?q=desktop%40v&expanded=true)
 [![Rust](https://img.shields.io/badge/Rust-Axum_%2B_Vidyut-000000?style=for-the-badge&logo=rust&logoColor=white)](#architecture)
 [![Frontend](https://img.shields.io/badge/React_19-TanStack_Start-0ea5e9?style=for-the-badge&logo=react&logoColor=white)](#architecture)
 [![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-10b981?style=for-the-badge)](#ai-agent--mcp-server)
@@ -44,7 +45,9 @@
 
 ## Desktop App (alpha)
 
-The dictionaries and grammar tools, fully offline, for Linux, Windows and macOS: [`desktop/`](desktop/README.md). Downloads are on the [releases page](https://github.com/shubhattin/sanskrit-tools/releases) (`desktop@v…`).
+The dictionaries and grammar tools, fully offline, for Linux, Windows and macOS: [`desktop/`](desktop/README.md).
+
+[![Download the latest desktop release](https://img.shields.io/github/v/release/shubhattin/sanskrit-tools?include_prereleases&display_name=release&filter=Sanskrit%20Tools*&label=Download&style=for-the-badge&color=f59e0b)](https://github.com/shubhattin/sanskrit-tools/releases?q=desktop%40v&expanded=true)
 
 ---
 

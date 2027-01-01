@@ -90,7 +90,7 @@ The Windows program is not signed and the macOS app not notarized: both systems 
 start.
 
 **Build speed.** `desktop_ci.yml` keeps one cache of compiled dependencies per system (Linux,
-Windows, macOS on Apple silicon and for Intel), on `main` only: its `warm` job fills it when
+Windows, macOS on Apple silicon; the Intel build borrows the last), on `main` only: its `warm` job fills it when
 `Cargo.lock` or the toolchain changes, and weekly. Pull requests and releases only read it, so a
 release compiles the app's own crates and not GPUI and the rest. A dry run on another branch finds
 no cache and builds everything.

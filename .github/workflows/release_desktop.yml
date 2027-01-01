@@ -84,8 +84,9 @@ jobs:
           - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu, file: "*.AppImage" }
           - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc, file: "*.zip" }
           - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin, file: "*.zip" }
-          # (built on Apple silicon too, and checked through Rosetta)
-          - { os: macos-15, key: macos-x86_64, target: x86_64-apple-darwin, file: "*.zip" }
+          # (built on Apple silicon too, and checked through Rosetta; CI keeps no cache for it, so it
+          # takes the Apple silicon one, whose build scripts and macros serve it too)
+          - { os: macos-15, key: macos-x86_64, cache: macos-arm64, target: x86_64-apple-darwin, file: "*.zip" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -104,7 +105,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
-          shared-key: desktop-${{ matrix.key }}
+          shared-key: desktop-${{ matrix.cache || matrix.key }}
           save-if: false
 
       - name: Install build dependencies (Linux)

@@ -76,10 +76,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu, test: true }
-          - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc, test: true }
-          - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin, test: true }
-          - { os: macos-15, key: macos-x86_64, target: x86_64-apple-darwin, test: false }
+          - { os: ubuntu-22.04, key: linux, target: x86_64-unknown-linux-gnu }
+          - { os: windows-latest, key: windows, target: x86_64-pc-windows-msvc }
+          # (macOS for Apple silicon only: the Intel release builds without a cache)
+          - { os: macos-15, key: macos-arm64, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -111,8 +111,4 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
         run: cargo clippy --locked --workspace --all-targets --features dict-store/export
       - name: Compile the tests
-        if: matrix.test
         run: cargo test --locked --workspace --no-run
-      - name: Compile
-        if: ${{ !matrix.test }}
-        run: cargo check --locked --workspace --target ${{ matrix.target }}
