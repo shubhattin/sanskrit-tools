@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/sheet';
 import { useTheme, type Theme } from '@/components/theme-provider';
 import { AccountButton } from '@/components/auth/account-button';
+import { SupportButton } from '@/components/support/support-dialog';
 import { authClient } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 
@@ -182,6 +183,7 @@ function MobileNav({ showAgent }: { showAgent: boolean }) {
             })}
           </nav>
           <div className="mt-auto border-t p-4">
+            <SupportButton wide className="mb-3 w-full justify-center" />
             <p className="mb-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               Theme
             </p>
@@ -289,6 +291,7 @@ export function Header() {
           })}
         </nav>
         <div className="ml-auto flex items-center gap-1">
+          <SupportButton className="max-md:hidden" />
           <ThemeToggle />
           <AccountButton />
         </div>
