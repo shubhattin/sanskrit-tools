@@ -87,6 +87,12 @@ flowchart LR
 
 Requires **Rust**, **Bun**, and **PostgreSQL** (`pg_trgm`).
 
+Create the database with a UTF-8 locale. Under `LC_CTYPE=C`, English full-text search misses words next to curly quotes and dashes, and `Śiva` stops matching `śiva`. `bun run seed` refuses such a database.
+
+```sql
+create database sans_dict template template0 encoding 'UTF8' locale_provider builtin locale 'C.UTF-8';
+```
+
 ```sh
 cp .env.example .env.local     # set PG_DATABASE_URL (and optional AI / auth keys)
 bun install
