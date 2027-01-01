@@ -47,7 +47,7 @@
 
 # Desktop releases
 
-- Tag `desktop@v<version of desktop/Cargo.toml>` → `.github/workflows/release_desktop.yml` builds, tests and publishes all three packages (a suffix like `-alpha.1` makes a pre-release). Pull requests touching the packaging, and manual runs by default, are dry runs. The data is the release pinned in `desktop/data-release.env` (`desktop-data@v<n>`).
+- Tag `desktop@v<version of desktop/Cargo.toml>` → `.github/workflows/release_desktop.yml` builds, tests and publishes all three packages (a suffix like `-alpha.1` makes a pre-release). It never runs for commits or pull requests (`desktop_ci.yml` is their quick, Linux-only check); a manual run is a dry run by default. The data is the release pinned in `desktop/data-release.env` (`desktop-data@v<n>`).
 
 # Conventions
 

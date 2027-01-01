@@ -52,8 +52,9 @@ REQUIRE_DATA=1 cargo test --workspace  # fails without the data
 1. Data, only when it changed: `bun run desktop:data --version <n>`, then `bun run desktop:archive`
    (writes `data-release.env`) and publish the archive as `desktop-data@v<n>` (the script says how). A
    change of `schema.rs` needs a new `SCHEMA_VERSION` and a new data release.
-2. Set the version in `desktop/Cargo.toml`. A pull request that changes it does a dry run of the
-   release on all three systems; the packages are that run's artifacts.
+2. Set the version in `desktop/Cargo.toml`. To try the packages first: Actions → Release Desktop App →
+   Run workflow (a dry run by default; the packages are that run's artifacts). Commits and pull requests
+   only get the quick check of `desktop_ci.yml`.
 3. After the merge: `git tag desktop@v<version> && git push origin desktop@v<version>`. A version with
    a suffix (`0.1.0-alpha.1`) becomes a pre-release.
 

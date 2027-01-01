@@ -7,7 +7,9 @@ name: Release Desktop App
 #   (`0.1.0-alpha.1`) is a pre-release
 # - Actions → Run workflow: a dry run by default (everything but the release; the packages are the
 #   run's artifacts), or a release for an existing tag
-# - a pull request that touches the packaging does a dry run too
+#
+# Never for a commit or a pull request: these are full builds of three systems (half an hour).
+# desktop_ci.yml is the quick check.
 #
 # The data comes from the release pinned in desktop/data-release.env (desktop/scripts/data-archive.sh).
 on:
@@ -23,20 +25,13 @@ on:
       tag:
         description: "For a release: the existing tag (desktop@v1.2.3)"
         required: false
-  pull_request:
-    paths:
-      - ".github/workflows/release_desktop.yml"
-      - "desktop/packaging/**"
-      - "desktop/scripts/fetch-data.sh"
-      - "desktop/data-release.env"
-      - "desktop/Cargo.toml"
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always

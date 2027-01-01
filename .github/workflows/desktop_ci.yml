@@ -1,8 +1,11 @@
 name: Desktop App CI
 
-# The desktop app on each system: clippy and the tests (those that need the dictionary data skip
-# here; the release workflow runs them with it). Caches are saved on main only: a pull request's
-# cache is of no use to any other.
+# Quick checks of the desktop app, no release build and no package (release_desktop.yml makes those,
+# for a tag or by hand):
+# - each commit of a pull request: Linux only, formatting, clippy and the tests (those that need the
+#   dictionary data skip here; the release runs them with it)
+# - after a merge: also that it compiles on Windows and macOS
+# Caches are saved on main only: a pull request's cache is of no use to any other.
 on:
   pull_request:
     paths: &paths
@@ -36,12 +39,38 @@ defaults:
 
 jobs:
   check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: desktop-ci-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --features dict-store/export -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+
+  compiles:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -50,18 +79,5 @@ jobs:
         with:
           workspaces: desktop
           shared-key: desktop-ci-${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install build dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
-            libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype-dev
-      - name: Formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --features dict-store/export -- -D warnings
-      - name: Test
-        run: cargo test --locked --workspace
+      - name: Check
+        run: cargo check --locked --workspace
